@@ -42,6 +42,12 @@ class Overlay(private val ctx: Context) {
      */
     @Volatile var gestureUntil = 0L
 
+    companion object {
+        /** MotionEvent.FLAG_IS_ACCESSIBILITY_EVENT(숨김 상수 0x800). 폴드8 실측: FST 제스처는 dev=-1·flags=2048, 손가락은 dev=9·flags=0 */
+        private const val FLAG_IS_ACCESSIBILITY_EVENT = 0x800
+        fun isInjected(deviceId: Int, flags: Int) = deviceId < 0 || (flags and FLAG_IS_ACCESSIBILITY_EVENT) != 0
+    }
+
     fun markOwnAction(ms: Long) { gestureUntil = maxOf(gestureUntil, SystemClock.elapsedRealtime() + ms) }
     fun ownActionRecent() = SystemClock.elapsedRealtime() < gestureUntil
 
@@ -148,7 +154,8 @@ class Overlay(private val ctx: Context) {
             setOnTouchListener { _, e ->
                 if (e.action == MotionEvent.ACTION_OUTSIDE) {
                     android.util.Log.w("FST", "바깥 터치 dev=${e.deviceId} src=${e.source} flags=${e.flags} tool=${e.getToolType(0)} 자기동작후=${SystemClock.elapsedRealtime() - gestureUntil}ms prompt=${prompt != null}")
-                    if (SystemClock.elapsedRealtime() > gestureUntil && prompt == null) onUserTouch()
+                    // 접근성으로 주입된 터치(FST 자신의 제스처: 장치 -1, 접근성 플래그)는 시간과 상관없이 사용자 터치가 아니다
+                    if (!isInjected(e.deviceId, e.flags) && SystemClock.elapsedRealtime() > gestureUntil && prompt == null) onUserTouch()
                 }
                 false
             }

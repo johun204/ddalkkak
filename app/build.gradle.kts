@@ -20,8 +20,8 @@ android {
         applicationId = "com.johun.fst"
         minSdk = 33
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.2.1"
+        versionCode = 15
+        versionName = "1.2.2"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild {
             cmake {

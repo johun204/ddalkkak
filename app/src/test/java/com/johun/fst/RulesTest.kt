@@ -86,6 +86,15 @@ class RulesTest {
         assertNull(loop.record(1, "tap:17", true)); assertNull(loop.record(2, "tap:9", true))
         assertNull(loop.record(3, "tap:17", true)); assertNull(loop.record(4, "tap:9", true))
         assertEquals("같은 동작을 되풀이하고 있어요", loop.record(5, "tap:17", true))
+        // 3단계 주기(앱열기 → 검색 → 뒤로) 순환도 잡는다
+        val cyc = StuckDetector()
+        listOf("tap:1", "tap:8", "back", "tap:1", "tap:8", "back", "tap:1").forEachIndexed { i, a ->
+            val r = cyc.record(i, a, true)
+            if (i < 6) assertNull(r) else assertEquals("같은 동작을 되풀이하고 있어요", r)
+        }
+        // 주입된 터치는 사용자 터치가 아니다(폴드8 실측 값)
+        assertTrue(com.johun.fst.service.Overlay.isInjected(-1, 2048))
+        assertFalse(com.johun.fst.service.Overlay.isInjected(9, 0))
         val p = StuckDetector()
         assertFalse(p.parseFailed()); assertFalse(p.parseFailed()); assertTrue(p.parseFailed())
         p.parsed(); assertFalse(p.parseFailed())
