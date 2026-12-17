@@ -1,0 +1,251 @@
+package com.johun.fst.agent
+
+import android.graphics.Bitmap
+import com.johun.fst.App
+import com.johun.fst.StepLog
+import com.johun.fst.TaskLog
+import com.johun.fst.engine.ChatMsg
+import com.johun.fst.engine.EngineCaps
+import com.johun.fst.engine.EngineChoice
+import com.johun.fst.engine.EngineException
+import com.johun.fst.engine.EngineRequest
+import com.johun.fst.engine.Role
+import com.johun.fst.screen.Elements
+import com.johun.fst.screen.ScreenState
+import com.johun.fst.screen.SetOfMark
+import com.johun.fst.screen.UiElement
+import com.johun.fst.service.FstAccessibilityService
+import kotlinx.coroutines.delay
+import java.util.concurrent.ConcurrentLinkedQueue
+
+/** 화면 작업 하나(작업마다 새 세션). */
+class ScreenTask(val goal: String, val facts: String, val constraints: String, val requestAt: Long, val log: TaskLog) {
+    /** 작업 중 방향 수정 우편함 — 매 단계 시작 전에 꺼내 반영 */
+    val mailbox = ConcurrentLinkedQueue<String>()
+    val amendments = mutableListOf<String>()
+    @Volatile var userTouched = false
+    @Volatile var step = 0
+    @Volatile var lastAction = ""
+    @Volatile var engineNote = ""
+}
+
+data class Report(val status: String, val result: String, val evidence: String = "", val screen: String = "") {
+    override fun toString() = "상태: $status\n결과: $result" + (if (evidence.isNotBlank()) "\n근거: $evidence" else "") + (if (screen.isNotBlank()) "\n현재 화면: $screen" else "")
+}
+
+/** 화면 에이전트에게 필요한 바깥 기능(사용자 확인, 일시정지, 진행 표시). Controller 가 구현. */
+interface AgentUi {
+    data class Answer(val index: Int, val text: String?)
+    suspend fun ask(title: String, body: String, buttons: List<String>, password: Boolean = false, input: Boolean = false, image: Bitmap? = null): Answer
+    /** 잠금·FST 전체 화면·사용자 터치 일시정지. false 면 멈춤. */
+    suspend fun awaitResumable(task: ScreenTask): Boolean
+    fun progress(task: ScreenTask)
+    fun pointDelayMs(): Int
+}
+
+class ScreenAgent(private val app: App, private val ui: AgentUi) {
+    companion object {
+        const val MAX_STEPS = 25
+
+        val SYSTEM = """
+너는 안드로이드 폰 화면을 조작하는 화면 에이전트다. 목표를 이루기 위해 한 번에 한 동작만 고른다.
+입력: 지시서(목표·알려진 사실·제약), 지난 단계 기록, 현재 화면(앱 이름, 요소 목록 `[번호] 종류 "글자" (x,y)`, 좌표는 0~1). 이미지가 있으면 같은 번호가 그려진 스크린샷이다.
+출력: 다른 말 없이 JSON 한 개.
+{"action":"...","mark":번호,"x":0.5,"y":0.5,"x2":0.5,"y2":0.2,"direction":"up|down|left|right|in|out","text":"...","app":"앱 이름","target":"번호가 없을 때 찾을 대상","risky":false,"reason":"짧은 근거"}
+action 종류: tap, long_press, swipe, scroll(direction, mark=스크롤영역), drag(mark 또는 x,y → x2,y2), pinch(direction in|out), type(text, mark=입력칸), back, home, recents, open_app(app), notifications, wait, ask(text=사용자에게 할 질문), done(status=완료|부분 완료|막힘|확인 필요, result=결과, evidence=근거)
+규칙:
+- 목록에 번호가 있으면 mark 를 쓴다. 목록에 없는 것만 x,y 또는 target.
+- "가려짐" 요소는 FST 창 아래에 있다. mark 를 그대로 써도 앱이 피해서 누른다.
+- 앱은 open_app 으로 연다.
+- 보내기·결제·삭제처럼 되돌리기 어려운 동작이면 risky=true (앱이 사용자 확인을 받는다).
+- 광고·업데이트 팝업은 닫고 진행한다. 권한 허용 창은 목표에 꼭 필요할 때만 누른다.
+- 비밀번호칸은 text 를 비운 채 type 하면 앱이 사용자에게 직접 받는다.
+- 같은 동작이 통하지 않으면 다른 방법(좌표, 스크롤, 뒤로)을 쓴다.
+- 목표를 다 이루면 done. 화면에서 확인한 내용을 result 에, 확인 근거를 evidence 에 쓴다.
+""".trim()
+
+        val GROUND_SYSTEM = "스크린샷에서 요청한 대상의 위치를 찾는다. 다른 말 없이 JSON: {\"x\":0~1,\"y\":0~1}"
+        val DESCRIBE_SYSTEM = "안드로이드 화면을 한국어로 짧게 설명한다. 버튼·입력칸·목록을 위에서 아래 순서로, 대략 위치(위/가운데/아래)와 함께."
+    }
+
+    suspend fun run(task: ScreenTask): Report {
+        val svc = FstAccessibilityService.instance ?: return Report("막힘", "접근성 서비스가 꺼져 있어요. 설정에서 FST 접근성을 켜 주세요")
+        val exec = Executor(svc)
+        val detector = StuckDetector()
+        val history = mutableListOf<String>()
+        val routeSteps = mutableListOf<String>()
+        var firstApp: String? = null
+        var recoveredOnce = false
+        var cached: ScreenState? = null
+        val routes = app.memory.relevantRoutes(task.goal).joinToString("\n") { "- ${it.app}: ${it.text}" }
+
+        for (step in 1..MAX_STEPS) {
+            task.step = step
+            if (!ui.awaitResumable(task)) return Report("부분 완료", "사용자가 멈췄어요")
+            while (true) task.mailbox.poll()?.let { task.amendments += it } ?: break
+
+            val screen = cached?.takeIf { it.w to it.h == svc.screenSize() } ?: svc.readScreen(withShot = true)
+            cached = null
+            val disp = svc.displayVersion
+            if (firstApp == null && screen.pkg != null) firstApp = screen.pkg
+            ui.progress(task)
+            svc.overlay.analyzing(null)
+
+            // 하이브리드: 로컬 VLM 이 화면을 글로 → Nano 가 판단
+            var description = ""
+            if (app.prefs.engineChoice(Role.SCREEN_STEP) == EngineChoice.HYBRID && screen.shot != null) {
+                description = runCatching {
+                    app.router.run(Role.SCREEN_DESCRIBE) { caps -> if (caps.image) EngineRequest(DESCRIBE_SYSTEM, listOf(ChatMsg("user", "이 화면을 설명해 줘.")), listOf(screen.shot), maxOutputTokens = 256, jsonOnly = false) else null }.text
+                }.getOrDefault("")
+            }
+
+            val routed = try {
+                app.router.run(Role.SCREEN_STEP, Elements.isRich(screen.elements)) { caps -> request(caps, task, history, screen, routes, description) }
+            } catch (e: EngineException) {
+                return Report("막힘", e.message ?: "엔진 오류", screen = summary(screen))
+            }
+            task.engineNote = "${routed.engine.label} ${routed.ms}ms"
+            val action = ActionParser.parseAction(routed.text)
+            if (action == null) {
+                history += "$step. (응답을 해석하지 못함) → JSON 한 개로만 답할 것"
+                if (detector.parseFailed()) return Report("막힘", "모델 응답을 3번 연속 해석하지 못했어요", screen = summary(screen))
+                continue
+            }
+            detector.parsed()
+            if (svc.displayVersion != disp) { history += "$step. (화면 크기 바뀜, 다시 읽음)"; continue } // 폴드 접힘 변경 → 재인식
+
+            when (action.type) {
+                "done" -> {
+                    val status = action.status ?: "완료"
+                    if (status == "완료") app.memory.addRoute(appLabel(firstApp), task.goal, routeSteps)
+                    return Report(status, action.result ?: "", action.evidence ?: "", summary(screen))
+                }
+                "ask" -> {
+                    val ans = ui.ask("FST 가 묻습니다", action.text.orEmpty(), listOf("답하기", "멈춤"), input = true)
+                    if (ans.index == 1) return Report("부분 완료", "사용자가 멈췄어요")
+                    history += "$step. 질문 \"${action.text}\" → 사용자 답: ${ans.text.orEmpty()}"
+                    continue
+                }
+            }
+
+            // 대상 결정: 번호 → 좌표(가장 가까운 클릭 요소에 맞춤) → 위치 찾기 엔진
+            var el: UiElement? = screen.element(action.mark)
+            var point: Pair<Int, Int>? = null
+            var t = action
+            if (el == null && action.x != null && action.y != null) {
+                point = Elements.toPixel(action.x, action.y, screen.w, screen.h)
+                el = Elements.snap(screen.elements, point.first, point.second)
+            }
+            if (el == null && point == null && action.target != null && action.type in setOf("tap", "long_press", "drag") && screen.shot != null) {
+                runCatching {
+                    val r = app.router.run(Role.GROUNDING) { caps -> if (caps.image) EngineRequest(GROUND_SYSTEM, listOf(ChatMsg("user", "찾을 대상: ${action.target}")), listOf(screen.shot), maxOutputTokens = 48, temperature = 0f) else null }
+                    ActionParser.extractJson(r.text)?.let { j -> ActionParser.normCoord(j.getDouble("x")) to ActionParser.normCoord(j.getDouble("y")) }
+                }.getOrNull()?.let { (nx, ny) ->
+                    point = Elements.toPixel(nx, ny, screen.w, screen.h)
+                    el = Elements.snap(screen.elements, point!!.first, point!!.second)
+                }
+            }
+            if (action.type == "type" && el == null) el = screen.elements.firstOrNull { it.editable && !it.covered }
+
+            // 가드레일(앱 코드)
+            val appPkg = if (action.type == "open_app") svc.resolveApp(action.app.orEmpty())?.first else null
+            var password: String? = null
+            when (val v = Guardrails.check(action, el, screen.pkg, appPkg, app.prefs.rules())) {
+                is Guardrails.Verdict.Blocked -> { history += "$step. ${action.describe()} → 거부: ${v.reason}. 다른 방법을 찾거나 done(막힘)"; continue }
+                is Guardrails.Verdict.Confirm -> {
+                    val draft = if (v.kind == Guardrails.Kind.SEND) draftOf(screen) else ""
+                    val (body, img) = Previews.confirmCard(t, el, screen, v.reason, draft)
+                    val ok = ui.ask(if (v.kind == Guardrails.Kind.SEND) "보낼까요?" else "진행할까요?", body, listOf(if (v.kind == Guardrails.Kind.SEND) "보내기" else "진행", "취소"), image = img)
+                    if (ok.index != 0) return Report("확인 필요", "사용자가 '${action.describe()}' 를 취소했어요", screen = summary(screen))
+                }
+                Guardrails.Verdict.Password -> {
+                    val c = ui.ask("비밀번호 칸이에요", "직접 입력할까요, AI가 입력할까요? AI 입력을 고르면 가려진 칸에 넣은 값을 모델을 거치지 않고 바로 넣어요.", listOf("직접 입력", "AI가 입력"))
+                    if (c.index == 0) {
+                        val d = ui.ask("직접 입력해 주세요", "입력을 마치면 '계속'을 눌러 주세요.", listOf("계속", "멈춤"))
+                        if (d.index != 0) return Report("부분 완료", "사용자가 멈췄어요")
+                        history += "$step. 비밀번호: 사용자가 직접 입력함"
+                        continue
+                    }
+                    password = ui.ask("비밀번호 입력", "값은 기록되지 않아요.", listOf("넣기", "취소"), password = true).let { if (it.index == 0) it.text else null }
+                        ?: return Report("부분 완료", "비밀번호 입력을 취소했어요")
+                    t = action.copy(text = null)
+                }
+                Guardrails.Verdict.Ok -> {}
+            }
+
+            // 누르기 전 가리키기: 표시 후 기본 0.6초 뒤 터치. 그 사이 화면을 만지거나 "멈춰"면 멈춤.
+            var pointMs = 0L
+            val delayMs = ui.pointDelayMs()
+            val pt = el?.let { Elements.visiblePoint(it.box, screen.pip) } ?: point
+            if (delayMs > 0 && pt != null && t.type in setOf("tap", "long_press", "drag")) {
+                val p0 = System.currentTimeMillis()
+                task.userTouched = false
+                svc.overlay.pointing(pt.first, pt.second, delayMs.toLong())
+                while (System.currentTimeMillis() - p0 < delayMs) { delay(40); if (task.userTouched) break }
+                svc.overlay.clearPointing()
+                pointMs = System.currentTimeMillis() - p0
+                if (task.userTouched) { history += "$step. ${t.describe()} → 사용자가 화면을 만져 취소"; continue }
+            }
+
+            val a0 = System.currentTimeMillis()
+            val err = exec.exec(t, screen, el, point, password)
+            password = null
+            val actMs = System.currentTimeMillis() - a0
+            if (task.log.firstActionMs == null) task.log.firstActionMs = System.currentTimeMillis() - task.requestAt
+            task.lastAction = t.describe()
+
+            delay(1500) // 동작 후 1.5초 뒤 비교
+            val after = svc.readScreen(withShot = true)
+            val changed = !after.sameAs(screen)
+            cached = after
+            val label = el?.label?.takeIf { it.isNotBlank() }?.let { " '${it.take(20)}'" } ?: ""
+            val outcome = err ?: if (changed) "화면 바뀜" else "변화 없음"
+            history += "$step. ${t.describe()}$label (${t.reason.take(60)}) → $outcome"
+            if (err == null && changed) routeSteps += (if (t.type == "open_app") "${t.app} 열기" else t.describe().substringBefore(" [") + label)
+            app.store.addStep(task.log, StepLog(step, t.describe() + label, routed.engine.label, routed.ms, screen.readMs, pointMs, actMs, outcome,
+                screen.shot?.let { app.store.saveThumb(task.log, step, it) }))
+
+            val stuck = detector.record(screen.sig, t.signature, changed)
+            if (stuck != null) {
+                if (!recoveredOnce) {
+                    // 1단계: 화면 에이전트 자체 복구(팝업 닫기 + 다른 방법 지시)
+                    recoveredOnce = true
+                    val closed = exec.closePopup(after)
+                    history += "※ 막힘 감지: $stuck. ${if (closed) "팝업을 닫았어요. " else ""}다시 보고 번호 대신 좌표, 스크롤로 찾기, 뒤로 가기 중 다른 방법을 쓰세요."
+                    if (closed) cached = null
+                    detector.reset()
+                } else return Report("막힘", stuck + " (시도: " + history.takeLast(4).joinToString(" / ") + ")", screen = summary(after))
+            }
+        }
+        return Report("부분 완료", "단계 한도 ${MAX_STEPS}회를 넘었어요. 마지막 동작: ${task.lastAction}")
+    }
+
+    private fun request(caps: EngineCaps, task: ScreenTask, history: List<String>, s: ScreenState, routes: String, description: String): EngineRequest {
+        val useImage = caps.image && s.shot != null && !s.captureBlocked
+        val list = if (caps.maxContextTokens < 8000) Elements.compact(s.elements, s.w, s.h) else Elements.format(s.elements, s.w, s.h)
+        // 지난 단계: 최근 3개는 자세히, 그 앞은 짧게
+        val hist = history.mapIndexed { i, h -> if (i < history.size - 3) h.substringBefore(" (").take(50) else h }.takeLast(15)
+        val user = buildString {
+            append("[지시서]\n목표: ${task.goal}\n")
+            if (task.facts.isNotBlank()) append("알려진 사실: ${task.facts}\n")
+            if (task.constraints.isNotBlank()) append("제약: ${task.constraints}\n")
+            if (routes.isNotBlank()) append("참고 경로(전에 성공):\n$routes\n")
+            if (task.amendments.isNotEmpty()) append("[사용자 수정 지시 — 가장 최근 것이 우선]\n" + task.amendments.joinToString("\n") { "- $it" } + "\n")
+            append("[지난 단계]\n").append(if (hist.isEmpty()) "(없음)" else hist.joinToString("\n")).append('\n')
+            append("[현재 화면] 단계 ${task.step}/$MAX_STEPS · 앱 ${s.pkg ?: "?"}\n")
+            if (s.captureBlocked) append("(이 화면은 캡처가 막혀 요소 목록만 있음)\n")
+            if (description.isNotBlank()) append("화면 설명: $description\n")
+            append("요소:\n").append(list.ifBlank { "(요소 없음 — 좌표나 target 을 쓰세요)" })
+        }
+        return EngineRequest(SYSTEM, listOf(ChatMsg("user", user)),
+            if (useImage) listOf(SetOfMark.draw(s.shot!!, s.elements, s.pip)) else emptyList(), maxOutputTokens = 256, timeoutMs = 15_000)
+    }
+
+    /** 보내기 직전 초안: 화면 입력칸 글자 */
+    private fun draftOf(s: ScreenState) = s.nodes.filterKeys { m -> s.element(m)?.editable == true }.values
+        .mapNotNull { it.text?.toString()?.takeIf { t -> t.isNotBlank() } }.joinToString("\n").take(500)
+
+    private fun summary(s: ScreenState) = "${appLabel(s.pkg)} · " + s.elements.filter { it.label.isNotBlank() }.take(8).joinToString(", ") { it.label.take(15) }
+
+    private fun appLabel(pkg: String?) = pkg?.let { p -> runCatching { app.packageManager.getApplicationLabel(app.packageManager.getApplicationInfo(p, 0)).toString() }.getOrDefault(p) } ?: "?"
+}

@@ -1,0 +1,109 @@
+package com.johun.fst
+
+import com.johun.fst.engine.BlockReason
+import com.johun.fst.engine.DeviceGuard
+import com.johun.fst.engine.EngineCaps
+import com.johun.fst.engine.EngineChoice
+import com.johun.fst.engine.EngineException
+import com.johun.fst.engine.EngineId
+import com.johun.fst.engine.EngineRequest
+import com.johun.fst.engine.EngineRouter
+import com.johun.fst.engine.EngineStatus
+import com.johun.fst.engine.ReasoningEngine
+import com.johun.fst.engine.Role
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RouterTest {
+    private class Fake(override val id: EngineId, var fail: Exception? = null, val onDevice: Boolean = false, val slowMs: Long = 0) : ReasoningEngine {
+        var calls = 0
+        override val caps = EngineCaps(true, false, false, 4000, onDevice, false)
+        override suspend fun status() = EngineStatus.Ready
+        override suspend fun generate(req: EngineRequest): String {
+            calls++
+            if (slowMs > 0) delay(slowMs)
+            fail?.let { throw it }
+            return "ok-$id"
+        }
+    }
+
+    private class Guard(var hot: Boolean = false, var low: Boolean = false) : DeviceGuard {
+        override fun thermalSevere() = hot
+        override fun lowBattery() = low
+    }
+
+    private var clock = 0L
+    private val remote = Fake(EngineId.REMOTE_API)
+    private val nano = Fake(EngineId.GEMINI_NANO, onDevice = true)
+    private val local = Fake(EngineId.LOCAL_VLM, onDevice = true)
+    private val guard = Guard()
+    private fun router(choice: EngineChoice = EngineChoice.AUTO) =
+        EngineRouter({ choice }, { id, _ -> listOf(remote, nano, local).first { it.id == id } }, guard) { clock }
+
+    private val req = { _: EngineCaps -> EngineRequest("s", emptyList(), timeoutMs = 15_000) }
+
+    @Test fun autoPrefersRemote() = runTest {
+        assertEquals(EngineId.REMOTE_API, router().run(Role.SCREEN_STEP, true, req).engine)
+    }
+
+    @Test fun fallbackAndRest30s() = runTest {
+        remote.fail = EngineException(BlockReason.ERROR, "down")
+        val r = router()
+        assertEquals(EngineId.GEMINI_NANO, r.run(Role.SCREEN_STEP, true, req).engine)
+        remote.fail = null
+        clock += 10_000
+        assertEquals(EngineId.GEMINI_NANO, r.run(Role.SCREEN_STEP, true, req).engine) // 아직 쉬는 중
+        clock += 21_000
+        assertEquals(EngineId.REMOTE_API, r.run(Role.SCREEN_STEP, true, req).engine)
+    }
+
+    @Test fun backgroundBlockedGoesToNext() = runTest {
+        nano.fail = EngineException(BlockReason.BACKGROUND, "Nano 백그라운드 차단")
+        val r = router(EngineChoice.NANO)
+        val res = r.run(Role.SCREEN_STEP, true, req)
+        assertEquals(EngineId.LOCAL_VLM, res.engine)
+        assertTrue(res.tried.first().contains("백그라운드"))
+    }
+
+    @Test fun quotaRestsOneHourWhenNoDelay() = runTest {
+        nano.fail = EngineException(BlockReason.QUOTA, "quota", 0)
+        val r = router(EngineChoice.NANO)
+        r.run(Role.SCREEN_STEP, true, req)
+        nano.fail = null
+        clock += 59 * 60_000
+        assertTrue(r.resting(EngineId.GEMINI_NANO, Role.SCREEN_STEP))
+        clock += 2 * 60_000
+        assertEquals(EngineId.GEMINI_NANO, r.run(Role.SCREEN_STEP, true, req).engine)
+    }
+
+    @Test fun autoSkipsNanoWhenTreeIsPoor() = runTest {
+        remote.fail = EngineException(BlockReason.ERROR, "down")
+        assertEquals(EngineId.LOCAL_VLM, router().run(Role.SCREEN_STEP, false, req).engine)
+        assertEquals(0, nano.calls)
+    }
+
+    @Test fun thermalAndBattery() = runTest {
+        guard.hot = true
+        assertEquals(EngineId.REMOTE_API, router(EngineChoice.NANO).run(Role.SCREEN_STEP, true, req).engine)
+        guard.hot = false; guard.low = true
+        assertEquals(EngineId.REMOTE_API, router(EngineChoice.LOCAL).run(Role.SCREEN_STEP, true, req).engine)
+        assertEquals(0, local.calls)
+    }
+
+    @Test fun stepTimeout15s() = runTest {
+        val slow = Fake(EngineId.REMOTE_API, slowMs = 20_000)
+        val r = EngineRouter({ EngineChoice.AUTO }, { id, _ -> if (id == EngineId.REMOTE_API) slow else nano }, guard) { clock }
+        val res = r.run(Role.SCREEN_STEP, true, req)
+        assertEquals(EngineId.GEMINI_NANO, res.engine)
+        assertTrue(res.tried.first().contains("시간 초과"))
+    }
+
+    @Test(expected = EngineException::class)
+    fun allFail() = runTest {
+        remote.fail = RuntimeException("x"); nano.fail = RuntimeException("y"); local.fail = RuntimeException("z")
+        router().run(Role.SCREEN_STEP, true, req)
+    }
+}

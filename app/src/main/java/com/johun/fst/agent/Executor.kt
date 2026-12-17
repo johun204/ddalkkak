@@ -1,0 +1,110 @@
+package com.johun.fst.agent
+
+import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
+import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME
+import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
+import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS
+import com.johun.fst.screen.Box
+import com.johun.fst.screen.Elements
+import com.johun.fst.screen.ScreenState
+import com.johun.fst.screen.UiElement
+import com.johun.fst.service.FstAccessibilityService
+import kotlinx.coroutines.delay
+
+/** 행동 실행. PiP 창 자리는 누르지 않고, 가려진 대상은 노드 클릭 → 스크롤로 피해 간다. */
+class Executor(private val svc: FstAccessibilityService) {
+
+    /** 실패하면 이유, 성공하면 null. password 는 모델을 거치지 않은 값(AI 입력). */
+    suspend fun exec(a: Action, s: ScreenState, el: UiElement?, point: Pair<Int, Int>?, password: String? = null): String? {
+        val node = el?.let { s.nodes[it.mark] }
+        return when (a.type) {
+            "tap", "long_press" -> {
+                val long = a.type == "long_press"
+                if (el != null && el.covered) {
+                    if (node != null && svc.clickNode(node, long)) null else uncover(s, el)
+                } else {
+                    val p = el?.let { Elements.visiblePoint(it.box, s.pip) } ?: point ?: return "누를 대상이 없어요"
+                    if (s.pip?.contains(p.first, p.second) == true) return "FST 창 자리라 누르지 않았어요"
+                    val ok = if (long) svc.longPress(p.first, p.second) else svc.tap(p.first, p.second)
+                    if (ok) null else "제스처가 취소됐어요"
+                }
+            }
+            "type" -> {
+                val text = password ?: a.text ?: return "입력할 글이 없어요"
+                val target = node?.takeIf { it.isEditable } ?: svc.focusedInput()
+                    ?: s.elements.firstOrNull { it.editable && !it.covered }?.let { s.nodes[it.mark] }
+                    ?: return "입력칸을 찾지 못했어요"
+                if (svc.setText(target, text)) null
+                else { svc.clickNode(target); delay(300); if (svc.setText(target, text)) null else "입력하지 못했어요" }
+            }
+            "scroll" -> {
+                val dir = a.direction ?: "down"
+                val forward = dir == "down" || dir == "right"
+                val scrollEl = el?.takeIf { it.scrollable } ?: s.elements.filter { it.scrollable && !it.covered }.maxByOrNull { it.box.area }
+                val n = scrollEl?.let { s.nodes[it.mark] }
+                if (n != null && svc.scrollNode(n, forward)) null else swipeDir(s, dir, scrollEl?.box)
+            }
+            "swipe" -> {
+                if (a.x != null && a.y != null && a.x2 != null && a.y2 != null) {
+                    val (x1, y1) = Elements.toPixel(a.x, a.y, s.w, s.h); val (x2, y2) = Elements.toPixel(a.x2, a.y2, s.w, s.h)
+                    if (svc.swipe(x1, y1, x2, y2)) null else "스와이프 실패"
+                } else swipeDir(s, a.direction ?: "up", null)
+            }
+            "drag" -> {
+                val (x1, y1) = el?.let { it.box.cx to it.box.cy } ?: point ?: return "끌 대상이 없어요"
+                val (x2, y2) = if (a.x2 != null && a.y2 != null) Elements.toPixel(a.x2, a.y2, s.w, s.h) else return "놓을 위치가 없어요"
+                if (svc.drag(x1, y1, x2, y2)) null else "끌기 실패"
+            }
+            "pinch" -> {
+                val (cx, cy) = el?.let { it.box.cx to it.box.cy } ?: point ?: (s.w / 2 to s.h / 2)
+                if (svc.pinch(cx, cy, a.direction != "in")) null else "핀치 실패"
+            }
+            "back" -> if (svc.global(GLOBAL_ACTION_BACK)) null else "뒤로 실패"
+            "home" -> if (svc.global(GLOBAL_ACTION_HOME)) null else "홈 실패"
+            "recents" -> if (svc.global(GLOBAL_ACTION_RECENTS)) null else "최근 앱 실패"
+            "notifications" -> if (svc.global(GLOBAL_ACTION_NOTIFICATIONS)) null else "알림창 실패"
+            "open_app" -> {
+                val (pkg, _) = svc.resolveApp(a.app.orEmpty()) ?: return "'${a.app}' 앱을 찾지 못했어요"
+                if (svc.launch(pkg)) null else "앱을 열지 못했어요"
+            }
+            "wait" -> { delay(2000); null }
+            else -> "모르는 동작 ${a.type}"
+        }
+    }
+
+    /** 가려진 대상: 담고 있는 스크롤 영역을 PiP 반대쪽으로 굴린다. 다음 단계에서 다시 읽는다. */
+    private suspend fun uncover(s: ScreenState, el: UiElement): String? {
+        val pip = s.pip ?: return "가려진 대상을 누르지 못했어요"
+        val container = s.elements.filter { it.scrollable && it.box.covers(el.box) }.minByOrNull { it.box.area }
+        val forward = pip.cy > s.h / 2 // PiP 가 아래면 내용을 위로 올린다
+        val n = container?.let { s.nodes[it.mark] }
+        if (n != null && svc.scrollNode(n, forward)) return "대상이 FST 창에 가려져 스크롤했어요. 다시 확인하세요"
+        swipeDir(s, if (forward) "down" else "up", container?.box)
+        return "대상이 FST 창에 가려져 화면을 옮겼어요. 다시 확인하세요"
+    }
+
+    /** 방향 스와이프(내용 기준: down = 아래 내용 보기). PiP 를 피해 x 를 고른다. */
+    private suspend fun swipeDir(s: ScreenState, dir: String, area: Box?): String? {
+        val b = area ?: Box(0, s.h / 6, s.w, s.h * 5 / 6)
+        var x = b.cx
+        val pip = s.pip
+        if (pip != null && x in pip.l..pip.r) x = if (pip.l - b.l > b.r - pip.r) (b.l + pip.l) / 2 else (pip.r + b.r) / 2
+        val y1 = b.t + b.h * 3 / 4; val y2 = b.t + b.h / 4
+        val ok = when (dir) {
+            "down" -> svc.swipe(x, y1, x, y2)
+            "up" -> svc.swipe(x, y2, x, y1)
+            "left" -> svc.swipe(b.l + b.w / 4, b.cy, b.l + b.w * 3 / 4, b.cy) // 왼쪽 내용 보기
+            else -> svc.swipe(b.l + b.w * 3 / 4, b.cy, b.l + b.w / 4, b.cy)
+        }
+        return if (ok) null else "스와이프 실패"
+    }
+
+    /** 광고·업데이트 팝업 닫기(권한 창은 건드리지 않음). 닫았으면 true. */
+    suspend fun closePopup(s: ScreenState): Boolean {
+        if (s.pkg in Guardrails.PERMISSION_PKGS) return false
+        val words = listOf("닫기", "나중에", "다음에", "건너뛰기", "취소", "오늘 하루 보지 않기", "오늘 그만 보기", "close", "skip", "not now", "later", "✕", "×", "x")
+        val el = s.elements.firstOrNull { e -> e.clickable && !e.covered && words.any { w -> e.label.trim().equals(w, true) || e.label.contains(w) && w.length >= 2 } }
+            ?: return false
+        return exec(Action("tap", mark = el.mark), s, el, null) == null
+    }
+}

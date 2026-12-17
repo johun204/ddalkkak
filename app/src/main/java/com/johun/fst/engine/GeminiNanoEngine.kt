@@ -1,0 +1,98 @@
+package com.johun.fst.engine
+
+import com.google.mlkit.genai.common.DownloadStatus
+import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.common.GenAiException
+import com.google.mlkit.genai.prompt.Generation
+import com.google.mlkit.genai.prompt.ImagePart
+import com.google.mlkit.genai.prompt.TextPart
+import com.google.mlkit.genai.prompt.generateContentRequest
+import kotlinx.coroutines.delay
+
+/**
+ * 기기 내장 Gemini Nano(AICore). live-subs NanoTranslator 방식.
+ * 글(요소 목록)만 보내는 "폰 안 텍스트" 경로가 기본, 이미지는 실험 옵션.
+ */
+class GeminiNanoEngine(private val imageEnabled: () -> Boolean = { false }) : ReasoningEngine {
+    override val id = EngineId.GEMINI_NANO
+    override val caps get() = EngineCaps(true, imageEnabled(), false, tokenLimit, true, true)
+
+    private val model by lazy { Generation.getClient() }
+    private var tokenLimit = 4000
+    private var ready = false
+
+    override suspend fun status(): EngineStatus = when (runCatching { model.checkStatus() }.getOrDefault(FeatureStatus.UNAVAILABLE)) {
+        FeatureStatus.AVAILABLE -> {
+            if (!ready) { tokenLimit = runCatching { model.getTokenLimit() }.getOrDefault(4000); ready = true }
+            EngineStatus.Ready
+        }
+        FeatureStatus.DOWNLOADABLE -> EngineStatus.NeedsDownload(0)
+        FeatureStatus.DOWNLOADING -> EngineStatus.Downloading(0f)
+        else -> EngineStatus.Unsupported("이 기기는 Gemini Nano 를 지원하지 않아요")
+    }
+
+    override suspend fun prepare(onProgress: (Float) -> Unit) {
+        var total = 0L
+        model.download().collect {
+            when (it) {
+                is DownloadStatus.DownloadStarted -> total = it.bytesToDownload
+                is DownloadStatus.DownloadProgress -> if (total > 0) onProgress(it.totalBytesDownloaded.toFloat() / total)
+                is DownloadStatus.DownloadCompleted -> onProgress(1f)
+                is DownloadStatus.DownloadFailed -> throw it.e
+            }
+        }
+        runCatching { model.warmup() }
+    }
+
+    suspend fun info(): Triple<Int, String, Int> {
+        val st = runCatching { model.checkStatus() }.getOrDefault(FeatureStatus.UNAVAILABLE)
+        val name = runCatching { model.getBaseModelName() }.getOrElse { "(${it.message})" }
+        val limit = runCatching { model.getTokenLimit() }.getOrDefault(-1)
+        return Triple(st, name, limit)
+    }
+
+    /** 문맥 4천 토큰 안에 들도록 오래된 대화부터 뺀다(글자수 근사: 한글 1자 ≈ 1토큰). */
+    fun flatten(req: EngineRequest): String {
+        val tools = if (req.tools.isEmpty()) "" else "\n\n도구를 쓰려면 다른 말 없이 JSON 한 줄만: {\"tool\":이름,\"args\":{...}}\n" +
+            req.tools.joinToString("\n") { "- ${it.name}: ${it.description} 인자 ${it.params}" }
+        val head = req.system + tools + "\n\n"
+        val budget = (tokenLimit - req.maxOutputTokens - head.length).coerceAtLeast(500)
+        val msgs = ArrayDeque(req.messages)
+        while (msgs.size > 1 && msgs.sumOf { it.text.length + 8 } > budget) msgs.removeFirst()
+        return head + msgs.joinToString("\n") { (if (it.role == "user") "사용자: " else "AI: ") + it.text.take(budget) } + "\nAI:"
+    }
+
+    override suspend fun generate(req: EngineRequest): String {
+        val prompt = flatten(req)
+        repeat(3) { attempt ->
+            try {
+                val r = if (req.images.isNotEmpty() && imageEnabled()) generateContentRequest(ImagePart(req.images.first()), TextPart(prompt)) {
+                    temperature = req.temperature; maxOutputTokens = req.maxOutputTokens
+                } else generateContentRequest(TextPart(prompt)) {
+                    temperature = req.temperature; maxOutputTokens = req.maxOutputTokens
+                }
+                return model.generateContent(r).candidates.firstOrNull()?.text?.trim().orEmpty()
+            } catch (e: GenAiException) {
+                when (e.errorCode) {
+                    GenAiException.ErrorCode.BUSY -> if (attempt < 2) delay(300L * (attempt + 1)) else throw EngineException(BlockReason.BUSY, "Nano 바쁨")
+                    GenAiException.ErrorCode.PER_APP_BATTERY_USE_QUOTA_EXCEEDED ->
+                        throw EngineException(BlockReason.QUOTA, "Nano 할당량 초과", e.retryDelay?.toMillis() ?: 0)
+                    GenAiException.ErrorCode.BACKGROUND_USE_BLOCKED -> throw EngineException(BlockReason.BACKGROUND, "Nano 백그라운드 차단")
+                    else -> throw EngineException(BlockReason.ERROR, "Nano 오류 ${e.errorCode}: ${e.message}")
+                }
+            }
+        }
+        throw EngineException(BlockReason.BUSY, "Nano 바쁨")
+    }
+
+    override fun release() {}
+
+    companion object {
+        fun statusName(s: Int) = when (s) {
+            FeatureStatus.AVAILABLE -> "AVAILABLE"
+            FeatureStatus.DOWNLOADABLE -> "DOWNLOADABLE"
+            FeatureStatus.DOWNLOADING -> "DOWNLOADING"
+            else -> "UNAVAILABLE"
+        }
+    }
+}

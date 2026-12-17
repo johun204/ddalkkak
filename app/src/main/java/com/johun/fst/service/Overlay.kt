@@ -1,0 +1,256 @@
+package com.johun.fst.service
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.text.InputType
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.view.WindowManager.LayoutParams as LP
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.johun.fst.screen.Box
+
+/**
+ * 접근성 오버레이(TYPE_ACCESSIBILITY_OVERLAY) — 다른 앱 위 표시 권한 없이 그린다.
+ * 테두리, 상단 배너, 탭·가리키기·분석 영역 표시, 음성 자막, 사용자 터치 감지, 확인 카드.
+ */
+class Overlay(private val ctx: Context) {
+    private val wm = ctx.getSystemService(WindowManager::class.java)
+    private val main = Handler(Looper.getMainLooper())
+    private val density = ctx.resources.displayMetrics.density
+    private fun dp(v: Int) = (v * density).toInt()
+
+    var onStopTap: () -> Unit = {}
+    var onUserTouch: () -> Unit = {}
+    /** 이 시각(elapsedRealtime)까지는 앱이 보낸 제스처 시간대라 터치 감지를 무시한다. */
+    @Volatile var gestureUntil = 0L
+
+    private var border: View? = null
+    private var banner: LinearLayout? = null
+    private var bannerText: TextView? = null
+    private var marks: MarksView? = null
+    private var subtitle: TextView? = null
+    private var watcher: View? = null
+    private var prompt: View? = null
+    private var labels: LabelsView? = null
+    private val hideLabels = Runnable { hideMarkLabels() }
+
+    private fun lp(w: Int, h: Int, flags: Int, gravity: Int = Gravity.TOP or Gravity.START) =
+        LP(w, h, LP.TYPE_ACCESSIBILITY_OVERLAY, flags or LP.FLAG_LAYOUT_IN_SCREEN or LP.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT).apply {
+            this.gravity = gravity
+            layoutInDisplayCutoutMode = LP.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
+
+    private val passThrough = LP.FLAG_NOT_TOUCHABLE or LP.FLAG_NOT_FOCUSABLE
+
+    private fun ui(f: () -> Unit) = if (Looper.myLooper() == Looper.getMainLooper()) f() else { main.post(f); Unit }
+
+    /** 조작 시작: 테두리 + 배너 + 표시층 + 터치 감지. 작업 중에는 화면이 꺼지지 않게 유지. */
+    fun showOperating() = ui {
+        if (border == null) {
+            border = View(ctx).apply {
+                background = GradientDrawable().apply { setStroke(dp(4), Color.parseColor("#7C4DFF")); cornerRadius = dp(28).toFloat() }
+            }
+            wm.addView(border, lp(LP.MATCH_PARENT, LP.MATCH_PARENT, passThrough or LP.FLAG_KEEP_SCREEN_ON))
+        }
+        if (marks == null) {
+            marks = MarksView(ctx)
+            wm.addView(marks, lp(LP.MATCH_PARENT, LP.MATCH_PARENT, passThrough))
+        }
+        if (banner == null) {
+            val tv = TextView(ctx).apply { setTextColor(Color.WHITE); textSize = 13f; maxLines = 2; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
+            val stop = TextView(ctx).apply { text = "■ 멈춤"; setTextColor(Color.parseColor("#FFCDD2")); textSize = 13f; setPadding(dp(12), 0, 0, 0) }
+            banner = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                background = GradientDrawable().apply { setColor(Color.parseColor("#E6311B92")); cornerRadius = dp(18).toFloat() }
+                addView(tv); addView(stop)
+                setOnClickListener { onStopTap() } // 배너(테두리 상단) 탭 = 즉시 중단
+            }
+            bannerText = tv
+            wm.addView(banner, lp(LP.MATCH_PARENT, LP.WRAP_CONTENT, LP.FLAG_NOT_FOCUSABLE, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { y = dp(36); width = (ctx.resources.displayMetrics.widthPixels * 0.92).toInt() })
+        }
+        startWatcher()
+    }
+
+    fun banner(text: String) = ui { bannerText?.text = text }
+
+    fun hideOperating() = ui {
+        listOf(border, marks, banner).forEach { v -> v?.let { runCatching { wm.removeView(it) } } }
+        border = null; marks = null; banner = null; bannerText = null
+        stopWatcher()
+    }
+
+    /** 음성 모드에서 배너만(목표 없이) 보여 줄 때. */
+    fun showVoiceBanner(text: String) { showOperating(); banner(text); ui { border?.visibility = View.GONE } }
+    fun showBorder() = ui { border?.visibility = View.VISIBLE }
+
+    fun subtitle(text: String?) = ui {
+        if (text.isNullOrBlank()) { subtitle?.let { runCatching { wm.removeView(it) } }; subtitle = null; return@ui }
+        if (subtitle == null) {
+            subtitle = TextView(ctx).apply {
+                setTextColor(Color.WHITE); textSize = 17f; setPadding(dp(16), dp(10), dp(16), dp(10)); gravity = Gravity.CENTER
+                background = GradientDrawable().apply { setColor(Color.parseColor("#CC000000")); cornerRadius = dp(14).toFloat() }
+            }
+            wm.addView(subtitle, lp(LP.WRAP_CONTENT, LP.WRAP_CONTENT, passThrough, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { y = dp(120) })
+        }
+        subtitle?.text = text
+    }
+
+    fun analyzing(box: Box?) = ui { marks?.analysis = box; marks?.invalidate() }
+    fun tapMark(x: Int, y: Int) = ui { marks?.tap(x, y) }
+    fun pointing(x: Int, y: Int, ms: Long) = ui { marks?.point(x, y, ms) }
+    fun clearPointing() = ui { marks?.pointAt = null; marks?.invalidate() }
+
+    /** 스크린샷 직전에 잠깐 감춘다(요소 목록·화면에 오버레이가 섞이지 않게). */
+    fun setCaptureHidden(hidden: Boolean) = ui {
+        // 번호 표시층도 감춘다 → 화면 에이전트 스크린샷에는 사용자용 번호가 들어가지 않는다
+        listOf(border, marks, banner, subtitle, prompt, labels).forEach { it?.alpha = if (hidden) 0f else 1f }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun startWatcher() {
+        if (watcher != null) return
+        watcher = View(ctx).apply {
+            setOnTouchListener { _, e ->
+                if (e.action == MotionEvent.ACTION_OUTSIDE && SystemClock.elapsedRealtime() > gestureUntil && prompt == null) onUserTouch()
+                false
+            }
+        }
+        wm.addView(watcher, lp(1, 1, LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCH_MODAL or LP.FLAG_WATCH_OUTSIDE_TOUCH))
+    }
+
+    private fun stopWatcher() { watcher?.let { runCatching { wm.removeView(it) } }; watcher = null }
+
+    /**
+     * 확인 카드. 버튼을 누르면 onResult(버튼 번호, 비밀번호 입력값).
+     * password=true 면 가려진 입력칸을 띄운다 — 값은 모델을 거치지 않고 바로 대상 칸에 넣는다.
+     */
+    fun prompt(title: String, body: String, buttons: List<String>, password: Boolean = false, input: Boolean = false,
+               image: android.graphics.Bitmap? = null, onResult: (Int, String?) -> Unit) = ui {
+        dismissPrompt()
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(12))
+            background = GradientDrawable().apply { setColor(Color.parseColor("#F2202124")); cornerRadius = dp(22).toFloat() }
+        }
+        box.addView(TextView(ctx).apply { text = title; setTextColor(Color.WHITE); textSize = 16f; paint.isFakeBoldText = true })
+        // 누를 대상 미리보기(버튼 주변 크롭). 캡처가 막힌 화면이면 이름만.
+        image?.let { b ->
+            box.addView(android.widget.ImageView(ctx).apply {
+                setImageBitmap(b); adjustViewBounds = true; maxHeight = dp(140)
+                setPadding(0, dp(8), 0, dp(4))
+            })
+        }
+        if (body.isNotBlank()) box.addView(TextView(ctx).apply { text = body; setTextColor(Color.parseColor("#DDDDDD")); textSize = 14f; setPadding(0, dp(6), 0, dp(6)); maxLines = 8 })
+        val pw = if (password || input) EditText(ctx).apply {
+            inputType = if (password) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_CLASS_TEXT
+            setTextColor(Color.WHITE); hint = if (password) "비밀번호" else "답"; setHintTextColor(Color.GRAY)
+            box.addView(this)
+        } else null
+        val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+        buttons.forEachIndexed { i, label ->
+            row.addView(Button(ctx).apply {
+                text = label; isAllCaps = false
+                setOnClickListener {
+                    val v = pw?.text?.toString()
+                    pw?.text?.clear()
+                    dismissPrompt()
+                    onResult(i, v)
+                }
+            })
+        }
+        box.addView(row)
+        prompt = FrameLayout(ctx).apply { addView(box); setPadding(dp(12), 0, dp(12), 0) }
+        val focus = password || input
+        val flags = if (focus) 0 else LP.FLAG_NOT_FOCUSABLE
+        wm.addView(prompt, lp(LP.MATCH_PARENT, LP.WRAP_CONTENT, flags or LP.FLAG_NOT_TOUCH_MODAL, Gravity.BOTTOM).apply {
+            y = dp(48)
+            if (focus) softInputMode = LP.SOFT_INPUT_STATE_VISIBLE or LP.SOFT_INPUT_ADJUST_RESIZE
+        })
+        pw?.requestFocus()
+    }
+
+    fun dismissPrompt() = ui { prompt?.let { runCatching { wm.removeView(it) } }; prompt = null }
+
+    /** "번호 보여줘": 요소 번호를 띄운다(터치 통과). ms 뒤 자동으로 사라진다. */
+    fun showMarkLabels(items: List<Pair<Int, Box>>, ms: Long) = ui {
+        if (labels == null) {
+            labels = LabelsView(ctx)
+            wm.addView(labels, lp(LP.MATCH_PARENT, LP.MATCH_PARENT, passThrough))
+        }
+        labels!!.items = items
+        labels!!.invalidate()
+        main.removeCallbacks(hideLabels)
+        main.postDelayed(hideLabels, ms)
+    }
+
+    fun hideMarkLabels() = ui { labels?.let { runCatching { wm.removeView(it) } }; labels = null }
+
+    fun destroy() { hideOperating(); subtitle(null); dismissPrompt(); hideMarkLabels() }
+
+    /** 사용자에게 보여 주는 번호표 */
+    private class LabelsView(ctx: Context) : View(ctx) {
+        var items: List<Pair<Int, Box>> = emptyList()
+        private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E6FFB300") }
+        private val line = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 3f; color = Color.parseColor("#CCFFB300") }
+        private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 34f; isFakeBoldText = true }
+        override fun onDraw(c: Canvas) {
+            val loc = IntArray(2).also(::getLocationOnScreen) // 화면 좌표 → 이 창 좌표
+            for ((n, b) in items) {
+                val l = (b.l - loc[0]).toFloat(); val t = (b.t - loc[1]).toFloat()
+                c.drawRect(l, t, (b.r - loc[0]).toFloat(), (b.b - loc[1]).toFloat(), line)
+                val w = txt.measureText("$n") + 16
+                c.drawRoundRect(RectF(l, t, l + w, t + 42), 10f, 10f, bg)
+                c.drawText("$n", l + 8, t + 33, txt)
+            }
+        }
+    }
+
+    /** 분석 영역, 탭 위치(잠깐), 누르기 전 가리키기(원 + 남은 시간 호). */
+    private class MarksView(ctx: Context) : View(ctx) {
+        var analysis: Box? = null
+        var pointAt: Triple<Int, Int, Long>? = null // x, y, 끝나는 시각
+        private var pointStart = 0L
+        private val taps = ArrayDeque<Triple<Int, Int, Long>>()
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 5f; color = Color.parseColor("#7C4DFF") }
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#557C4DFF") }
+        private val area = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 3f; color = Color.parseColor("#AA00E5FF"); pathEffect = android.graphics.DashPathEffect(floatArrayOf(18f, 12f), 0f) }
+
+        fun tap(x: Int, y: Int) { taps += Triple(x, y, SystemClock.uptimeMillis() + 600); invalidate() }
+        fun point(x: Int, y: Int, ms: Long) { pointStart = SystemClock.uptimeMillis(); pointAt = Triple(x, y, pointStart + ms); invalidate() }
+
+        override fun onDraw(c: Canvas) {
+            val now = SystemClock.uptimeMillis()
+            analysis?.let { c.drawRect(it.l.toFloat(), it.t.toFloat(), it.r.toFloat(), it.b.toFloat(), area) }
+            while (taps.isNotEmpty() && taps.first().third < now) taps.removeFirst()
+            taps.forEach { (x, y, end) ->
+                val k = (end - now) / 600f
+                c.drawCircle(x.toFloat(), y.toFloat(), 40f + (1 - k) * 40f, fill)
+            }
+            pointAt?.let { (x, y, end) ->
+                val total = (end - pointStart).coerceAtLeast(1)
+                val left = ((end - now).coerceAtLeast(0)).toFloat() / total
+                c.drawCircle(x.toFloat(), y.toFloat(), 34f, fill)
+                c.drawArc(RectF(x - 52f, y - 52f, x + 52f, y + 52f), -90f, 360f * left, false, stroke)
+                if (now >= end) pointAt = null
+            }
+            if (taps.isNotEmpty() || pointAt != null) postInvalidateOnAnimation()
+        }
+    }
+}

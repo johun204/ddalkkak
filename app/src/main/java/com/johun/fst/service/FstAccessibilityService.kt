@@ -1,0 +1,170 @@
+package com.johun.fst.service
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Path
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.Display
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import com.johun.fst.App
+import com.johun.fst.screen.ScreenReader
+import com.johun.fst.screen.ScreenState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+
+/** 화면 읽기·제스처·스크린샷·오버레이를 모두 맡는 접근성 서비스 하나. */
+class FstAccessibilityService : AccessibilityService() {
+    companion object {
+        @Volatile var instance: FstAccessibilityService? = null
+        val connected = MutableStateFlow(false)
+    }
+
+    lateinit var overlay: Overlay
+    /** 폴드 접힘·회전으로 화면 크기가 바뀔 때마다 증가 → 화면 에이전트가 다시 읽는다. */
+    @Volatile var displayVersion = 0
+    @Volatile var lastEventAt = 0L
+
+    override fun onServiceConnected() {
+        instance = this
+        overlay = Overlay(this)
+        connected.value = true
+        App.get(this).prefs.a11yWasOn = true
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent) { lastEventAt = SystemClock.elapsedRealtime() }
+    override fun onInterrupt() {}
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        displayVersion++
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        instance = null
+        connected.value = false
+        runCatching { overlay.destroy() }
+        return super.onUnbind(intent)
+    }
+
+    fun screenSize(): Pair<Int, Int> = runCatching { getSystemService(WindowManager::class.java).currentWindowMetrics.bounds.let { it.width() to it.height() } }
+        .getOrElse { resources.displayMetrics.let { it.widthPixels to it.heightPixels } }
+
+    /** 접근성 스크린샷(화면 녹화 허락 창 없음). 캡처가 막힌 화면(검은 화면)이면 (null, true). */
+    suspend fun screenshot(): Pair<Bitmap?, Boolean> {
+        overlay.setCaptureHidden(true)
+        delay(60)
+        try {
+            repeat(3) {
+                val r = suspendCancellableCoroutine<Result<Bitmap>> { cont ->
+                    takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                        override fun onSuccess(s: ScreenshotResult) {
+                            val hw = Bitmap.wrapHardwareBuffer(s.hardwareBuffer, s.colorSpace)
+                            val b = hw?.copy(Bitmap.Config.ARGB_8888, false)
+                            s.hardwareBuffer.close()
+                            cont.resume(if (b != null) Result.success(b) else Result.failure(IllegalStateException("변환 실패")))
+                        }
+                        override fun onFailure(code: Int) { cont.resume(Result.failure(IllegalStateException("$code"))) }
+                    })
+                }
+                r.getOrNull()?.let { b -> return if (isBlack(b)) null to true else b to false }
+                if (r.exceptionOrNull()?.message == "$ERROR_TAKE_SCREENSHOT_SECURE_WINDOW") return null to true
+                delay(400) // 호출 간격 제한
+            }
+            return null to false
+        } finally {
+            overlay.setCaptureHidden(false)
+        }
+    }
+
+    private fun isBlack(b: Bitmap): Boolean {
+        val s = Bitmap.createScaledBitmap(b, 8, 8, true)
+        val px = IntArray(64).also { s.getPixels(it, 0, 8, 0, 0, 8, 8) }
+        return px.all { (it shr 16 and 255) < 10 && (it shr 8 and 255) < 10 && (it and 255) < 10 }
+    }
+
+    suspend fun readScreen(withShot: Boolean): ScreenState {
+        val t0 = System.currentTimeMillis()
+        val (w, h) = screenSize()
+        val (shot, blocked) = if (withShot) screenshot() else null to false
+        return ScreenReader.read(this, packageName, w, h, shot, blocked, t0)
+    }
+
+    // ---- 제스처 ----
+    suspend fun gesture(g: GestureDescription, totalMs: Long): Boolean {
+        overlay.gestureUntil = SystemClock.elapsedRealtime() + totalMs + 400
+        return suspendCancellableCoroutine { cont ->
+            val ok = dispatchGesture(g, object : GestureResultCallback() {
+                override fun onCompleted(d: GestureDescription?) { if (cont.isActive) cont.resume(true) }
+                override fun onCancelled(d: GestureDescription?) { if (cont.isActive) cont.resume(false) }
+            }, null)
+            if (!ok && cont.isActive) cont.resume(false)
+        }
+    }
+
+    private fun stroke(path: Path, start: Long, dur: Long, cont: Boolean = false) = GestureDescription.StrokeDescription(path, start, dur, cont)
+    private fun pt(x: Int, y: Int) = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+    private fun line(x1: Int, y1: Int, x2: Int, y2: Int) = Path().apply { moveTo(x1.toFloat(), y1.toFloat()); lineTo(x2.toFloat(), y2.toFloat()) }
+
+    suspend fun tap(x: Int, y: Int) = run { overlay.tapMark(x, y); gesture(GestureDescription.Builder().addStroke(stroke(pt(x, y), 0, 60)).build(), 60) }
+    suspend fun longPress(x: Int, y: Int) = run { overlay.tapMark(x, y); gesture(GestureDescription.Builder().addStroke(stroke(pt(x, y), 0, 900)).build(), 900) }
+    suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long = 350) = gesture(GestureDescription.Builder().addStroke(stroke(line(x1, y1, x2, y2), 0, ms)).build(), ms)
+
+    /** 끌기: 길게 눌러 잡은 뒤 옮긴다. */
+    suspend fun drag(x1: Int, y1: Int, x2: Int, y2: Int): Boolean {
+        val hold = stroke(pt(x1, y1), 0, 700, true)
+        if (!gesture(GestureDescription.Builder().addStroke(hold).build(), 700)) return false
+        return gesture(GestureDescription.Builder().addStroke(hold.continueStroke(line(x1, y1, x2, y2), 0, 600, false)).build(), 600)
+    }
+
+    /** 핀치 줌: out = 벌리기(확대). */
+    suspend fun pinch(cx: Int, cy: Int, out: Boolean): Boolean {
+        val near = 60; val far = 360
+        val (a, b) = if (out) near to far else far to near
+        return gesture(GestureDescription.Builder()
+            .addStroke(stroke(line(cx - a, cy - a, cx - b, cy - b), 0, 450))
+            .addStroke(stroke(line(cx + a, cy + a, cx + b, cy + b), 0, 450)).build(), 450)
+    }
+
+    fun global(a: Int) = performGlobalAction(a)
+
+    fun setText(n: AccessibilityNodeInfo, text: String): Boolean {
+        n.refresh()
+        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+        return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    /** 지금 입력 초점이 있는 칸 */
+    fun focusedInput(): AccessibilityNodeInfo? = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable && it.packageName != packageName }
+
+    /** 노드 클릭(가려진 대상용). 클릭 가능한 조상까지 올라간다. */
+    fun clickNode(n: AccessibilityNodeInfo, long: Boolean = false): Boolean {
+        var cur: AccessibilityNodeInfo? = n
+        val act = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
+        repeat(5) {
+            val c = cur ?: return false
+            if ((if (long) c.isLongClickable else c.isClickable) && c.performAction(act)) return true
+            cur = c.parent
+        }
+        return false
+    }
+
+    fun scrollNode(n: AccessibilityNodeInfo, forward: Boolean) =
+        n.performAction(if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+
+    /** 앱 이름으로 실행할 앱 찾기. (패키지, 이름) */
+    fun resolveApp(name: String): Pair<String, String>? = AppResolver.resolve(this, name)
+
+    fun launch(pkg: String): Boolean {
+        val i = packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
+        return true
+    }
+}

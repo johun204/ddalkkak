@@ -1,0 +1,117 @@
+package com.johun.fst.engine
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.util.Base64
+import com.johun.fst.Profile
+import com.johun.fst.agent.ActionParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.job
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.coroutines.coroutineContext
+
+/** v1 의 OpenAI 호환 호출을 그대로 감싼 엔진(맥미니 oMLX 등). */
+class RemoteApiEngine(private val profile: () -> Profile?) : ReasoningEngine {
+    override val id = EngineId.REMOTE_API
+    override val caps get() = EngineCaps(true, profile()?.vision == true, true, 32_000, false, false)
+
+    override suspend fun status(): EngineStatus =
+        if (profile()?.baseUrl.isNullOrBlank()) EngineStatus.Unsupported("제공자 프로필 없음") else EngineStatus.Ready
+
+    override suspend fun generate(req: EngineRequest): String {
+        val p = profile() ?: throw EngineException(BlockReason.ERROR, "제공자 프로필 없음")
+        return call(p, req)
+    }
+
+    companion object {
+        fun jpegDataUrl(b: Bitmap, quality: Int = 80): String {
+            val out = ByteArrayOutputStream()
+            b.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            return "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        }
+
+        fun body(p: Profile, req: EngineRequest): JSONObject {
+            val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", req.system))
+            req.messages.forEachIndexed { i, m ->
+                val last = i == req.messages.lastIndex
+                if (last && m.role == "user" && req.images.isNotEmpty() && p.vision) {
+                    val parts = JSONArray().put(JSONObject().put("type", "text").put("text", m.text))
+                    req.images.forEach { parts.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", jpegDataUrl(it)))) }
+                    msgs.put(JSONObject().put("role", "user").put("content", parts))
+                } else msgs.put(JSONObject().put("role", m.role).put("content", m.text))
+            }
+            val b = JSONObject().put("model", p.model).put("messages", msgs)
+                .put("temperature", req.temperature.toDouble()).put("max_tokens", req.maxOutputTokens).put("stream", false)
+            if (req.tools.isNotEmpty()) b.put("tools", JSONArray(req.tools.map {
+                JSONObject().put("type", "function").put("function", JSONObject().put("name", it.name).put("description", it.description).put("parameters", JSONObject(it.params)))
+            }))
+            return b
+        }
+
+        /** 응답을 본문 글 또는 `{"tool":..,"args":..}` 로. */
+        fun parseResponse(text: String): String {
+            val msg = JSONObject(text).getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+            msg.optJSONArray("tool_calls")?.takeIf { it.length() > 0 }?.getJSONObject(0)?.getJSONObject("function")?.let { f ->
+                val args = f.opt("arguments").let { if (it is String) runCatching { JSONObject(it) }.getOrDefault(JSONObject()) else it as? JSONObject ?: JSONObject() }
+                return JSONObject().put("tool", f.getString("name")).put("args", args).toString()
+            }
+            return msg.optString("content").let { if (it == "null") "" else it }
+        }
+
+        suspend fun call(p: Profile, req: EngineRequest): String = withContext(Dispatchers.IO) {
+            val c = (URL(p.baseUrl.trimEnd('/') + "/chat/completions").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 4000
+                readTimeout = req.timeoutMs.toInt()
+                setRequestProperty("Content-Type", "application/json")
+                if (p.apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer ${p.apiKey}")
+            }
+            coroutineContext.job.invokeOnCompletion { c.disconnect() }
+            try {
+                c.outputStream.use { it.write(body(p, req).toString().toByteArray()) }
+                val code = c.responseCode
+                if (code == 429) throw EngineException(BlockReason.BUSY, "원격 혼잡(429)")
+                if (code !in 200..299) throw EngineException(BlockReason.ERROR, "HTTP $code " + (c.errorStream?.bufferedReader()?.readText()?.take(200) ?: ""))
+                parseResponse(c.inputStream.bufferedReader().use { it.readText() })
+            } catch (e: java.net.SocketTimeoutException) {
+                throw EngineException(BlockReason.TIMEOUT, "응답 시간 초과")
+            } catch (e: java.io.IOException) {
+                throw EngineException(BlockReason.ERROR, "연결 실패: ${e.message}")
+            } finally {
+                c.disconnect()
+            }
+        }
+
+        /** 설정 > 연결 테스트: 응답 속도, 이미지 지원, 도구 호출 성공 여부. */
+        suspend fun test(p: Profile): String {
+            val lines = mutableListOf<String>()
+            val t0 = System.currentTimeMillis()
+            val ok = runCatching { call(p, EngineRequest("짧게 답하세요.", listOf(ChatMsg("user", "안녕? 한 단어로.")), maxOutputTokens = 16, timeoutMs = 30_000)) }
+            if (ok.isFailure) return "연결 안 됨: ${ok.exceptionOrNull()?.message}\n주소와 맥미니 상태를 확인해 주세요."
+            lines += "응답 속도: ${System.currentTimeMillis() - t0}ms"
+            val img = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+            val vision = runCatching {
+                call(p.copy(vision = true), EngineRequest("짧게 답하세요.", listOf(ChatMsg("user", "이 이미지의 색은? 한 단어.")), listOf(img), maxOutputTokens = 16, timeoutMs = 30_000))
+            }
+            lines += "이미지: " + vision.fold({ if (it.contains("빨") || it.contains("red", true)) "지원 ✓" else "응답은 옴(\"${it.take(20)}\")" }, { "지원 안 함 (${it.message?.take(60)})" })
+            val tool = ToolSpec("get_time", "현재 시각을 알려준다", """{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}""")
+            val tc = runCatching {
+                call(p, EngineRequest("필요하면 도구를 부르세요.", listOf(ChatMsg("user", "서울 지금 몇 시야? 도구를 써.")), tools = listOf(tool), maxOutputTokens = 128, timeoutMs = 30_000))
+            }
+            lines += "도구 호출: " + tc.fold({ r ->
+                when {
+                    ActionParser.parseToolCall(r, setOf("get_time")) == null -> "실패 (\"${r.take(40)}\")"
+                    r.startsWith("{\"tool\"") -> "성공 ✓"
+                    else -> "본문 JSON 으로 성공(예비 파서) ✓"
+                }
+            }, { "오류 ${it.message?.take(60)}" })
+            return lines.joinToString("\n")
+        }
+    }
+}
