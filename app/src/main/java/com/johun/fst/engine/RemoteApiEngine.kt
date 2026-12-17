@@ -23,9 +23,15 @@ class RemoteApiEngine(private val profile: () -> Profile?) : ReasoningEngine {
     override suspend fun status(): EngineStatus =
         if (profile()?.baseUrl.isNullOrBlank()) EngineStatus.Unsupported("제공자 프로필 없음") else EngineStatus.Ready
 
+    /** 마지막 요청의 입력 토큰(서버가 usage 를 주면). 조작 기록에 남긴다. */
+    @Volatile var lastPromptTokens: Int = -1
+        private set
+
     override suspend fun generate(req: EngineRequest): String {
         val p = profile() ?: throw EngineException(BlockReason.ERROR, "제공자 프로필 없음")
-        return call(p, req)
+        val (text, tokens) = callWithUsage(p, req)
+        lastPromptTokens = tokens
+        return text
     }
 
     companion object {
@@ -110,7 +116,11 @@ class RemoteApiEngine(private val profile: () -> Profile?) : ReasoningEngine {
             } finally { c.disconnect() }
         }
 
-        suspend fun call(p: Profile, req: EngineRequest): String = withContext(Dispatchers.IO) {
+        fun promptTokens(body: String): Int = runCatching { JSONObject(body).optJSONObject("usage")?.optInt("prompt_tokens", -1) ?: -1 }.getOrDefault(-1)
+
+        suspend fun call(p: Profile, req: EngineRequest): String = callWithUsage(p, req).first
+
+        suspend fun callWithUsage(p: Profile, req: EngineRequest): Pair<String, Int> = withContext(Dispatchers.IO) {
             val c = (URL(p.baseUrl.trimEnd('/') + "/chat/completions").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
@@ -124,7 +134,8 @@ class RemoteApiEngine(private val profile: () -> Profile?) : ReasoningEngine {
                 val code = c.responseCode
                 if (code == 429) throw EngineException(BlockReason.BUSY, "원격 혼잡(429)")
                 if (code !in 200..299) throw EngineException(BlockReason.ERROR, "HTTP $code " + (c.errorStream?.bufferedReader()?.readText()?.take(200) ?: ""))
-                parseResponse(c.inputStream.bufferedReader().use { it.readText() })
+                val body = c.inputStream.bufferedReader().use { it.readText() }
+                parseResponse(body) to promptTokens(body)
             } catch (e: java.net.SocketTimeoutException) {
                 throw EngineException(BlockReason.TIMEOUT, "응답 시간 초과")
             } catch (e: java.io.IOException) {

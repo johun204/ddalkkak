@@ -60,9 +60,31 @@ action 종류: tap, long_press, swipe, scroll(direction, mark=스크롤영역), 
 - 보내기·결제·삭제처럼 되돌리기 어려운 동작이면 risky=true (앱이 사용자 확인을 받는다).
 - 광고·업데이트 팝업은 닫고 진행한다. 권한 허용 창은 목표에 꼭 필요할 때만 누른다.
 - 비밀번호칸은 text 를 비운 채 type 하면 앱이 사용자에게 직접 받는다.
-- 같은 동작이 통하지 않으면 다른 방법(좌표, 스크롤, 뒤로)을 쓴다.
+- 지난 단계 결과가 "화면 그대로"인 동작은 되풀이하지 말고 다른 방법(좌표, 스크롤, 뒤로)을 쓴다. 이전 화면 이미지는 없으니 지난 단계 기록으로 판단한다.
 - 목표를 다 이루면 done. 화면에서 확인한 내용을 result 에, 확인 근거를 evidence 에 쓴다.
 """.trim()
+
+        /**
+         * 행동 이력 압축. 각 줄 "N. 행동 '대상' (이유) → 결과" 에서 오래된 줄은 이유만 빼고 결과는 남긴다
+         * (결과를 잘라 먹으면 같은 곳을 맴돈다). 최근 keep 줄만.
+         */
+        fun compactHistory(history: List<String>, detailed: Int = 3, keep: Int = 8): List<String> =
+            history.takeLast(keep).let { h ->
+                h.mapIndexed { i, line ->
+                    if (i >= h.size - detailed) line
+                    else {
+                        val cut = line.lastIndexOf(" → ")
+                        if (cut < 0) line.take(80)
+                        else {
+                            val head = line.substring(0, cut).let { full ->
+                                val stripped = if (full.endsWith(")") && full.contains(" (")) full.substringBeforeLast(" (") else full
+                                if (stripped.trim().matches(Regex("[0-9]+[.]"))) full else stripped // 설명 전체가 괄호면 그대로
+                            }
+                            head.take(60) + line.substring(cut)
+                        }
+                    }
+                }
+            }
 
         val GROUND_SYSTEM = "스크린샷에서 요청한 대상의 위치를 찾는다. 다른 말 없이 JSON: {\"x\":0~1,\"y\":0~1}"
         val DESCRIBE_SYSTEM = "안드로이드 화면을 한국어로 짧게 설명한다. 버튼·입력칸·목록을 위에서 아래 순서로, 대략 위치(위/가운데/아래)와 함께."
@@ -201,11 +223,13 @@ action 종류: tap, long_press, swipe, scroll(direction, mark=스크롤영역), 
             val changed = !after.sameAs(screen)
             cached = after
             val label = el?.label?.takeIf { it.isNotBlank() }?.let { " '${it.take(20)}'" } ?: ""
-            val outcome = err ?: if (changed) "화면 바뀜" else "변화 없음"
+            // 결과 한 줄: 앱이 접근성 트리·스크린샷 비교로 판단(모델 호출 없음)
+            val outcome = err ?: if (changed) "화면 바뀜 (${where(after)})" else "화면 그대로"
             history += "$step. ${t.describe()}$label (${t.reason.take(60)}) → $outcome"
             if (err == null && changed) routeSteps += (if (t.type == "open_app") "${t.app} 열기" else t.describe().substringBefore(" [") + label)
+            val tokens = if (routed.engine == com.johun.fst.engine.EngineId.REMOTE_API) (app.engine(routed.engine, Role.SCREEN_STEP) as? com.johun.fst.engine.RemoteApiEngine)?.lastPromptTokens ?: -1 else -1
             app.store.addStep(task.log, StepLog(step, t.describe() + label, routed.engine.label, routed.ms, screen.readMs, pointMs, actMs, outcome,
-                screen.shot?.let { app.store.saveThumb(task.log, step, it) }))
+                screen.shot?.let { app.store.saveThumb(task.log, step, it) }, tokens))
 
             val stuck = detector.record(screen.sig, t.signature, changed)
             if (stuck != null) {
@@ -225,8 +249,8 @@ action 종류: tap, long_press, swipe, scroll(direction, mark=스크롤영역), 
     private fun request(caps: EngineCaps, task: ScreenTask, history: List<String>, s: ScreenState, routes: String, description: String): EngineRequest {
         val useImage = caps.image && s.shot != null && !s.captureBlocked
         val list = if (caps.maxContextTokens < 8000) Elements.compact(s.elements, s.w, s.h) else Elements.format(s.elements, s.w, s.h)
-        // 지난 단계: 최근 3개는 자세히, 그 앞은 짧게
-        val hist = history.mapIndexed { i, h -> if (i < history.size - 3) h.substringBefore(" (").take(50) else h }.takeLast(15)
+        // 지난 단계: 이전 스크린샷 대신 '행동 → 결과' 이력만(최근 8개, 이유는 최근 3개만)
+        val hist = compactHistory(history)
         val user = buildString {
             append("[지시서]\n목표: ${task.goal}\n")
             if (task.facts.isNotBlank()) append("알려진 사실: ${task.facts}\n")
@@ -242,6 +266,9 @@ action 종류: tap, long_press, swipe, scroll(direction, mark=스크롤영역), 
         return EngineRequest(SYSTEM, listOf(ChatMsg("user", user)),
             if (useImage) listOf(SetOfMark.draw(s.shot!!, s.elements, s.pip)) else emptyList(), maxOutputTokens = 1024, timeoutMs = 15_000)
     }
+
+    /** 동작 뒤 도착한 곳: 앱 이름 + 화면 첫 글자 요소 */
+    private fun where(s: ScreenState) = appLabel(s.pkg) + (s.elements.firstOrNull { it.label.isNotBlank() && !it.editable }?.label?.take(20)?.let { ": $it" } ?: "")
 
     /** 보내기 직전 초안: 화면 입력칸 글자 */
     private fun draftOf(s: ScreenState) = s.nodes.filterKeys { m -> s.element(m)?.editable == true }.values
