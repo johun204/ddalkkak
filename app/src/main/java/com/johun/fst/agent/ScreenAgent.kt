@@ -117,6 +117,7 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
         val routeSteps = mutableListOf<String>()
         var firstApp: String? = null
         var recoveredOnce = false
+        var stuckSig: String? = null // 막힘을 부른 동작 — 복구 뒤 또 하면 바로 막힘
         var cached: ScreenState? = null
         val routes = app.memory.relevantRoutes(task.goal).joinToString("\n") { "- ${it.app}: ${it.text}" }
 
@@ -172,6 +173,8 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
                 }
             }
 
+            if (stuckSig != null && action.signature == stuckSig)
+                return Report("막힘", "막혔던 동작(${action.describe()})을 복구 뒤에도 다시 하려고 해요", screen = summary(screen))
             // 대상 결정: 번호 → 좌표(가장 가까운 클릭 요소에 맞춤) → 위치 찾기 엔진
             var el: UiElement? = screen.element(action.mark)
             var point: Pair<Int, Int>? = null
@@ -256,6 +259,7 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
                 if (!recoveredOnce) {
                     // 1단계: 화면 에이전트 자체 복구(팝업 닫기 + 다른 방법 지시)
                     recoveredOnce = true
+                    stuckSig = t.signature
                     val closed = exec.closePopup(after)
                     history += "※ 막힘 감지: $stuck. ${if (closed) "팝업을 닫았어요. " else ""}다시 보고 번호 대신 좌표, 스크롤로 찾기, 뒤로 가기 중 다른 방법을 쓰세요."
                     if (closed) cached = null
@@ -278,7 +282,7 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             if (routes.isNotBlank()) append("참고 경로(전에 성공):\n$routes\n")
             if (task.amendments.isNotEmpty()) append("[사용자 수정 지시 — 가장 최근 것이 우선]\n" + task.amendments.joinToString("\n") { "- $it" } + "\n")
             append("[지난 단계]\n").append(if (hist.isEmpty()) "(없음)" else hist.joinToString("\n")).append('\n')
-            append("[현재 화면] 단계 ${task.step}/$MAX_STEPS · 앱 ${s.pkg ?: "?"}\n")
+            append("[현재 화면] 단계 ${task.step}/$MAX_STEPS · ${where(s)} (${s.pkg ?: "?"})\n")
             if (s.captureBlocked) append("(이 화면은 캡처가 막혀 요소 목록만 있음)\n")
             if (description.isNotBlank()) append("화면 설명: $description\n")
             append("요소:\n").append(list.ifBlank { "(요소 없음 — 좌표나 target 을 쓰세요)" })

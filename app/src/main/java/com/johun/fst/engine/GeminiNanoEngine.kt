@@ -13,7 +13,11 @@ import kotlinx.coroutines.delay
  * 기기 내장 Gemini Nano(AICore). live-subs NanoTranslator 방식.
  * 글(요소 목록)만 보내는 "폰 안 텍스트" 경로가 기본, 이미지는 실험 옵션.
  */
-class GeminiNanoEngine(private val imageEnabled: () -> Boolean = { false }) : ReasoningEngine {
+/**
+ * @param fstVisible FST 창(대화 화면 또는 PiP)이 보이는지. 폴드8 실측: PiP 일 때만 통과, 포그라운드 서비스+오버레이나
+ * 접근성 서비스만으로는 BACKGROUND_USE_BLOCKED → 안 보이면 부르지 않고 바로 다음 엔진으로.
+ */
+class GeminiNanoEngine(private val imageEnabled: () -> Boolean = { false }, private val fstVisible: () -> Boolean = { true }) : ReasoningEngine {
     override val id = EngineId.GEMINI_NANO
     override val caps get() = EngineCaps(true, imageEnabled(), false, tokenLimit, true, true)
 
@@ -22,7 +26,7 @@ class GeminiNanoEngine(private val imageEnabled: () -> Boolean = { false }) : Re
     private var ready = false
 
     override suspend fun status(): EngineStatus = when (runCatching { model.checkStatus() }.getOrDefault(FeatureStatus.UNAVAILABLE)) {
-        FeatureStatus.AVAILABLE -> {
+        FeatureStatus.AVAILABLE -> if (!fstVisible()) EngineStatus.Blocked(BlockReason.BACKGROUND, 5_000) else {
             if (!ready) { tokenLimit = runCatching { model.getTokenLimit() }.getOrDefault(4000); ready = true }
             EngineStatus.Ready
         }

@@ -70,7 +70,14 @@ class RulesTest {
     @Test fun stuckDetection() {
         val d = StuckDetector()
         assertNull(d.record(1, "tap:3", changed = false))
-        assertEquals("같은 화면에서 같은 동작을 두 번 했어요", d.record(1, "tap:3", changed = false))
+        assertEquals("같은 동작을 두 번 했는데 화면이 그대로예요", d.record(1, "tap:3", changed = false))
+        // 화면 서명이 흔들려도(5→6) 같은 행동 두 번 연속 '그대로'면 막힘
+        val j = StuckDetector()
+        assertNull(j.record(5, "tap:1", changed = false))
+        assertEquals("같은 동작을 두 번 했는데 화면이 그대로예요", j.record(6, "tap:1", changed = false))
+        // 사이에 다른 행동이 끼면 연속이 아님
+        val k = StuckDetector()
+        assertNull(k.record(5, "tap:1", changed = false)); assertNull(k.record(6, "scroll", changed = false)); assertNull(k.record(7, "tap:1", changed = false))
         val o = StuckDetector()
         listOf(1, 2, 1, 2).forEach { assertNull(o.record(it, "a$it", true)) }
         assertTrue(o.record(1, "x", true)!!.contains("오가고"))

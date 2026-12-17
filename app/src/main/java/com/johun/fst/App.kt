@@ -32,12 +32,25 @@ class App : Application(), DeviceGuard {
     private lateinit var remoteMain: RemoteApiEngine
     private lateinit var remoteScreen: RemoteApiEngine
 
+    /** 시작된(보이는) FST 화면 수 — 전체 화면·설정·PiP 모두 포함 */
+    @Volatile var startedActivities = 0
+        private set
+
     override fun onCreate() {
         super.onCreate()
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(a: android.app.Activity) { startedActivities++ }
+            override fun onActivityStopped(a: android.app.Activity) { startedActivities = (startedActivities - 1).coerceAtLeast(0) }
+            override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
+            override fun onActivityResumed(a: android.app.Activity) {}
+            override fun onActivityPaused(a: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
+            override fun onActivityDestroyed(a: android.app.Activity) {}
+        })
         prefs = Prefs(this)
         store = Store(this)
         memory = Memory(File(filesDir, "memory.json"))
-        nano = GeminiNanoEngine { getSharedPreferences("fst", MODE_PRIVATE).getBoolean("nanoImage", false) }
+        nano = GeminiNanoEngine({ getSharedPreferences("fst", MODE_PRIVATE).getBoolean("nanoImage", false) }, { startedActivities > 0 })
         localVlm = LocalVlmEngine(this)
         remoteMain = RemoteApiEngine { prefs.mainProfile() }
         remoteScreen = RemoteApiEngine { prefs.screenProfile() }
