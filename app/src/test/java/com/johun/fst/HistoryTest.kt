@@ -21,4 +21,17 @@ class HistoryTest {
         assertEquals("1. (응답을 해석하지 못함) → JSON 한 개로만 답할 것", c[0])
         assertEquals("2. 누르기 [3] '설정' → 화면 바뀜 (설정: 연결)", c[1])
     }
+
+    @Test fun whereUsesTitleOrSkipsNavButtons() {
+        assertEquals("설정: 폰 정보", ScreenAgent.whereText("설정", "폰 정보", listOf("상위 메뉴로 이동")))
+        assertEquals("설정: 연결", ScreenAgent.whereText("설정", "", listOf("상위 메뉴로 이동", "검색", "연결")))
+        assertEquals("설정", ScreenAgent.whereText("설정", "설정", listOf("상위 메뉴로 이동")))
+    }
+
+    @Test fun changeTextShowsNewItemsOnSameScreen() {
+        assertEquals("화면 바뀜 (설정: 폰 정보)", ScreenAgent.changeText("설정", "설정: 폰 정보", listOf("a"), listOf("b")))
+        assertEquals("화면 바뀜 (새로 보임: 일반, 접근성, 폰 정보)",
+            ScreenAgent.changeText("설정", "설정", listOf("연결", "디스플레이"), listOf("디스플레이", "일반", "접근성", "폰 정보", "개발자 옵션")))
+        assertEquals("화면 바뀜 (설정, 새 항목 없음)", ScreenAgent.changeText("설정", "설정", listOf("a"), listOf("a")))
+    }
 }

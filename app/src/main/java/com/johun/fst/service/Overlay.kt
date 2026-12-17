@@ -86,7 +86,8 @@ class Overlay(private val ctx: Context) {
                 setPadding(dp(14), dp(8), dp(14), dp(8))
                 background = GradientDrawable().apply { setColor(Color.parseColor("#E6311B92")); cornerRadius = dp(18).toFloat() }
                 addView(tv); addView(stop)
-                setOnClickListener { onStopTap() } // 배너(테두리 상단) 탭 = 즉시 중단
+                // 배너(테두리 상단) 탭 = 즉시 중단. 단 FST 자신의 제스처가 배너에 맞은 것이면 무시
+                setOnClickListener { if (!ownActionRecent()) onStopTap() }
             }
             bannerText = tv
             wm.addView(banner, lp(LP.MATCH_PARENT, LP.WRAP_CONTENT, LP.FLAG_NOT_FOCUSABLE, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { y = dp(36); width = (ctx.resources.displayMetrics.widthPixels * 0.92).toInt() })
@@ -95,6 +96,17 @@ class Overlay(private val ctx: Context) {
     }
 
     fun banner(text: String) = ui { bannerText?.text = text }
+
+    /**
+     * FST 가 제스처를 보내는 동안 배너를 터치 통과로 둔다.
+     * 화면 위쪽 버튼(예: 유튜브 검색)을 누르는 제스처가 배너에 맞아 '멈춤'이 되던 문제(실기기 확인).
+     */
+    fun bannerPassThrough(on: Boolean) = ui {
+        val v = banner ?: return@ui
+        val lp = v.layoutParams as? LP ?: return@ui
+        lp.flags = if (on) lp.flags or LP.FLAG_NOT_TOUCHABLE else lp.flags and LP.FLAG_NOT_TOUCHABLE.inv()
+        runCatching { wm.updateViewLayout(v, lp) }
+    }
 
     fun hideOperating() = ui {
         listOf(border, marks, banner).forEach { v -> v?.let { runCatching { wm.removeView(it) } } }

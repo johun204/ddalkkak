@@ -100,6 +100,12 @@ class FstAccessibilityService : AccessibilityService() {
     // ---- 제스처 ----
     suspend fun gesture(g: GestureDescription, totalMs: Long): Boolean {
         overlay.markOwnAction(totalMs + 1200)
+        overlay.bannerPassThrough(true)
+        delay(40) // 창 플래그가 입력 시스템에 반영될 시간
+        try { return dispatch(g) } finally { overlay.bannerPassThrough(false) }
+    }
+
+    private suspend fun dispatch(g: GestureDescription): Boolean {
         return suspendCancellableCoroutine { cont ->
             val ok = dispatchGesture(g, object : GestureResultCallback() {
                 override fun onCompleted(d: GestureDescription?) { if (cont.isActive) cont.resume(true) }

@@ -230,6 +230,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
 
     /** 모델 없이 즉시 중단(1초 이내). */
     fun stopNow() {
+        android.util.Log.w("FST", "stopNow 호출", Throwable("호출 위치"))
         val wasRunning = current != null || mainJob?.isActive == true
         pending?.complete(AgentUi.Answer(-1, null))
         taskJob?.cancel()

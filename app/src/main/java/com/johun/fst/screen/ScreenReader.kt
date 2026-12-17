@@ -16,6 +16,8 @@ class ScreenState(
     val captureBlocked: Boolean,
     val pip: Box?,
     val readMs: Long,
+    /** 앞 앱 창의 제목(접근성 창 title, 예: "연결", "폰 정보") */
+    val title: String = "",
 ) {
     val sig = Elements.signature(elements)
     val shotHash = shot?.let(::aHash) ?: 0L
@@ -44,6 +46,7 @@ object ScreenReader {
         var pip: Box? = null
         val roots = mutableListOf<AccessibilityNodeInfo>()
         var pkg: String? = null
+        var title = ""
         for (win in windows.sortedByDescending { it.layer }) {
             val root = win.root ?: continue
             val p = root.packageName?.toString()
@@ -53,7 +56,7 @@ object ScreenReader {
             }
             if (win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD || win.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
                 win.type == AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER || win.type == AccessibilityWindowInfo.TYPE_MAGNIFICATION_OVERLAY) continue
-            if (pkg == null && win.type == AccessibilityWindowInfo.TYPE_APPLICATION) pkg = p
+            if (pkg == null && win.type == AccessibilityWindowInfo.TYPE_APPLICATION) { pkg = p; title = win.title?.toString().orEmpty() }
             roots += root
         }
         if (pkg == null) pkg = svc.rootInActiveWindow?.packageName?.toString()?.takeIf { it != ownPkg }
@@ -89,7 +92,7 @@ object ScreenReader {
             e.copy(mark = i + 1, covered = pip != null && Elements.visiblePoint(e.box, pip) == null)
         }
         return ScreenState(els, sorted.mapIndexed { i, p -> (i + 1) to p.second }.toMap(), pkg, w, h, shot, captureBlocked, pip,
-            System.currentTimeMillis() - t0)
+            System.currentTimeMillis() - t0, title)
     }
 
     private fun childText(n: AccessibilityNodeInfo, depth: Int): String {
