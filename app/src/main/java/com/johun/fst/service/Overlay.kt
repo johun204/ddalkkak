@@ -36,8 +36,14 @@ class Overlay(private val ctx: Context) {
 
     var onStopTap: () -> Unit = {}
     var onUserTouch: () -> Unit = {}
-    /** 이 시각(elapsedRealtime)까지는 앱이 보낸 제스처 시간대라 터치 감지를 무시한다. */
+    /**
+     * 이 시각(elapsedRealtime)까지는 FST 자신의 동작 시간대(제스처·뒤로/홈·앱 실행·클릭·입력·스크롤 + 여유)라
+     * 터치 감지를 무시한다. 창이 바뀌며 늦게 오는 바깥 터치 신호를 사용자 터치로 잘못 세던 문제(실기기 제보).
+     */
     @Volatile var gestureUntil = 0L
+
+    fun markOwnAction(ms: Long) { gestureUntil = maxOf(gestureUntil, SystemClock.elapsedRealtime() + ms) }
+    fun ownActionRecent() = SystemClock.elapsedRealtime() < gestureUntil
 
     private var border: View? = null
     private var banner: LinearLayout? = null

@@ -99,7 +99,7 @@ class FstAccessibilityService : AccessibilityService() {
 
     // ---- 제스처 ----
     suspend fun gesture(g: GestureDescription, totalMs: Long): Boolean {
-        overlay.gestureUntil = SystemClock.elapsedRealtime() + totalMs + 400
+        overlay.markOwnAction(totalMs + 1200)
         return suspendCancellableCoroutine { cont ->
             val ok = dispatchGesture(g, object : GestureResultCallback() {
                 override fun onCompleted(d: GestureDescription?) { if (cont.isActive) cont.resume(true) }
@@ -133,9 +133,10 @@ class FstAccessibilityService : AccessibilityService() {
             .addStroke(stroke(line(cx + a, cy + a, cx + b, cy + b), 0, 450)).build(), 450)
     }
 
-    fun global(a: Int) = performGlobalAction(a)
+    fun global(a: Int): Boolean { overlay.markOwnAction(2000); return performGlobalAction(a) }
 
     fun setText(n: AccessibilityNodeInfo, text: String): Boolean {
+        overlay.markOwnAction(1200)
         n.refresh()
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
         return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
@@ -146,6 +147,7 @@ class FstAccessibilityService : AccessibilityService() {
 
     /** 노드 클릭(가려진 대상용). 클릭 가능한 조상까지 올라간다. */
     fun clickNode(n: AccessibilityNodeInfo, long: Boolean = false): Boolean {
+        overlay.markOwnAction(1500)
         var cur: AccessibilityNodeInfo? = n
         val act = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
         repeat(5) {
@@ -156,13 +158,16 @@ class FstAccessibilityService : AccessibilityService() {
         return false
     }
 
-    fun scrollNode(n: AccessibilityNodeInfo, forward: Boolean) =
-        n.performAction(if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+    fun scrollNode(n: AccessibilityNodeInfo, forward: Boolean): Boolean {
+        overlay.markOwnAction(1200)
+        return n.performAction(if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+    }
 
     /** 앱 이름으로 실행할 앱 찾기. (패키지, 이름) */
     fun resolveApp(name: String): Pair<String, String>? = AppResolver.resolve(this, name)
 
     fun launch(pkg: String): Boolean {
+        overlay.markOwnAction(2500)
         val i = packageManager.getLaunchIntentForPackage(pkg) ?: return false
         startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
         return true

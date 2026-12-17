@@ -112,6 +112,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // 작업 중 FST 자신의 동작(대상 앱에서 '뒤로' 등) 때문에 이 화면이 앞으로 나왔으면 멈추지 않고 바로 PiP 로 되돌린다
+        if (!isInPictureInPictureMode && app.controller.task.value != null && FstAccessibilityService.instance?.overlay?.ownActionRecent() == true) {
+            enterPip()
+            return
+        }
         app.controller.uiForeground = !isInPictureInPictureMode
     }
 
