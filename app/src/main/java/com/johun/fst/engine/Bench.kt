@@ -101,7 +101,7 @@ object Bench {
     fun request(s: BenchScreen, caps: EngineCaps): EngineRequest {
         val list = if (caps.maxContextTokens < 8000) Elements.compact(s.elements, W, H) else Elements.format(s.elements, W, H)
         val user = "[지시서]\n목표: ${s.goal}\n[지난 단계]\n(없음)\n[현재 화면] 단계 1/25 · 앱 ${s.app}\n요소:\n$list"
-        val img = if (caps.image) listOf(SetOfMark.draw(render(s), s.elements, null)) else emptyList()
+        val img = if (caps.image && (!caps.onDevice || !Elements.isRich(s.elements))) listOf(SetOfMark.draw(render(s), s.elements, null)) else emptyList()
         return EngineRequest(ScreenAgent.SYSTEM, listOf(ChatMsg("user", user)), img, maxOutputTokens = 200, timeoutMs = 15_000)
     }
 
@@ -115,14 +115,19 @@ object Bench {
             val st = runCatching { e.status() }.getOrElse { EngineStatus.Unsupported(it.message ?: "") }
             if (st !is EngineStatus.Ready) { out += Row(id.label, 0, 0, 0, EngineRouter.statusText(st)); continue }
             var ok = 0; var ms = 0L; var err = ""
+            val per = mutableListOf<String>()
             for (s in SCREENS) {
                 onProgress("${id.label} · ${s.name}")
                 val t0 = System.currentTimeMillis()
-                val r = runCatching { withTimeout(30_000) { e.generate(request(s, e.caps)) } }
-                ms += System.currentTimeMillis() - t0
-                r.onSuccess { if (correct(s, it)) ok++ }.onFailure { err = it.message ?: "오류" }
+                val r = runCatching { withTimeout(if (e.caps.onDevice) 90_000 else 30_000) { e.generate(request(s, e.caps)) } }
+                val one = System.currentTimeMillis() - t0
+                ms += one
+                val good = r.getOrNull()?.let { correct(s, it) } == true
+                if (good) ok++
+                r.onFailure { err = it.message ?: "오류" }
+                per += "${if (good) "○" else "×"}${s.name} ${one / 100 / 10.0}초"
             }
-            out += Row(id.label, ok, SCREENS.size, ms / SCREENS.size, err)
+            out += Row(id.label, ok, SCREENS.size, ms / SCREENS.size, (listOfNotNull(err.takeIf { it.isNotBlank() }) + per.joinToString(" ")).joinToString(" · "))
         }
         return out
     }

@@ -13,7 +13,7 @@ enum class Role(val label: String) {
 }
 
 /** 설정 > 화면 인식 엔진에서 역할별로 고르는 값. */
-enum class EngineChoice(val label: String) { AUTO("자동"), REMOTE("원격"), NANO("Gemini Nano"), LOCAL("폰 안 모델"), HYBRID("하이브리드") }
+enum class EngineChoice(val label: String) { AUTO("자동"), REMOTE("원격"), NANO("Gemini Nano"), LOCAL("폰 안 모델(실험)"), HYBRID("하이브리드(실험)") }
 
 data class EngineCaps(
     val text: Boolean, val image: Boolean, val grounding: Boolean,
@@ -84,12 +84,12 @@ object EngineOrder {
             Role.SCREEN_DESCRIBE, Role.GROUNDING -> listOf(EngineId.LOCAL_VLM, EngineId.REMOTE_API)
             else -> listOf(EngineId.GEMINI_NANO, EngineId.LOCAL_VLM, EngineId.REMOTE_API)
         }
-        // 자동: 원격이 응답하면 원격 → 목록이 충분하면 Nano 글 → 아니면 로컬 VLM
+        // 자동: 원격 → (목록이 충분하면) Nano 글.
+        // 폰 안 모델은 폴드8 실측에서 단계당 15~22초(15초 제한 초과)·간헐적 네이티브 충돌 → 자동에서는 빼고, 직접 고를 때만(실험)
         EngineChoice.AUTO -> when (role) {
-            Role.MAIN_AGENT -> listOf(EngineId.REMOTE_API, EngineId.GEMINI_NANO, EngineId.LOCAL_VLM)
-            Role.SCREEN_STEP -> if (richTree) listOf(EngineId.REMOTE_API, EngineId.GEMINI_NANO, EngineId.LOCAL_VLM)
-            else listOf(EngineId.REMOTE_API, EngineId.LOCAL_VLM)
-            Role.GROUNDING, Role.SCREEN_DESCRIBE -> listOf(EngineId.REMOTE_API, EngineId.LOCAL_VLM)
+            Role.MAIN_AGENT -> listOf(EngineId.REMOTE_API, EngineId.GEMINI_NANO)
+            Role.SCREEN_STEP -> if (richTree) listOf(EngineId.REMOTE_API, EngineId.GEMINI_NANO) else listOf(EngineId.REMOTE_API)
+            Role.GROUNDING, Role.SCREEN_DESCRIBE -> listOf(EngineId.REMOTE_API)
         }
     }
 }

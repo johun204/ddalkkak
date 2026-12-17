@@ -51,10 +51,15 @@ object ModelCatalog {
     fun partialBytes(ctx: Context, m: ModelEntry) = m.files.sumOf { f -> file(ctx, f).takeIf { it.exists() }?.length() ?: File(dir(ctx), f.file + ".part").length() }
     fun delete(ctx: Context, m: ModelEntry) = m.files.forEach { file(ctx, it).delete(); File(dir(ctx), it.file + ".part").delete() }
 
+    /**
+     * 와이파이 전용은 '데이터 무제한(UNMETERED)'이 아니라 실제 와이파이 연결로 판단한다.
+     * 숙소·포켓 와이파이처럼 '종량제'로 표시된 와이파이에서 영원히 대기하던 문제(실기기 확인).
+     */
     fun download(ctx: Context, m: ModelEntry, wifiOnly: Boolean) {
         val req = OneTimeWorkRequestBuilder<ModelDownloadWorker>()
-            .setInputData(workDataOf("id" to m.id))
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED).build())
+            .setInputData(workDataOf("id" to m.id, "wifiOnly" to wifiOnly))
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(androidx.work.BackoffPolicy.LINEAR, 30, java.util.concurrent.TimeUnit.SECONDS)
             .build()
         WorkManager.getInstance(ctx).enqueueUniqueWork("model-${m.id}", ExistingWorkPolicy.KEEP, req)
     }
@@ -72,8 +77,18 @@ object ModelCatalog {
 
 /** Range 요청으로 이어받고, 다 받으면 SHA-256 을 확인한다. */
 class ModelDownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    private fun onWifi(): Boolean {
+        val cm = applicationContext.getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val m = ModelCatalog.all.firstOrNull { it.id == inputData.getString("id") } ?: return@withContext Result.failure()
+        if (inputData.getBoolean("wifiOnly", true) && !onWifi()) {
+            setProgress(workDataOf("waitWifi" to true))
+            return@withContext Result.retry()
+        }
         val total = m.totalBytes
         var doneBefore = 0L
         for (f in m.files) {

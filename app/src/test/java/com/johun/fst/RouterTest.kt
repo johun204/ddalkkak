@@ -79,10 +79,13 @@ class RouterTest {
         assertEquals(EngineId.GEMINI_NANO, r.run(Role.SCREEN_STEP, true, req).engine)
     }
 
-    @Test fun autoSkipsNanoWhenTreeIsPoor() = runTest {
+    @Test fun autoSkipsNanoWhenTreeIsPoorAndNeverUsesLocal() = runTest {
         remote.fail = EngineException(BlockReason.ERROR, "down")
-        assertEquals(EngineId.LOCAL_VLM, router().run(Role.SCREEN_STEP, false, req).engine)
-        assertEquals(0, nano.calls)
+        // 자동: 목록이 빈약하면 Nano 안 씀, 폰 안 모델은 자동에서 빠짐(실측 15~22초·충돌) → 쓸 엔진 없음
+        assertTrue(runCatching { router().run(Role.SCREEN_STEP, false, req) }.exceptionOrNull() is EngineException)
+        assertEquals(0, nano.calls); assertEquals(0, local.calls)
+        // 직접 고르면 쓴다
+        assertEquals(EngineId.LOCAL_VLM, router(EngineChoice.LOCAL).run(Role.SCREEN_STEP, false, req).engine)
     }
 
     @Test fun thermalAndBattery() = runTest {

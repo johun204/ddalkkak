@@ -46,6 +46,7 @@ class LocalVlmEngine(private val ctx: Context, private val entry: ModelEntry = M
 
     private suspend fun ensureLoaded() = withContext(Dispatchers.Default) {
         if (handle != 0L) return@withContext
+        if (!LlamaNative.loaded) throw EngineException(BlockReason.ERROR, "네이티브 라이브러리를 불러오지 못했어요")
         val (m, p) = entry.files.map { ModelCatalog.file(ctx, it).path }
         handle = LlamaNative.load(m, p, 6, 4096)
         if (handle == 0L) throw EngineException(BlockReason.ERROR, "모델을 올리지 못했어요(메모리 부족?)")
@@ -62,7 +63,7 @@ class LocalVlmEngine(private val ctx: Context, private val entry: ModelEntry = M
             coroutineContext.job.invokeOnCompletion { if (it != null) LlamaNative.cancel(h) }
             LlamaNative.generate(h, rgba, img?.width ?: 0, img?.height ?: 0, prompt, req.maxOutputTokens, req.temperature)
         }
-        idleJob = scope.launch { delay(60_000); mutex.withLock { release() } }
+        idleJob = scope.launch { delay(60_000); mutex.withLock { freeNow() } }
         out ?: throw EngineException(BlockReason.ERROR, "로컬 모델 추론 실패")
     }
 
@@ -84,7 +85,15 @@ class LocalVlmEngine(private val ctx: Context, private val entry: ModelEntry = M
         listOf(ChatMsg("user", "이 화면을 설명해 줘.")), listOf(screen), maxOutputTokens = 256, jsonOnly = false,
     ))
 
+    /**
+     * 모델 내리기. 반드시 잠금 안에서 — 추론 중에 풀면 네이티브 충돌(폴드8 실측: 발열 SEVERE 리스너가 추론 중 해제 → SIGSEGV).
+     * 바깥(발열·삭제 버튼)에서는 이것을 부르면 진행 중인 추론이 끝난 뒤 내려간다.
+     */
     override fun release() {
+        scope.launch { mutex.withLock { freeNow() } }
+    }
+
+    private fun freeNow() {
         if (handle != 0L) { LlamaNative.free(handle); handle = 0L }
     }
 

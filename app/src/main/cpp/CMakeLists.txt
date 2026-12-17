@@ -18,6 +18,8 @@ set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
 set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
 set(GGML_BACKEND_DL OFF CACHE BOOL "" FORCE)
+# 실기기(폴드8)에서 Q4_K 8x8 재배열 커널(ggml_gemm_q4_K_8x8_q8_K)이 이미지 디코딩 중 SIGSEGV → 재배열 끔
+set(GGML_CPU_REPACK OFF CACHE BOOL "" FORCE)
 # 폴드8(SM8850) 기준: dotprod·i8mm·fp16 사용
 set(GGML_CPU_ARM_ARCH "armv8.6-a+dotprod+i8mm+fp16" CACHE STRING "" FORCE)
 

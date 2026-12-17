@@ -203,7 +203,7 @@ private fun Engines(app: App) {
                 }
             }
         }
-        Text("자동: 원격이 응답하면 원격 → 요소 목록이 충분하면 Gemini Nano(글) → 아니면 폰 안 모델. 발열이 심하면 폰 안 엔진을 끄고, 배터리 15% 미만이면 폰 안 모델을 건너뛰어요. 한 단계 15초 제한, 실패한 엔진은 30초 쉬어요.", fontSize = 12.sp)
+        Text("자동: 원격 → 요소 목록이 충분하면 Gemini Nano(글, FST 창이 보일 때만). 폰 안 모델은 느려서(폴드8 실측 단계당 15~22초) 자동에서 빠지고 직접 고를 때만 써요. 발열이 심하면 폰 안 엔진을 끄고, 배터리 15% 미만이면 폰 안 모델을 건너뛰어요. 한 단계 15초 제한, 실패한 엔진은 30초 쉬어요.", fontSize = 12.sp)
         HorizontalDivider(Modifier.padding(vertical = 12.dp))
         Text("Gemini Nano (AICore 관리)", fontWeight = FontWeight.Bold)
         Text(nano)
@@ -237,7 +237,7 @@ private fun ModelRow(app: App, m: ModelEntry, wifi: Boolean) {
             val state = when {
                 installed -> "설치됨"
                 w?.state == WorkInfo.State.RUNNING -> "내려받는 중 ${((w.progress.getFloat("p", 0f)) * 100).toInt()}%" + if (w.progress.getBoolean("verify", false)) " · 확인 중" else ""
-                w?.state == WorkInfo.State.ENQUEUED -> "대기 중(${if (wifi) "와이파이" else "네트워크"} 기다림)"
+                w?.state == WorkInfo.State.ENQUEUED -> "대기 중(${if (wifi) "와이파이 연결" else "네트워크"} 기다림, 30초마다 다시 시도)"
                 w?.state == WorkInfo.State.FAILED -> "실패: ${w.outputData.getString("error") ?: ""}"
                 ModelCatalog.partialBytes(ctx, m) > 0 -> "일부 받음 ${"%.0f".format(ModelCatalog.partialBytes(ctx, m) / 1e6)}MB (이어받기 가능)"
                 else -> "설치 안 됨"

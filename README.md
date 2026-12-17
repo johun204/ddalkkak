@@ -52,7 +52,7 @@
 설정 > 화면 인식 엔진에서 역할(메인, 화면 다음 행동, 요소 위치 찾기, 화면 설명)별로 자동/원격/Gemini Nano/폰 안 모델/하이브리드를 고릅니다.
 
 - **Gemini Nano**: AICore 관리. `BUSY` 는 짧게 재시도, 할당량 초과는 retryDelay(0이면 1시간) 동안 쉬고, `BACKGROUND_USE_BLOCKED` 는 바로 다음 엔진으로.
-- **폰 안 모델**: Qwen3-VL-2B-Instruct Q4_K_M + mmproj Q8_0 (Apache-2.0, 약 1.55GB). 설정에서 내려받기·삭제(이어받기, 와이파이 전용, SHA-256 확인). 좌표는 0~999 상대 좌표(공식 cookbook `rescale_coordinates`: `x/999*width`)를 정규화한 뒤 가장 가까운 클릭 가능 요소에 맞춥니다.
+- **폰 안 모델(실험)**: Qwen3-VL-2B-Instruct Q4_K_M + mmproj Q8_0 (Apache-2.0, 약 1.55GB). 폴드8 CPU 에서 단계당 15~22초라 '자동'에서는 쓰지 않고 직접 고를 때만 씁니다. 설정에서 내려받기·삭제(이어받기, 와이파이 전용, SHA-256 확인). 좌표는 0~999 상대 좌표(공식 cookbook `rescale_coordinates`: `x/999*width`)를 정규화한 뒤 가장 가까운 클릭 가능 요소에 맞춥니다.
 - 발열 SEVERE 면 폰 안 엔진을 끄고, 배터리 15% 미만이면 폰 안 모델을 건너뜁니다. 한 단계 15초 제한, 실패한 엔진은 30초 쉽니다.
 - **엔진 시험**: 앱에 넣은 화면 5장으로 엔진별 정답률·시간을 잽니다.
 - **Nano 관문 시험**: `checkStatus`·`getBaseModelName`·`getTokenLimit`, 다른 앱이 앞에 있을 때 세 상태의 `BACKGROUND_USE_BLOCKED` 여부, 한국어 요소 번호 고르기 10회.

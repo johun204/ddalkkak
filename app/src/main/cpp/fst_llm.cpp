@@ -47,7 +47,8 @@ Java_com_johun_fst_engine_LlamaNative_load(JNIEnv *env, jobject, jstring model, 
     if (!h->model) { delete h; return 0; }
     auto cp = llama_context_default_params();
     cp.n_ctx = nCtx;
-    cp.n_batch = 512;
+    cp.n_batch = 1024;
+    cp.n_ubatch = 1024;
     cp.n_threads = threads;
     cp.n_threads_batch = threads;
     h->ctx = llama_init_from_model(h->model, cp);
@@ -56,7 +57,8 @@ Java_com_johun_fst_engine_LlamaNative_load(JNIEnv *env, jobject, jstring model, 
     mcp.n_threads = threads;
     mcp.print_timings = false;
     mcp.warmup = false;
-    mcp.image_max_tokens = 1024; // 화면 한 장의 토큰 상한(속도)
+    // 화면 한 장 토큰 상한. 실기기: 1024 면 이미지 1장에 수십 초~SIGSEGV(배치 분할 시) → 256 으로(n_ubatch 보다 작게)
+    mcp.image_max_tokens = 256;
     h->mctx = mtmd_init_from_file(jstr(env, mmproj).c_str(), h->model, mcp);
     if (!h->ctx || !h->mctx) {
         if (h->mctx) mtmd_free(h->mctx);
@@ -112,7 +114,7 @@ Java_com_johun_fst_engine_LlamaNative_generate(JNIEnv *env, jobject, jlong ptr, 
         return nullptr;
     }
     llama_pos nPast = 0;
-    rc = mtmd_helper_eval_chunks(h->mctx, h->ctx, chunks, 0, 0, 512, true, &nPast);
+    rc = mtmd_helper_eval_chunks(h->mctx, h->ctx, chunks, 0, 0, 1024, true, &nPast);
     mtmd_input_chunks_free(chunks);
     if (rc != 0) { LOGE("eval 실패 %d", rc); return nullptr; }
 

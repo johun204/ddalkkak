@@ -271,7 +271,8 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
     }
 
     private fun request(caps: EngineCaps, task: ScreenTask, history: List<String>, s: ScreenState, routes: String, description: String): EngineRequest {
-        val useImage = caps.image && s.shot != null && !s.captureBlocked
+        // 폰 안 모델은 CPU 로 이미지 1장에 25~60초(폴드8 실측) → 접근성 트리가 빈약할 때만 이미지
+        val useImage = caps.image && s.shot != null && !s.captureBlocked && (!caps.onDevice || !Elements.isRich(s.elements))
         val list = if (caps.maxContextTokens < 8000) Elements.compact(s.elements, s.w, s.h) else Elements.format(s.elements, s.w, s.h)
         // 지난 단계: 이전 스크린샷 대신 '행동 → 결과' 이력만(최근 8개, 이유는 최근 3개만)
         val hist = compactHistory(history)

@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import kotlinx.coroutines.launch
 import com.johun.fst.App
 
 /**
@@ -18,6 +19,7 @@ class ShellCommandReceiver : BroadcastReceiver() {
         val ctl = app.controller
         when {
             i.getBooleanExtra("dump", false) -> dump(app)
+            i.hasExtra("vlm") -> vlmProbe(app, i.getIntExtra("vlm", 0))
             i.getBooleanExtra("voice", false) -> ctl.startVoice()
             i.hasExtra("answer") -> ctl.answerPrompt(i.getIntExtra("answer", 0))
             else -> i.getStringExtra("text")?.let { ctl.submit(it) }
@@ -34,6 +36,21 @@ class ShellCommandReceiver : BroadcastReceiver() {
             t.steps.forEach { st ->
                 Log.i(TAG, "step ${st.n} ${st.action} → ${st.note} | ${st.engine} 모델 ${st.modelMs}ms 읽기 ${st.readMs}ms 가리키기 ${st.pointMs}ms 터치 ${st.actMs}ms 토큰 ${st.tokens}")
             }
+        }
+    }
+
+    /** 폰 안 모델 점검: size=0 이면 글만, 아니면 size×size 회색 이미지. 결과·시간을 logcat 으로. */
+    private fun vlmProbe(app: App, size: Int) {
+        val pending = goAsync()
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+            try {
+                val img = if (size > 0) android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.GRAY) } else null
+                val t0 = System.currentTimeMillis()
+                Log.i(TAG, "vlm 시작 size=$size")
+                val r = app.localVlm.generate(com.johun.fst.engine.EngineRequest("짧게 답하세요.", listOf(com.johun.fst.engine.ChatMsg("user", if (img != null) "이 이미지의 색은?" else "1+1은?")),
+                    listOfNotNull(img), maxOutputTokens = 16, temperature = 0f, timeoutMs = 120_000))
+                Log.i(TAG, "vlm 끝 ${System.currentTimeMillis() - t0}ms: $r")
+            } catch (e: Exception) { Log.i(TAG, "vlm 오류 ${e.message}") } finally { pending.finish() }
         }
     }
 
