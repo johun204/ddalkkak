@@ -35,7 +35,8 @@ class Overlay(private val ctx: Context) {
     private fun dp(v: Int) = (v * density).toInt()
 
     var onStopTap: () -> Unit = {}
-    var onUserTouch: () -> Unit = {}
+    /** 사용자 터치로 판단될 때. 인자는 진단 정보(장치·좌표) — 조작 기록에 남긴다 */
+    var onUserTouch: (String) -> Unit = {}
     /**
      * 이 시각(elapsedRealtime)까지는 FST 자신의 동작 시간대(제스처·뒤로/홈·앱 실행·클릭·입력·스크롤 + 여유)라
      * 터치 감지를 무시한다. 창이 바뀌며 늦게 오는 바깥 터치 신호를 사용자 터치로 잘못 세던 문제(실기기 제보).
@@ -153,9 +154,12 @@ class Overlay(private val ctx: Context) {
         watcher = View(ctx).apply {
             setOnTouchListener { _, e ->
                 if (e.action == MotionEvent.ACTION_OUTSIDE) {
-                    android.util.Log.w("FST", "바깥 터치 dev=${e.deviceId} src=${e.source} flags=${e.flags} tool=${e.getToolType(0)} 자기동작후=${SystemClock.elapsedRealtime() - gestureUntil}ms prompt=${prompt != null}")
+                    android.util.Log.w("FST", "바깥 터치 dev=${e.deviceId} src=${e.source} flags=${e.flags} tool=${e.getToolType(0)} 자기동작후=${SystemClock.elapsedRealtime() - gestureUntil}ms prompt=${prompt != null} xy=${e.rawX},${e.rawY}")
                     // 접근성으로 주입된 터치(FST 자신의 제스처: 장치 -1, 접근성 플래그)는 시간과 상관없이 사용자 터치가 아니다
-                    if (!isInjected(e.deviceId, e.flags) && SystemClock.elapsedRealtime() > gestureUntil && prompt == null) onUserTouch()
+                    // 좌표가 남아 있으면 FST 자신의 창(PiP·배너·카드)을 건드린 것(다른 앱 창이면 Android 가 좌표를 0 으로 지움) → 작업 화면 터치 아님
+                    val ownWindow = e.rawX != 0f || e.rawY != 0f
+                    if (!isInjected(e.deviceId, e.flags) && !ownWindow && SystemClock.elapsedRealtime() > gestureUntil && prompt == null)
+                        onUserTouch("장치 ${e.deviceId}, 도구 ${e.getToolType(0)}")
                 }
                 false
             }

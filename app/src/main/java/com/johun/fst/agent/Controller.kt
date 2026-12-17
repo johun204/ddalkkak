@@ -209,7 +209,12 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         current = t
         app.store.add(Msg("assistant", "화면 작업 시작: $goal", taskId = log.id))
         s.overlay.onStopTap = { stopNow() }
-        s.overlay.onUserTouch = { t.userTouched = true }
+        s.overlay.onUserTouch = { info -> t.lastTouch = info; t.userTouched = true }
+        // 작업 중에는 화면이 꺼지거나 잠기지 않게(끝나거나 멈추면 finally 에서 해제)
+        @Suppress("DEPRECATION")
+        val wake = app.getSystemService(android.os.PowerManager::class.java)
+            .newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "fst:task")
+            .apply { setReferenceCounted(false); acquire(30 * 60_000L) }
         s.overlay.showOperating()
         progress(t)
         pipRequest.tryEmit(true)
@@ -219,6 +224,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         val rep = try { job.await() } catch (e: CancellationException) { Report("부분 완료", "사용자가 멈췄어요") }
         catch (e: Exception) { Report("막힘", "오류: ${e.message}") }
         finally {
+            runCatching { wake.release() }
             current = null
             task.value = null
             s.overlay.hideOperating()
@@ -244,14 +250,22 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
 
     override suspend fun confirm(title: String, body: String, yes: String) = ask(title, body, listOf(yes, "취소")).index == 0
 
-    override suspend fun ask(title: String, body: String, buttons: List<String>, password: Boolean, input: Boolean, image: Bitmap?): AgentUi.Answer {
+    override suspend fun ask(title: String, body: String, buttons: List<String>, password: Boolean, input: Boolean, image: Bitmap?): AgentUi.Answer =
+        askTimed(title, body, buttons, password, input, image, 0, 0)
+
+    /** timeoutMs 안에 답이 없으면 defaultIndex 로 답한 것으로 본다(0 이면 끝까지 기다림). */
+    private suspend fun askTimed(title: String, body: String, buttons: List<String>, password: Boolean = false, input: Boolean = false,
+                                 image: Bitmap? = null, timeoutMs: Long, defaultIndex: Int): AgentUi.Answer {
         val d = CompletableDeferred<AgentUi.Answer>()
         pending = d
         prompt.value = PromptUi(title, body, buttons, input, password, image)
         app.store.add(Msg("assistant", "$title\n$body"))
         svc?.overlay?.prompt(title, body, buttons, password, input, image) { i, v -> d.complete(AgentUi.Answer(i, v)) }
         if (voiceMode.value && !password) scope.launch { voice.speak("$title. ${body.take(200)}"); startVoiceLoop() }
-        return try { d.await() } finally {
+        return try {
+            if (timeoutMs > 0) kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { d.await() } ?: AgentUi.Answer(defaultIndex, null)
+            else d.await()
+        } finally {
             pending = null
             prompt.value = null
             svc?.overlay?.dismissPrompt()
@@ -277,16 +291,18 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
                 uiForeground -> { s.overlay.banner("FST 화면이 열려 있어 잠시 멈춤 · PiP 로 돌아가면 이어가요"); delay(500) }
                 task.userTouched -> {
                     task.userTouched = false
-                    // 손을 뗄 때까지 잠깐 기다린 뒤 화면을 다시 본다. 같은 앱·같은 화면이면 묻지 않고 이어감
+                    // 손을 뗄 때까지 잠깐 기다린 뒤 화면을 다시 본다.
+                    // 같은 앱·같은 화면이면 묻지 않고 이어감. 바뀌었으면 '멈출까요?'를 묻고 5초 안에 답이 없으면 계속.
                     delay(1500)
                     if (task.userTouched) continue
                     val now = s.readScreen(withShot = false)
                     if (TouchPolicy.resumeWithoutAsking(task.lastPkg, task.lastTitle, now.pkg, now.title)) {
-                        task.events += "사용자 터치, 화면 그대로 → 이어감"
+                        task.events += "사용자 터치(${task.lastTouch}), 화면 그대로 → 이어감"
                         continue
                     }
-                    if (ask("화면을 직접 만지셨어요", "다른 화면으로 바뀌었어요. 계속할까요, 멈출까요?", listOf("계속", "멈춤")).index != 0) return false
-                    task.events += "사용자가 화면을 바꾼 뒤 '계속' — 지금 화면부터 이어감"
+                    val a = askTimed("화면을 만지셨어요", "멈출까요? 5초 안에 답이 없으면 지금 화면부터 계속해요.", listOf("멈춤", "계속"), timeoutMs = 5_000, defaultIndex = 1)
+                    if (a.index == 0 || a.index < 0) return false
+                    task.events += "사용자 터치(${task.lastTouch}) 뒤 화면 바뀜 → 계속(또는 5초 무응답) — 지금 화면부터 이어감"
                 }
                 else -> return true
             }

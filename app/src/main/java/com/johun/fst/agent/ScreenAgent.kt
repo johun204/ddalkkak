@@ -24,6 +24,7 @@ class ScreenTask(val goal: String, val facts: String, val constraints: String, v
     val mailbox = ConcurrentLinkedQueue<String>()
     val amendments = mutableListOf<String>()
     @Volatile var userTouched = false
+    @Volatile var lastTouch = ""
     @Volatile var step = 0
     @Volatile var lastAction = ""
     @Volatile var engineNote = ""
