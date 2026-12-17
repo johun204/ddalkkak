@@ -106,3 +106,11 @@ object Elements {
         return candidates.maxByOrNull { it.area }?.let { it.cx to it.cy }
     }
 }
+
+/** 스크롤할 영역 고르기(순수 함수, 단위 테스트용). */
+object Scroll {
+    fun pick(els: List<UiElement>, dir: String, w: Int, h: Int): UiElement? {
+        val vertical = dir == "up" || dir == "down"
+        return els.filter { it.scrollable && !it.covered && (if (vertical) it.box.h >= h / 4 else it.box.w >= w / 2) }.maxByOrNull { it.box.area }
+    }
+}

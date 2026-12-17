@@ -38,4 +38,17 @@ class ProfileTest {
         val old = Profile.from(JSONObject("""{"id":"a","name":"n","baseUrl":"u","apiKey":"plain","model":"m","vision":true}"""), open)
         assertEquals("plain", old.apiKey); assertTrue(old.headers.isEmpty())
     }
+
+    @Test fun reasoningModelResponses() {
+        assertEquals("안녕", RemoteApiEngine.parseResponse("""{"choices":[{"message":{"content":"안녕"},"finish_reason":"stop"}]}"""))
+        // 본문이 비고 추론 글에 답 JSON 이 있으면 그것을 쓴다
+        val r = RemoteApiEngine.parseResponse("""{"choices":[{"message":{"content":"","reasoning_content":"생각… {\"action\":\"tap\",\"mark\":3}"},"finish_reason":"stop"}]}""")
+        assertTrue(r.contains("\"mark\":3"))
+        // 추론만 하다 한도에서 잘리면 이유가 드러나는 오류
+        val e = runCatching { RemoteApiEngine.parseResponse("""{"choices":[{"message":{"content":null,"reasoning_content":"아직 생각 중"},"finish_reason":"length"}]}""") }.exceptionOrNull()
+        assertTrue(e!!.message!!.contains("출력 한도"))
+        // 도구 호출
+        val tc = RemoteApiEngine.parseResponse("""{"choices":[{"message":{"content":null,"tool_calls":[{"function":{"name":"remember","arguments":"{\"text\":\"x\"}"}}]}}]}""")
+        assertEquals("x", com.johun.fst.agent.ActionParser.parseToolCall(tc, setOf("remember"))!!.args.getString("text")) // JSON 키 순서는 보장되지 않음
+    }
 }

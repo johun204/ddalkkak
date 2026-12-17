@@ -57,4 +57,13 @@ class ElementsTest {
         val lines = Elements.format(els, 100, 100).lines()
         assertTrue(lines[0].startsWith("[2]")); assertTrue(lines[1].endsWith("가려짐"))
     }
+
+    @Test fun scrollAreaIgnoresThinStrips() {
+        fun sc(m: Int, b: Box) = UiElement(m, b, "", "", "androidx.recyclerview.widget.RecyclerView", false, false, true)
+        val chips = sc(1, Box(0, 100, 1248, 220))      // 위쪽 칩 줄(가로 스크롤)
+        val list = sc(2, Box(0, 300, 1248, 1900))      // 세로 목록
+        assertEquals(2, com.johun.fst.screen.Scroll.pick(listOf(chips, list), "down", 1248, 1972)!!.mark)
+        assertNull(com.johun.fst.screen.Scroll.pick(listOf(chips), "down", 1248, 1972)) // 없으면 화면 가운데 스와이프
+        assertEquals(1, com.johun.fst.screen.Scroll.pick(listOf(chips), "left", 1248, 1972)!!.mark)
+    }
 }

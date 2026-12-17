@@ -55,12 +55,19 @@ class RemoteApiEngine(private val profile: () -> Profile?) : ReasoningEngine {
 
         /** 응답을 본문 글 또는 `{"tool":..,"args":..}` 로. */
         fun parseResponse(text: String): String {
-            val msg = JSONObject(text).getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+            val choice = JSONObject(text).getJSONArray("choices").getJSONObject(0)
+            val msg = choice.getJSONObject("message")
             msg.optJSONArray("tool_calls")?.takeIf { it.length() > 0 }?.getJSONObject(0)?.getJSONObject("function")?.let { f ->
                 val args = f.opt("arguments").let { if (it is String) runCatching { JSONObject(it) }.getOrDefault(JSONObject()) else it as? JSONObject ?: JSONObject() }
                 return JSONObject().put("tool", f.getString("name")).put("args", args).toString()
             }
-            return msg.optString("content").let { if (it == "null") "" else it }
+            fun str(k: String) = msg.optString(k).takeIf { it.isNotBlank() && it != "null" }
+            str("content")?.let { return it }
+            // 추론 모델(inkling 등): 본문이 비면 추론 글에서 답(JSON)을 찾는다
+            val reasoning = str("reasoning_content") ?: str("reasoning")
+            if (reasoning != null && ActionParser.extractJson(reasoning) != null) return reasoning
+            val finish = choice.optString("finish_reason")
+            throw EngineException(BlockReason.ERROR, if (finish == "length") "빈 응답(추론이 출력 한도를 다 씀)" else "빈 응답($finish)")
         }
 
         /** 요청 헤더: Content-Type, Authorization(키가 있으면), 프로필의 커스텀 헤더(같은 이름이면 커스텀이 이김). */
@@ -133,17 +140,17 @@ class RemoteApiEngine(private val profile: () -> Profile?) : ReasoningEngine {
             lines += runCatching { listModels(p) }.fold({ "모델 목록: ${it.size}개" + (if (p.model !in it && it.isNotEmpty()) " (고른 모델 '${p.model}' 이 목록에 없음)" else "") }, { "모델 목록: 받지 못함 (${it.message?.take(60)})" })
             if (p.model.isBlank()) return (lines + "모델을 먼저 골라 주세요").joinToString("\n")
             val t0 = System.currentTimeMillis()
-            val ok = runCatching { call(p, EngineRequest("짧게 답하세요.", listOf(ChatMsg("user", "안녕? 한 단어로.")), maxOutputTokens = 16, timeoutMs = 30_000)) }
+            val ok = runCatching { call(p, EngineRequest("짧게 답하세요.", listOf(ChatMsg("user", "안녕? 한 단어로.")), maxOutputTokens = 256, timeoutMs = 30_000)) }
             if (ok.isFailure) return (lines + "대화 호출 실패: ${ok.exceptionOrNull()?.message}" + "주소·키·커스텀 헤더와 맥미니 상태를 확인해 주세요.").joinToString("\n")
             lines += "응답 속도: ${System.currentTimeMillis() - t0}ms"
             val img = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
             val vision = runCatching {
-                call(p.copy(vision = true), EngineRequest("짧게 답하세요.", listOf(ChatMsg("user", "이 이미지의 색은? 한 단어.")), listOf(img), maxOutputTokens = 16, timeoutMs = 30_000))
+                call(p.copy(vision = true), EngineRequest("짧게 답하세요.", listOf(ChatMsg("user", "이 이미지의 색은? 한 단어.")), listOf(img), maxOutputTokens = 256, timeoutMs = 30_000))
             }
             lines += "이미지: " + vision.fold({ if (it.contains("빨") || it.contains("red", true)) "지원 ✓" else "응답은 옴(\"${it.take(20)}\")" }, { "지원 안 함 (${it.message?.take(60)})" })
             val tool = ToolSpec("get_time", "현재 시각을 알려준다", """{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}""")
             val tc = runCatching {
-                call(p, EngineRequest("필요하면 도구를 부르세요.", listOf(ChatMsg("user", "서울 지금 몇 시야? 도구를 써.")), tools = listOf(tool), maxOutputTokens = 128, timeoutMs = 30_000))
+                call(p, EngineRequest("필요하면 도구를 부르세요.", listOf(ChatMsg("user", "서울 지금 몇 시야? 도구를 써.")), tools = listOf(tool), maxOutputTokens = 512, timeoutMs = 30_000))
             }
             lines += "도구 호출: " + tc.fold({ r ->
                 when {

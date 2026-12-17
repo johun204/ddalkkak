@@ -259,7 +259,11 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
 
     override suspend fun awaitResumable(task: ScreenTask): Boolean {
         while (true) {
-            val s = svc ?: return false
+            // 접근성 서비스가 잠깐 끊긴 경우(다른 접근성 도구·uiautomator 등) 10초까지 다시 붙기를 기다린다
+            val s = svc ?: run {
+                repeat(20) { delay(500); if (svc != null) return@run svc }
+                null
+            } ?: return false
             when {
                 locked || app.getSystemService(KeyguardManager::class.java).isKeyguardLocked -> {
                     if (!locked) locked = true

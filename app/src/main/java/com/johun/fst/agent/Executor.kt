@@ -6,6 +6,7 @@ import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICAT
 import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS
 import com.johun.fst.screen.Box
 import com.johun.fst.screen.Elements
+import com.johun.fst.screen.Scroll
 import com.johun.fst.screen.ScreenState
 import com.johun.fst.screen.UiElement
 import com.johun.fst.service.FstAccessibilityService
@@ -40,9 +41,10 @@ class Executor(private val svc: FstAccessibilityService) {
             "scroll" -> {
                 val dir = a.direction ?: "down"
                 val forward = dir == "down" || dir == "right"
-                val scrollEl = el?.takeIf { it.scrollable } ?: s.elements.filter { it.scrollable && !it.covered }.maxByOrNull { it.box.area }
-                val n = scrollEl?.let { s.nodes[it.mark] }
-                if (n != null && svc.scrollNode(n, forward)) null else swipeDir(s, dir, scrollEl?.box)
+                val scrollEl = el?.takeIf { it.scrollable } ?: scrollArea(s, dir)
+                // 실제 스와이프가 먼저: 삼성 설정 목록 등은 접근성 스크롤 동작에 true 를 주고도 움직이지 않는다(실기기 확인)
+                if (swipeDir(s, dir, scrollEl?.box) == null) null
+                else scrollEl?.let { s.nodes[it.mark] }?.takeIf { svc.scrollNode(it, forward) }?.let { null } ?: "스크롤하지 못했어요"
             }
             "swipe" -> {
                 if (a.x != null && a.y != null && a.x2 != null && a.y2 != null) {
@@ -71,6 +73,12 @@ class Executor(private val svc: FstAccessibilityService) {
             else -> "모르는 동작 ${a.type}"
         }
     }
+
+    /**
+     * 대상이 없을 때 굴릴 영역: 위아래면 화면 높이의 1/4 이상, 좌우면 너비의 1/2 이상인 스크롤 영역 중 가장 큰 것.
+     * 없으면 null → 화면 가운데를 스와이프(삼성 설정에서 작은 칩 줄이 '가장 큰 스크롤 영역'으로 잡히던 문제, 실기기 확인).
+     */
+    private fun scrollArea(s: ScreenState, dir: String) = Scroll.pick(s.elements, dir, s.w, s.h)
 
     /** 가려진 대상: 담고 있는 스크롤 영역을 PiP 반대쪽으로 굴린다. 다음 단계에서 다시 읽는다. */
     private suspend fun uncover(s: ScreenState, el: UiElement): String? {

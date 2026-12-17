@@ -69,8 +69,7 @@ action 종류: tap, long_press, swipe, scroll(direction, mark=스크롤영역), 
     }
 
     suspend fun run(task: ScreenTask): Report {
-        val svc = FstAccessibilityService.instance ?: return Report("막힘", "접근성 서비스가 꺼져 있어요. 설정에서 FST 접근성을 켜 주세요")
-        val exec = Executor(svc)
+        if (FstAccessibilityService.instance == null) return Report("막힘", "접근성 서비스가 꺼져 있어요. 설정에서 FST 접근성을 켜 주세요")
         val detector = StuckDetector()
         val history = mutableListOf<String>()
         val routeSteps = mutableListOf<String>()
@@ -81,7 +80,10 @@ action 종류: tap, long_press, swipe, scroll(direction, mark=스크롤영역), 
 
         for (step in 1..MAX_STEPS) {
             task.step = step
-            if (!ui.awaitResumable(task)) return Report("부분 완료", "사용자가 멈췄어요")
+            if (!ui.awaitResumable(task)) return Report("부분 완료", if (FstAccessibilityService.instance == null) "접근성 서비스 연결이 끊겼어요" else "사용자가 멈췄어요")
+            // 서비스가 잠깐 끊겼다 다시 붙으면 인스턴스가 바뀐다 → 매 단계 새로 가져온다
+            val svc = FstAccessibilityService.instance ?: return Report("막힘", "접근성 서비스 연결이 끊겼어요")
+            val exec = Executor(svc)
             while (true) task.mailbox.poll()?.let { task.amendments += it } ?: break
 
             val screen = cached?.takeIf { it.w to it.h == svc.screenSize() } ?: svc.readScreen(withShot = true)
@@ -95,7 +97,7 @@ action 종류: tap, long_press, swipe, scroll(direction, mark=스크롤영역), 
             var description = ""
             if (app.prefs.engineChoice(Role.SCREEN_STEP) == EngineChoice.HYBRID && screen.shot != null) {
                 description = runCatching {
-                    app.router.run(Role.SCREEN_DESCRIBE) { caps -> if (caps.image) EngineRequest(DESCRIBE_SYSTEM, listOf(ChatMsg("user", "이 화면을 설명해 줘.")), listOf(screen.shot), maxOutputTokens = 256, jsonOnly = false) else null }.text
+                    app.router.run(Role.SCREEN_DESCRIBE) { caps -> if (caps.image) EngineRequest(DESCRIBE_SYSTEM, listOf(ChatMsg("user", "이 화면을 설명해 줘.")), listOf(screen.shot), maxOutputTokens = 768, jsonOnly = false) else null }.text
                 }.getOrDefault("")
             }
 
@@ -138,7 +140,7 @@ action 종류: tap, long_press, swipe, scroll(direction, mark=스크롤영역), 
             }
             if (el == null && point == null && action.target != null && action.type in setOf("tap", "long_press", "drag") && screen.shot != null) {
                 runCatching {
-                    val r = app.router.run(Role.GROUNDING) { caps -> if (caps.image) EngineRequest(GROUND_SYSTEM, listOf(ChatMsg("user", "찾을 대상: ${action.target}")), listOf(screen.shot), maxOutputTokens = 48, temperature = 0f) else null }
+                    val r = app.router.run(Role.GROUNDING) { caps -> if (caps.image) EngineRequest(GROUND_SYSTEM, listOf(ChatMsg("user", "찾을 대상: ${action.target}")), listOf(screen.shot), maxOutputTokens = 256, temperature = 0f) else null }
                     ActionParser.extractJson(r.text)?.let { j -> ActionParser.normCoord(j.getDouble("x")) to ActionParser.normCoord(j.getDouble("y")) }
                 }.getOrNull()?.let { (nx, ny) ->
                     point = Elements.toPixel(nx, ny, screen.w, screen.h)
@@ -238,7 +240,7 @@ action 종류: tap, long_press, swipe, scroll(direction, mark=스크롤영역), 
             append("요소:\n").append(list.ifBlank { "(요소 없음 — 좌표나 target 을 쓰세요)" })
         }
         return EngineRequest(SYSTEM, listOf(ChatMsg("user", user)),
-            if (useImage) listOf(SetOfMark.draw(s.shot!!, s.elements, s.pip)) else emptyList(), maxOutputTokens = 256, timeoutMs = 15_000)
+            if (useImage) listOf(SetOfMark.draw(s.shot!!, s.elements, s.pip)) else emptyList(), maxOutputTokens = 1024, timeoutMs = 15_000)
     }
 
     /** 보내기 직전 초안: 화면 입력칸 글자 */

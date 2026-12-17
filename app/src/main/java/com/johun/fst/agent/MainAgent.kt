@@ -66,7 +66,7 @@ class MainAgent(private val app: App, private val host: Host) {
         var lastGoal: Pair<String, String>? = null
 
         repeat(5) {
-            val r = app.router.run(Role.MAIN_AGENT) { EngineRequest(system, ctx.toList(), tools = tools, maxOutputTokens = 600, temperature = 0.4f, jsonOnly = false, timeoutMs = 90_000) }
+            val r = app.router.run(Role.MAIN_AGENT) { EngineRequest(system, ctx.toList(), tools = tools, maxOutputTokens = 1500, temperature = 0.4f, jsonOnly = false, timeoutMs = 90_000) }
             val call = ActionParser.parseToolCall(r.text, NAMES) ?: return TurnResult(clean(r.text))
             val a = call.args
             val result: String = when (call.name) {
