@@ -131,4 +131,12 @@ class RulesTest {
         assertEquals(1, com.johun.fst.Memory(f, 200).facts().size) // 파일에 저장됨
         assertTrue(m.forget("라떼")); assertTrue(m.facts().isEmpty())
     }
+
+    @Test fun touchPolicy() {
+        val tp = com.johun.fst.agent.TouchPolicy
+        assertTrue(tp.resumeWithoutAsking("com.android.settings", "배터리", "com.android.settings", "배터리 "))
+        assertFalse(tp.resumeWithoutAsking("com.android.settings", "배터리", "com.android.settings", "디스플레이"))
+        assertFalse(tp.resumeWithoutAsking("com.android.settings", "배터리", "com.kakao.talk", "배터리"))
+        assertFalse(tp.resumeWithoutAsking(null, "", null, ""))
+    }
 }

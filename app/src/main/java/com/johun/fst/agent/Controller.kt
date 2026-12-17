@@ -277,7 +277,16 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
                 uiForeground -> { s.overlay.banner("FST 화면이 열려 있어 잠시 멈춤 · PiP 로 돌아가면 이어가요"); delay(500) }
                 task.userTouched -> {
                     task.userTouched = false
-                    if (ask("화면을 직접 만지셨어요", "계속할까요, 멈출까요?", listOf("계속", "멈춤")).index != 0) return false
+                    // 손을 뗄 때까지 잠깐 기다린 뒤 화면을 다시 본다. 같은 앱·같은 화면이면 묻지 않고 이어감
+                    delay(1500)
+                    if (task.userTouched) continue
+                    val now = s.readScreen(withShot = false)
+                    if (TouchPolicy.resumeWithoutAsking(task.lastPkg, task.lastTitle, now.pkg, now.title)) {
+                        task.events += "사용자 터치, 화면 그대로 → 이어감"
+                        continue
+                    }
+                    if (ask("화면을 직접 만지셨어요", "다른 화면으로 바뀌었어요. 계속할까요, 멈출까요?", listOf("계속", "멈춤")).index != 0) return false
+                    task.events += "사용자가 화면을 바꾼 뒤 '계속' — 지금 화면부터 이어감"
                 }
                 else -> return true
             }

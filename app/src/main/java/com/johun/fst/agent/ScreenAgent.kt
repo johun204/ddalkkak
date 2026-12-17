@@ -27,6 +27,17 @@ class ScreenTask(val goal: String, val facts: String, val constraints: String, v
     @Volatile var step = 0
     @Volatile var lastAction = ""
     @Volatile var engineNote = ""
+    /** 마지막으로 읽은 화면(앱·창 제목) — 사용자 터치 뒤 화면이 바뀌었는지 비교용 */
+    @Volatile var lastPkg: String? = null
+    @Volatile var lastTitle: String = ""
+    /** 바깥(Controller)에서 생긴 일을 이력에 남길 때 */
+    val events = ConcurrentLinkedQueue<String>()
+}
+
+/** 작업 중 사용자 터치 처리: 같은 앱·같은 창 제목이면 화면에 별 변화가 없던 것 → 묻지 않고 이어감. */
+object TouchPolicy {
+    fun resumeWithoutAsking(beforePkg: String?, beforeTitle: String, afterPkg: String?, afterTitle: String) =
+        beforePkg != null && beforePkg == afterPkg && beforeTitle.trim() == afterTitle.trim()
 }
 
 data class Report(val status: String, val result: String, val evidence: String = "", val screen: String = "") {
@@ -130,11 +141,13 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             val svc = FstAccessibilityService.instance ?: return Report("막힘", "접근성 서비스 연결이 끊겼어요")
             val exec = Executor(svc)
             while (true) task.mailbox.poll()?.let { task.amendments += it } ?: break
+            while (true) task.events.poll()?.let { history += "$step. ($it)" } ?: break
 
             val screen = cached?.takeIf { it.w to it.h == svc.screenSize() } ?: svc.readScreen(withShot = true)
             cached = null
             val disp = svc.displayVersion
             if (firstApp == null && screen.pkg != null) firstApp = screen.pkg
+            task.lastPkg = screen.pkg; task.lastTitle = screen.title
             ui.progress(task)
             svc.overlay.analyzing(null)
 
@@ -247,6 +260,7 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             val after = svc.readScreen(withShot = true)
             val changed = !after.sameAs(screen)
             cached = after
+            task.lastPkg = after.pkg; task.lastTitle = after.title
             val label = el?.label?.takeIf { it.isNotBlank() }?.let { " '${it.take(20)}'" } ?: ""
             // 결과 한 줄: 앱이 접근성 트리·스크린샷 비교로 판단(모델 호출 없음)
             val outcome = err ?: if (changed) changeText(where(screen), where(after), screen.elements.map { it.label }, after.elements.map { it.label }) else "화면 그대로"
