@@ -63,14 +63,53 @@ class RemoteApiEngine(private val profile: () -> Profile?) : ReasoningEngine {
             return msg.optString("content").let { if (it == "null") "" else it }
         }
 
+        /** 요청 헤더: Content-Type, Authorization(키가 있으면), 프로필의 커스텀 헤더(같은 이름이면 커스텀이 이김). */
+        fun requestHeaders(p: Profile, json: Boolean): Map<String, String> {
+            val h = linkedMapOf<String, String>()
+            if (json) h["Content-Type"] = "application/json"
+            if (p.apiKey.isNotBlank()) h["Authorization"] = "Bearer ${p.apiKey}"
+            p.headers.filter { it.name.isNotBlank() }.forEach { hd ->
+                h.keys.firstOrNull { it.equals(hd.name.trim(), true) }?.let { h.remove(it) }
+                h[hd.name.trim()] = hd.value
+            }
+            return h
+        }
+
+        /** /v1/models 응답에서 모델 id 목록. */
+        fun parseModels(body: String): List<String> {
+            val j = JSONObject(body)
+            val arr = j.optJSONArray("data") ?: j.optJSONArray("models") ?: return emptyList()
+            return (0 until arr.length()).mapNotNull { i ->
+                when (val o = arr.get(i)) {
+                    is JSONObject -> o.optString("id").ifBlank { o.optString("name") }.ifBlank { null }
+                    is String -> o
+                    else -> null
+                }
+            }.distinct().sorted()
+        }
+
+        /** 주소·키·커스텀 헤더로 모델 목록을 받아 온다. */
+        suspend fun listModels(p: Profile): List<String> = withContext(Dispatchers.IO) {
+            val c = (URL(p.baseUrl.trimEnd('/') + "/models").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4000; readTimeout = 10_000
+                requestHeaders(p, json = false).forEach { (k, v) -> setRequestProperty(k, v) }
+            }
+            try {
+                val code = c.responseCode
+                if (code !in 200..299) throw EngineException(BlockReason.ERROR, "HTTP $code " + (c.errorStream?.bufferedReader()?.readText()?.take(120) ?: ""))
+                parseModels(c.inputStream.bufferedReader().use { it.readText() })
+            } catch (e: java.io.IOException) {
+                throw EngineException(BlockReason.ERROR, "연결 실패: ${e.message}")
+            } finally { c.disconnect() }
+        }
+
         suspend fun call(p: Profile, req: EngineRequest): String = withContext(Dispatchers.IO) {
             val c = (URL(p.baseUrl.trimEnd('/') + "/chat/completions").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
                 connectTimeout = 4000
                 readTimeout = req.timeoutMs.toInt()
-                setRequestProperty("Content-Type", "application/json")
-                if (p.apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer ${p.apiKey}")
+                requestHeaders(p, json = true).forEach { (k, v) -> setRequestProperty(k, v) }
             }
             coroutineContext.job.invokeOnCompletion { c.disconnect() }
             try {
@@ -91,9 +130,11 @@ class RemoteApiEngine(private val profile: () -> Profile?) : ReasoningEngine {
         /** 설정 > 연결 테스트: 응답 속도, 이미지 지원, 도구 호출 성공 여부. */
         suspend fun test(p: Profile): String {
             val lines = mutableListOf<String>()
+            lines += runCatching { listModels(p) }.fold({ "모델 목록: ${it.size}개" + (if (p.model !in it && it.isNotEmpty()) " (고른 모델 '${p.model}' 이 목록에 없음)" else "") }, { "모델 목록: 받지 못함 (${it.message?.take(60)})" })
+            if (p.model.isBlank()) return (lines + "모델을 먼저 골라 주세요").joinToString("\n")
             val t0 = System.currentTimeMillis()
             val ok = runCatching { call(p, EngineRequest("짧게 답하세요.", listOf(ChatMsg("user", "안녕? 한 단어로.")), maxOutputTokens = 16, timeoutMs = 30_000)) }
-            if (ok.isFailure) return "연결 안 됨: ${ok.exceptionOrNull()?.message}\n주소와 맥미니 상태를 확인해 주세요."
+            if (ok.isFailure) return (lines + "대화 호출 실패: ${ok.exceptionOrNull()?.message}" + "주소·키·커스텀 헤더와 맥미니 상태를 확인해 주세요.").joinToString("\n")
             lines += "응답 속도: ${System.currentTimeMillis() - t0}ms"
             val img = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
             val vision = runCatching {

@@ -8,19 +8,29 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+/** API 호출에 붙일 사용자 지정 헤더. */
+data class Header(val name: String, val value: String)
+
 /** OpenAI 호환 제공자 프로필. */
 data class Profile(
     val id: String = UUID.randomUUID().toString(),
     val name: String = "맥미니",
     val baseUrl: String = "http://192.168.0.10:8000/v1",
     val apiKey: String = "",
-    val model: String = "qwen4",
+    val model: String = "",
     val vision: Boolean = true,
+    val headers: List<Header> = emptyList(),
 ) {
-    fun toJson() = JSONObject().put("id", id).put("name", name).put("baseUrl", baseUrl).put("apiKey", apiKey).put("model", model).put("vision", vision)
+    /** seal: 비밀값(API 키·헤더 값) 암호화 함수. 저장할 때만 쓴다. */
+    fun toJson(seal: (String) -> String = { it }) = JSONObject().put("id", id).put("name", name).put("baseUrl", baseUrl)
+        .put("apiKey", seal(apiKey)).put("model", model).put("vision", vision)
+        .put("headers", JSONArray(headers.map { JSONObject().put("name", it.name).put("value", seal(it.value)) }))
 
     companion object {
-        fun from(j: JSONObject) = Profile(j.getString("id"), j.optString("name"), j.optString("baseUrl"), j.optString("apiKey"), j.optString("model"), j.optBoolean("vision", true))
+        fun from(j: JSONObject, open: (String) -> String = { it }) = Profile(
+            j.getString("id"), j.optString("name"), j.optString("baseUrl"), open(j.optString("apiKey")), j.optString("model"), j.optBoolean("vision", true),
+            j.optJSONArray("headers")?.let { a -> (0 until a.length()).map { a.getJSONObject(it).let { h -> Header(h.optString("name"), open(h.optString("value"))) } } }.orEmpty(),
+        )
     }
 }
 
@@ -31,8 +41,8 @@ class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("fst", Context.MODE_PRIVATE)
 
     var profiles: List<Profile>
-        get() = JSONArray(sp.getString("profiles", "[]")).let { a -> (0 until a.length()).map { Profile.from(a.getJSONObject(it)) } }
-        set(v) = sp.edit().putString("profiles", JSONArray(v.map { it.toJson() }).toString()).apply()
+        get() = JSONArray(sp.getString("profiles", "[]")).let { a -> (0 until a.length()).map { Profile.from(a.getJSONObject(it), Secret::open) } }
+        set(v) = sp.edit().putString("profiles", JSONArray(v.map { it.toJson(Secret::seal) }).toString()).apply()
 
     var mainProfileId: String? by str("mainProfile")
     var screenProfileId: String? by str("screenProfile")

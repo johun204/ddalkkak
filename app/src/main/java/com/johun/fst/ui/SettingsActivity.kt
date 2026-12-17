@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.work.WorkInfo
 import com.johun.fst.App
+import com.johun.fst.Header
 import com.johun.fst.Profile
 import com.johun.fst.engine.Bench
 import com.johun.fst.engine.EngineChoice
@@ -130,15 +131,50 @@ private fun Profiles(app: App) {
     }
     edit?.let { p0 ->
         var p by remember(p0.id) { mutableStateOf(p0) }
+        var models by remember(p0.id) { mutableStateOf<List<String>>(emptyList()) }
+        var modelNote by remember(p0.id) { mutableStateOf("") }
+        var pick by remember { mutableStateOf(false) }
+        var dialogTest by remember(p0.id) { mutableStateOf("") }
+        val fetch = {
+            modelNote = "모델 목록 받는 중…"
+            scope.launch {
+                runCatching { RemoteApiEngine.listModels(p) }
+                    .onSuccess { models = it; modelNote = if (it.isEmpty()) "모델이 없어요" else "${it.size}개"; if (p.model.isBlank() && it.isNotEmpty()) p = p.copy(model = it.first()) }
+                    .onFailure { models = emptyList(); modelNote = "받지 못함: ${it.message?.take(80)}" }
+            }
+        }
+        LaunchedEffect(p0.id) { if (p.baseUrl.isNotBlank()) fetch() }
         AlertDialog(onDismissRequest = { edit = null }, confirmButton = {
             TextButton(onClick = { list = list.filter { it.id != p.id } + p; app.prefs.profiles = list; edit = null }) { Text("저장") }
         }, dismissButton = { TextButton(onClick = { edit = null }) { Text("취소") } }, title = { Text("프로필") }, text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(p.name, { p = p.copy(name = it) }, label = { Text("이름") })
-                OutlinedTextField(p.baseUrl, { p = p.copy(baseUrl = it) }, label = { Text("주소") })
-                OutlinedTextField(p.apiKey, { p = p.copy(apiKey = it) }, label = { Text("API 키") }, visualTransformation = PasswordVisualTransformation())
-                OutlinedTextField(p.model, { p = p.copy(model = it) }, label = { Text("모델 이름") })
+                OutlinedTextField(p.baseUrl, { p = p.copy(baseUrl = it.trim()) }, label = { Text("주소 (…/v1)") })
+                OutlinedTextField(p.apiKey, { p = p.copy(apiKey = it.trim()) }, label = { Text("API 키") }, visualTransformation = PasswordVisualTransformation())
+                Text("커스텀 헤더", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                p.headers.forEachIndexed { i, h ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(h.name, { v -> p = p.copy(headers = p.headers.toMutableList().also { it[i] = h.copy(name = v) }) }, Modifier.weight(1f), label = { Text("이름") }, singleLine = true)
+                        OutlinedTextField(h.value, { v -> p = p.copy(headers = p.headers.toMutableList().also { it[i] = h.copy(value = v) }) }, Modifier.weight(1f).padding(start = 4.dp),
+                            label = { Text("값") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                        IconButton(onClick = { p = p.copy(headers = p.headers.filterIndexed { k, _ -> k != i }) }) { Icon(Icons.Default.Delete, "헤더 삭제") }
+                    }
+                }
+                TextButton(onClick = { p = p.copy(headers = p.headers + Header("", "")) }) { Text("+ 헤더 추가") }
+                Text("모델", fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        OutlinedButton(onClick = { pick = true }, enabled = models.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text(p.model.ifBlank { "모델 고르기" }, maxLines = 1) }
+                        DropdownMenu(pick, { pick = false }) {
+                            models.forEach { m -> DropdownMenuItem(text = { Text(m) }, onClick = { p = p.copy(model = m); pick = false }) }
+                        }
+                    }
+                    TextButton(onClick = { fetch() }) { Text("목록 받기") }
+                }
+                if (modelNote.isNotBlank()) Text(modelNote, fontSize = 12.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) { Switch(p.vision, { p = p.copy(vision = it) }); Text(" 이미지 지원") }
+                TextButton(onClick = { dialogTest = "테스트 중…"; scope.launch { dialogTest = RemoteApiEngine.test(p) } }) { Text("연결 테스트") }
+                if (dialogTest.isNotBlank()) Text(dialogTest, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
             }
         })
     }
