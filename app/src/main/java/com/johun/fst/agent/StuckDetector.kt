@@ -24,6 +24,8 @@ class StuckDetector {
         if (screens.lastOrNull() != screenBefore) screens += screenBefore
         if (repeatNoChange || (same >= 1 && !changed)) return "같은 동작을 두 번 했는데 화면이 그대로예요"
         if (oscillations() >= 3) return "두 화면 사이를 오가고 있어요"
+        // 화면이 조금씩 달라 서명으로 못 잡는 맴돌기: 최근 6번 중 같은 동작 3번
+        if (history.takeLast(6).count { it.second == action } >= 3) return "같은 동작을 되풀이하고 있어요"
         return null
     }
 

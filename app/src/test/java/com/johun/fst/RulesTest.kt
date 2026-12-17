@@ -81,6 +81,11 @@ class RulesTest {
         val o = StuckDetector()
         listOf(1, 2, 1, 2).forEach { assertNull(o.record(it, "a$it", true)) }
         assertTrue(o.record(1, "x", true)!!.contains("오가고"))
+        // 화면 서명이 매번 달라도(바뀜) 같은 동작이 6번 안에 3번이면 맴돌기
+        val loop = StuckDetector()
+        assertNull(loop.record(1, "tap:17", true)); assertNull(loop.record(2, "tap:9", true))
+        assertNull(loop.record(3, "tap:17", true)); assertNull(loop.record(4, "tap:9", true))
+        assertEquals("같은 동작을 되풀이하고 있어요", loop.record(5, "tap:17", true))
         val p = StuckDetector()
         assertFalse(p.parseFailed()); assertFalse(p.parseFailed()); assertTrue(p.parseFailed())
         p.parsed(); assertFalse(p.parseFailed())

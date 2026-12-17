@@ -54,6 +54,8 @@ class ScreenAgent(private val app: App, private val ui: AgentUi) {
 {"action":"...","mark":번호,"x":0.5,"y":0.5,"x2":0.5,"y2":0.2,"direction":"up|down|left|right|in|out","text":"...","app":"앱 이름","target":"번호가 없을 때 찾을 대상","risky":false,"reason":"짧은 근거"}
 action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽: 아래 내용을 보려면 down, 위 내용은 up. mark=스크롤영역), drag(mark 또는 x,y → x2,y2), pinch(direction in|out), type(text, mark=입력칸), back, home, recents, open_app(app), notifications, wait, ask(text=사용자에게 할 질문), done(status=완료|부분 완료|막힘|확인 필요, result=결과, evidence=근거)
 규칙:
+- 매 단계 먼저 지금 화면이 목표를 이미 이뤘는지 본다. 이뤘으면 다른 동작 없이 done. (예: 검색 결과가 보이면 검색 완료)
+- 검색창에 검색어가 남아 있고 그 아래 항목이 보이면 검색 결과 화면이다. 맨 위에 큰 앱·상품 카드가 있어도 상세 페이지가 아니다.
 - 목록에 번호가 있으면 mark 를 쓴다. 목록에 없는 것만 x,y 또는 target.
 - "가려짐" 요소는 FST 창 아래에 있다. mark 를 그대로 써도 앱이 피해서 누른다.
 - 앱은 open_app 으로 연다.
@@ -252,7 +254,7 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             if (err == null && changed) routeSteps += (if (t.type == "open_app") "${t.app} 열기" else t.describe().substringBefore(" [") + label)
             val tokens = if (routed.engine == com.johun.fst.engine.EngineId.REMOTE_API) (app.engine(routed.engine, Role.SCREEN_STEP) as? com.johun.fst.engine.RemoteApiEngine)?.lastPromptTokens ?: -1 else -1
             app.store.addStep(task.log, StepLog(step, t.describe() + label, routed.engine.label, routed.ms, screen.readMs, pointMs, actMs, outcome,
-                screen.shot?.let { app.store.saveThumb(task.log, step, it) }, tokens))
+                screen.shot?.let { app.store.saveThumb(task.log, step, it) }, tokens, t.reason.take(120)))
 
             val stuck = detector.record(screen.sig, t.signature, changed)
             if (stuck != null) {

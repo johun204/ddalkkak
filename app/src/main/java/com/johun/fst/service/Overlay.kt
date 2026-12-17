@@ -146,7 +146,10 @@ class Overlay(private val ctx: Context) {
         if (watcher != null) return
         watcher = View(ctx).apply {
             setOnTouchListener { _, e ->
-                if (e.action == MotionEvent.ACTION_OUTSIDE && SystemClock.elapsedRealtime() > gestureUntil && prompt == null) onUserTouch()
+                if (e.action == MotionEvent.ACTION_OUTSIDE) {
+                    android.util.Log.w("FST", "바깥 터치 dev=${e.deviceId} src=${e.source} flags=${e.flags} tool=${e.getToolType(0)} 자기동작후=${SystemClock.elapsedRealtime() - gestureUntil}ms prompt=${prompt != null}")
+                    if (SystemClock.elapsedRealtime() > gestureUntil && prompt == null) onUserTouch()
+                }
                 false
             }
         }

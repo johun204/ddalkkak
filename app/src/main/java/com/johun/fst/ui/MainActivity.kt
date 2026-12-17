@@ -327,6 +327,7 @@ fun TaskLogDialog(app: App, s: Session, t: TaskLog, onClose: () -> Unit) {
                             Column(Modifier.padding(start = 10.dp)) {
                                 Text("${st.n}. ${st.action}", fontSize = 14.sp)
                                 Text("→ ${st.note} · ${st.engine}", fontSize = 12.sp)
+                                if (st.reason.isNotBlank()) Text("이유: ${st.reason}", fontSize = 11.sp)
                                 Text("읽기 ${st.readMs}ms · 모델 ${st.modelMs}ms · 가리키기 ${st.pointMs}ms · 터치 ${st.actMs}ms" + (if (st.tokens >= 0) " · 입력 ${st.tokens}토큰" else ""), fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
                             }
                         }

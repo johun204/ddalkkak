@@ -17,6 +17,8 @@ data class StepLog(
     val note: String, val thumb: String?,
     /** 이 단계 요청의 입력 토큰(서버 usage, 모르면 -1) */
     val tokens: Int = -1,
+    /** 모델이 밝힌 이 동작의 이유 */
+    val reason: String = "",
 )
 
 data class TaskLog(
@@ -123,7 +125,7 @@ class Store(private val ctx: Context) {
                 .put("status", t.status).put("result", t.result)
                 .put("steps", JSONArray(t.steps.map {
                     JSONObject().put("n", it.n).put("action", it.action).put("engine", it.engine).put("modelMs", it.modelMs).put("readMs", it.readMs)
-                        .put("pointMs", it.pointMs).put("actMs", it.actMs).put("note", it.note).put("thumb", it.thumb).put("tokens", it.tokens)
+                        .put("pointMs", it.pointMs).put("actMs", it.actMs).put("note", it.note).put("thumb", it.thumb).put("tokens", it.tokens).put("reason", it.reason)
                 }))
         }))
 
@@ -139,7 +141,7 @@ class Store(private val ctx: Context) {
                 o.optJSONArray("steps")?.let { st ->
                     for (k in 0 until st.length()) st.getJSONObject(k).let {
                         t.steps += StepLog(it.getInt("n"), it.optString("action"), it.optString("engine"), it.optLong("modelMs"), it.optLong("readMs"),
-                            it.optLong("pointMs"), it.optLong("actMs"), it.optString("note"), it.optString("thumb").ifEmpty { null }.takeIf { v -> v != "null" }, it.optInt("tokens", -1))
+                            it.optLong("pointMs"), it.optLong("actMs"), it.optString("note"), it.optString("thumb").ifEmpty { null }.takeIf { v -> v != "null" }, it.optInt("tokens", -1), it.optString("reason"))
                     }
                 }
                 s.tasks += t

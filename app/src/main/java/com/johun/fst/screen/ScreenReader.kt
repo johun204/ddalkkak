@@ -100,6 +100,8 @@ object ScreenReader {
         val parts = mutableListOf<String>()
         for (i in 0 until n.childCount) {
             val c = n.getChild(i) ?: continue
+            // 따로 누를 수 있는 자식은 그 자체가 요소이므로 글자를 끌어오지 않는다(두 버튼 글자가 한 요소로 합쳐지던 문제, 실기기)
+            if (c.isClickable || c.isLongClickable) continue
             val t = c.text?.toString().orEmpty().ifBlank { c.contentDescription?.toString().orEmpty() }
             if (t.isNotBlank()) parts += t else childText(c, depth + 1).takeIf { it.isNotBlank() }?.let { parts += it }
             if (parts.size >= 3) break

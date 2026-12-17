@@ -34,7 +34,7 @@ class ShellCommandReceiver : BroadcastReceiver() {
         s.tasks.takeLast(3).forEach { t ->
             Log.i(TAG, "task ${t.status} · ${t.result.take(200)} · 첫동작 ${t.firstActionMs}ms · 단계 ${t.steps.size}")
             t.steps.forEach { st ->
-                Log.i(TAG, "step ${st.n} ${st.action} → ${st.note} | ${st.engine} 모델 ${st.modelMs}ms 읽기 ${st.readMs}ms 가리키기 ${st.pointMs}ms 터치 ${st.actMs}ms 토큰 ${st.tokens}")
+                Log.i(TAG, "step ${st.n} ${st.action} → ${st.note} | ${st.engine} 모델 ${st.modelMs}ms 읽기 ${st.readMs}ms 가리키기 ${st.pointMs}ms 터치 ${st.actMs}ms 토큰 ${st.tokens} | 이유: ${st.reason}")
             }
         }
     }
