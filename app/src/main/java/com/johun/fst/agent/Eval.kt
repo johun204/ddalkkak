@@ -33,6 +33,12 @@ object Eval {
 
     @Volatile var running = false
 
+    private fun allText(n: android.view.accessibility.AccessibilityNodeInfo?, depth: Int = 0): List<String> {
+        if (n == null || depth > 40) return emptyList()
+        val own = listOfNotNull(n.text?.toString(), n.contentDescription?.toString()).filter { it.isNotBlank() }
+        return own + (0 until n.childCount).flatMap { allText(n.getChild(it), depth + 1) }
+    }
+
     suspend fun run(app: App, only: Set<String>?, replay: Boolean) {
         if (running) { Log.i(TAG, "이미 채점 중"); return }
         running = true
@@ -52,8 +58,10 @@ object Eval {
                 val end = FstAccessibilityService.instance?.readScreen(withShot = false)
                 val log = app.store.current.value?.tasks?.lastOrNull()
                 val steps = log?.steps?.filter { it.engine.isNotEmpty() }.orEmpty()
-                val r = Result(c.id, end != null && pass(c, end.pkg, end.elements.map { it.label }), rep.status, steps.size,
-                    steps.count { it.engine != "저장된 경로" }, ms, steps.sumOf { it.tokens.coerceAtLeast(0) }, rep.result.take(80))
+                // 판정은 화면의 모든 글자로(제목처럼 누를 수 없는 글자도)
+                val texts = end?.elements?.map { it.label }.orEmpty() + end?.title.orEmpty() + allText(FstAccessibilityService.instance?.rootInActiveWindow)
+                val r = Result(c.id, end != null && pass(c, end.pkg, texts), rep.status, steps.size,
+                    log?.modelCalls ?: 0, ms, steps.sumOf { it.tokens.coerceAtLeast(0) }, rep.result.take(80))
                 results += r
                 Log.i(TAG, "${if (r.pass) "통과" else "실패"} ${c.id} · ${r.status} · 단계 ${r.steps}(모델 ${r.modelCalls}) · ${r.ms / 1000.0}초 · 토큰 ${r.tokens} · ${r.note}")
             }

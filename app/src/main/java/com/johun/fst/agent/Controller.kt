@@ -315,7 +315,12 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
             when {
                 locked || app.getSystemService(KeyguardManager::class.java).isKeyguardLocked -> {
                     if (!locked) locked = true
-                    s.overlay.banner("잠금을 풀어 주시면 이어갈게요")
+                    if (app.prefs.unlockEnabled) {
+                        s.overlay.banner("화면 잠금을 푸는 중")
+                        val err = com.johun.fst.service.Unlocker.unlock(s, app.prefs.unlockCode.ifEmpty { null })
+                        if (err == null) { locked = false; task.events += "화면이 잠겨 있어 잠금을 풀고 이어감"; continue }
+                        s.overlay.banner("잠금을 풀지 못했어요: $err · 직접 풀어 주시면 이어갈게요")
+                    } else s.overlay.banner("잠금을 풀어 주시면 이어갈게요")
                     app.notifyLocked()
                     while (app.getSystemService(KeyguardManager::class.java).isKeyguardLocked) delay(500)
                     locked = false
@@ -344,7 +349,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
 
     override fun progress(task: ScreenTask) {
         this.task.value = TaskUi(task.goal, task.step, task.lastAction, task.engineNote, null)
-        svc?.overlay?.banner("${task.goal.take(30)} · 단계 ${task.step}/${ScreenAgent.MAX_STEPS}" + (if (task.engineNote.isNotBlank()) " · ${task.engineNote}" else ""))
+        svc?.overlay?.banner("${task.goal.take(30)} · ${task.step}단계" + (if (task.engineNote.isNotBlank()) " · ${task.engineNote}" else ""))
     }
 
     override fun pointDelayMs() = app.prefs.pointDelayMs

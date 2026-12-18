@@ -91,6 +91,24 @@ object AppResolver {
 
     fun resolve(ctx: Context, name: String): Pair<String, String>? = pick(installed(ctx), name)?.let { it.pkg to it.label }
 
+    private val PARTICLES = listOf("앱에서", "에서", "으로", "로", "의", "을", "를", "에")
+
+    /**
+     * 목표 문장 맨 앞의 앱("유튜브에서 …", "Play 스토어에서 …", "카카오톡 친구 탭 …"). 첫 한두 낱말이 별칭이거나
+     * 앱 이름·패키지와 정확히 같을 때만(애매한 '포함' 일치는 쓰지 않음).
+     */
+    fun goalApp(apps: List<AppInfo>, goal: String): AppInfo? {
+        val w = goal.trim().split(Regex("\\s+"))
+        for (n in listOf(1, 2)) {
+            if (w.size < n) break
+            val q = norm(w.take(n).joinToString("").let { s -> PARTICLES.firstOrNull { s.endsWith(it) && s.length > it.length }?.let { s.removeSuffix(it) } ?: s })
+            if (q.isEmpty()) continue
+            for (c in (ALIAS[q].orEmpty() + q).map(::norm))
+                (apps.firstOrNull { it.pkg.lowercase() == c } ?: apps.firstOrNull { norm(it.label) == c })?.let { return it }
+        }
+        return null
+    }
+
     /** 별칭 후보 → 말한 그대로 순으로, 패키지 일치 → 이름 일치 → 이름 앞부분 → 이름 포함 → 패키지 포함. */
     fun pick(apps: List<AppInfo>, name: String): AppInfo? {
         val q = norm(name)

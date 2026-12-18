@@ -146,7 +146,17 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             replay = null
         }
 
-        for (step in 1..MAX_STEPS) {
+        var limit = MAX_STEPS
+        var step = 0
+        while (true) {
+            step++
+            // 한도는 미리 정한 계획이 아니라 안전장치: 다 쓰고도 안 끝났으면 물어보고 한도를 새로 MAX_STEPS 만큼 늘린다
+            if (step > limit) {
+                val more = ui.ask("${limit}단계를 했어요", "아직 끝나지 않았어요. 마지막 동작: ${task.lastAction}\n이어서 더 할까요?", listOf("계속", "멈춤"))
+                if (more.index != 0) return Report("부분 완료", "${limit}단계까지 했지만 끝내지 못했어요. 마지막 동작: ${task.lastAction}")
+                limit += MAX_STEPS
+                history += "$step. (사용자가 '계속'을 골라 이어서 진행)"
+            }
             task.step = step
             if (!ui.awaitResumable(task)) return Report("부분 완료", if (FstAccessibilityService.instance == null) "접근성 서비스 연결이 끊겼어요" else "사용자가 멈췄어요")
             // 서비스가 잠깐 끊겼다 다시 붙으면 인스턴스가 바뀐다 → 매 단계 새로 가져온다
@@ -177,20 +187,26 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             }
 
             val rs = replay?.steps?.getOrNull(replayIdx)
-            val fromRoute = rs?.let { RouteBook.locate(it, screen.pkg, screen.elements, screen.w, screen.h) }
-            if (rs != null && fromRoute == null) dropReplay(step, "${replayIdx + 1}번째 단계에서 지금 화면과 달라")
+            val routeHit = rs?.let { RouteBook.locate(it, screen.pkg, screen.elements, screen.w, screen.h) }
+            if (rs != null && routeHit == null) dropReplay(step, "${replayIdx + 1}번째 단계에서 지금 화면과 달라")
+            // 첫 단계: 목표 맨 앞에 앱 이름이 있고 지금 그 앱이 아니면 모델 없이 그 앱부터 연다(홈 화면에서 아이콘 찾느라 헤매지 않게)
+            val opener = if (step == 1 && replay == null) svc.goalApp(task.goal)?.takeIf { it.pkg != screen.pkg } else null
+            val fromRoute = routeHit
+            val local = routeHit?.first ?: opener?.let { Action("open_app", app = it.label, reason = "목표의 앱 먼저 열기") }
+            val localLabel = if (routeHit != null) "저장된 경로" else "앱 판단"
             // 이미지 아끼기: 트리가 충분하면 글만. 빈약하거나, 막혔거나, 직전 동작이 화면을 못 바꿨으면 이미지
             val needImage = !app.prefs.leanImages || !Elements.isRich(screen.elements) || stuckSig != null || history.lastOrNull()?.endsWith("화면 그대로") == true
             var routed: com.johun.fst.engine.RoutedResult? = null
-            if (fromRoute == null) {
+            if (local == null) {
                 routed = try {
                     app.router.run(Role.SCREEN_STEP, Elements.isRich(screen.elements)) { caps -> request(caps, task, history, screen, routes, description, needImage) }
                 } catch (e: EngineException) {
                     return Report("막힘", e.message ?: "엔진 오류", screen = summary(screen))
                 }
                 task.engineNote = "${routed.engine.label} ${routed.ms}ms"
-            } else task.engineNote = "저장된 경로 ${replayIdx + 1}/${replay?.steps?.size}"
-            val action = fromRoute?.first ?: ActionParser.parseAction(routed!!.text)
+                task.log.modelCalls++
+            } else task.engineNote = if (routeHit != null) "저장된 경로 ${replayIdx + 1}/${replay?.steps?.size}" else localLabel
+            val action = local ?: ActionParser.parseAction(routed!!.text)
             if (action == null) {
                 history += "$step. (응답을 해석하지 못함) → JSON 한 개로만 답할 것"
                 if (detector.parseFailed()) return Report("막힘", "모델 응답을 3번 연속 해석하지 못했어요", screen = summary(screen))
@@ -305,7 +321,7 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             history += "$step. ${t.describe()}$label (${t.reason.take(60)}) → $outcome"
             if (err == null && changed) routeSteps += (if (t.type == "open_app") "${t.app} 열기" else t.describe().substringBefore(" [") + label)
             val tokens = if (routed?.engine == com.johun.fst.engine.EngineId.REMOTE_API) (app.engine(routed.engine, Role.SCREEN_STEP) as? com.johun.fst.engine.RemoteApiEngine)?.lastPromptTokens ?: -1 else -1
-            app.store.addStep(task.log, StepLog(step, t.describe() + label, routed?.engine?.label ?: "저장된 경로", routed?.ms ?: 0, screen.readMs, pointMs, actMs, outcome,
+            app.store.addStep(task.log, StepLog(step, t.describe() + label, routed?.engine?.label ?: localLabel, routed?.ms ?: 0, screen.readMs, pointMs, actMs, outcome,
                 screen.shot?.let { app.store.saveThumb(task.log, step, it) }, tokens, t.reason.take(120)))
 
             val stuck = detector.record(screen.sig, t.signature, changed)
@@ -321,7 +337,6 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
                 } else return Report("막힘", stuck + " (시도: " + history.takeLast(4).joinToString(" / ") + ")", screen = summary(after))
             }
         }
-        return Report("부분 완료", "단계 한도 ${MAX_STEPS}회를 넘었어요. 마지막 동작: ${task.lastAction}")
     }
 
     private fun request(caps: EngineCaps, task: ScreenTask, history: List<String>, s: ScreenState, routes: String, description: String, needImage: Boolean = true): EngineRequest {
@@ -337,7 +352,7 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             if (routes.isNotBlank()) append("참고 경로(전에 성공):\n$routes\n")
             if (task.amendments.isNotEmpty()) append("[사용자 수정 지시 — 가장 최근 것이 우선]\n" + task.amendments.joinToString("\n") { "- $it" } + "\n")
             append("[지난 단계]\n").append(if (hist.isEmpty()) "(없음)" else hist.joinToString("\n")).append('\n')
-            append("[현재 화면] 단계 ${task.step}/$MAX_STEPS · ${where(s)} (${s.pkg ?: "?"})\n")
+            append("[현재 화면] 단계 ${task.step} · ${where(s)} (${s.pkg ?: "?"})\n")
             if (s.captureBlocked) append("(이 화면은 캡처가 막혀 요소 목록만 있음)\n")
             if (description.isNotBlank()) append("화면 설명: $description\n")
             append("요소:\n").append(list.ifBlank { "(요소 없음 — 좌표나 target 을 쓰세요)" })

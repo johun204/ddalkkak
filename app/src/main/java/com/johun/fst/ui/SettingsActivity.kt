@@ -596,11 +596,19 @@ private fun General(app: App) {
     var days by remember { mutableStateOf(app.prefs.autoDeleteDays.toString()) }
     var replay by remember { mutableStateOf(app.prefs.replayRoutes) }
     var lean by remember { mutableStateOf(app.prefs.leanImages) }
+    var unlock by remember { mutableStateOf(app.prefs.unlockEnabled) }
+    var code by remember { mutableStateOf("") }
+    val hadCode = remember { app.prefs.unlockCode.isNotEmpty() }
     var routeCount by remember { mutableStateOf(app.routes.all().size) }
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) { Switch(replay, { replay = it; app.prefs.replayRoutes = it }); Text(" 성공했던 작업은 빠르게 다시 실행", fontWeight = FontWeight.Bold) }
         Text("같은 일을 다시 시키면 전에 성공한 순서를 AI 없이 바로 실행해요. 단계마다 화면이 그때와 같은지 확인하고, 앱이 바뀌어 다르면 그 자리에서 AI 가 이어받아요. 지금 ${routeCount}개 저장됨.", fontSize = 12.sp)
         if (routeCount > 0) TextButton(onClick = { app.routes.clear(); routeCount = 0 }) { Text("저장된 순서 모두 지우기") }
+        HorizontalDivider(Modifier.padding(vertical = 12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) { Switch(unlock, { unlock = it; app.prefs.unlockEnabled = it }); Text(" 잠겨 있어도 작업(잠금 풀기)", fontWeight = FontWeight.Bold) }
+        Text("작업 중 화면이 꺼지거나 잠기면 화면을 켜고 아래 PIN·비밀번호로 풀고 이어가요. 이 폰 안에만 암호화해 두고 AI·서버·기록에는 절대 보내지 않아요. 패턴 잠금은 지원하지 않아요. 폰을 남이 만질 수 있는 곳에서는 켜지 마세요.", fontSize = 12.sp)
+        if (unlock) OutlinedTextField(code, { code = it; if (it.isNotEmpty()) app.prefs.unlockCode = it }, label = { Text(if (hadCode && code.isEmpty()) "저장돼 있음 · 바꾸려면 새로 입력" else "잠금 PIN 또는 비밀번호") },
+            singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
         HorizontalDivider(Modifier.padding(vertical = 12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) { Switch(lean, { lean = it; app.prefs.leanImages = it }); Text(" 이미지 아끼기", fontWeight = FontWeight.Bold) }
         Text("화면 글자 정보가 충분하면 스크린샷을 보내지 않아요(빠르고 데이터·토큰 절약). 아이콘뿐인 화면이나 막혔을 때는 보내요.", fontSize = 12.sp)

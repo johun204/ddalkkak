@@ -104,6 +104,25 @@ class RouterTest {
         assertTrue(res.tried.first().contains("시간 초과"))
     }
 
+    @Test fun retriesOnceBeforeResting() = runTest {
+        // 한 번 실패(일시 오류)는 바로 다시 해서 성공하면 쉬지 않는다
+        val flaky = object : ReasoningEngine {
+            var calls = 0
+            override val id = EngineId.REMOTE_API
+            override val caps = EngineCaps(true, false, false, 4000, false, false)
+            override suspend fun status() = EngineStatus.Ready
+            override suspend fun generate(req: EngineRequest): String { calls++; if (calls == 1) throw RuntimeException("잠깐 끊김"); return "ok" }
+        }
+        val r = EngineRouter({ EngineChoice.REMOTE }, { id, _ -> if (id == EngineId.REMOTE_API) flaky else null }, guard) { clock }
+        assertEquals("ok", r.run(Role.SCREEN_STEP, true, req).text)
+        assertEquals(false, r.resting(EngineId.REMOTE_API, Role.SCREEN_STEP))
+        // 두 번 연속 실패하면 그때 쉰다
+        remote.fail = RuntimeException("x")
+        val r2 = EngineRouter({ EngineChoice.REMOTE }, { id, _ -> if (id == EngineId.REMOTE_API) remote else null }, guard) { clock }
+        assertTrue(runCatching { r2.run(Role.SCREEN_STEP, true, req) }.isFailure)
+        assertEquals(2, remote.calls); assertTrue(r2.resting(EngineId.REMOTE_API, Role.SCREEN_STEP))
+    }
+
     @Test(expected = EngineException::class)
     fun allFail() = runTest {
         remote.fail = RuntimeException("x"); nano.fail = RuntimeException("y"); local.fail = RuntimeException("z")

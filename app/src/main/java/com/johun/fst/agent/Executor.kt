@@ -26,6 +26,7 @@ class Executor(private val svc: FstAccessibilityService) {
                 } else {
                     val p = el?.let { Elements.visiblePoint(it.box, s.pip) } ?: point ?: return "누를 대상이 없어요"
                     if (s.pip?.contains(p.first, p.second) == true) return "FST 창 자리라 누르지 않았어요"
+                    clearCover(p.first, p.second, s.pkg)?.let { return it }
                     val ok = if (long) svc.longPress(p.first, p.second) else svc.tap(p.first, p.second)
                     if (ok) null else "제스처가 취소됐어요"
                 }
@@ -78,6 +79,17 @@ class Executor(private val svc: FstAccessibilityService) {
             "wait" -> { delay(2000); null }
             else -> "모르는 동작 ${a.type}"
         }
+    }
+
+    /**
+     * 누를 곳을 알림(헤드업 등)이 덮고 있으면: 4초까지 저절로 사라지길 기다리고, 그래도 있으면 위로 밀어 치운다.
+     * 그래도 덮여 있으면 누르지 않고 이유를 돌려준다(엉뚱하게 알림을 눌러 다른 앱이 열리지 않게).
+     */
+    private suspend fun clearCover(x: Int, y: Int, pkg: String?): String? {
+        if (svc.coverAt(x, y, pkg) == null) return null
+        repeat(20) { delay(200); if (svc.coverAt(x, y, pkg) == null) return null }
+        svc.coverAt(x, y, pkg)?.let { r -> svc.swipe(r.centerX(), r.centerY(), r.centerX(), (r.top - r.height()).coerceAtLeast(0), 200); delay(500) }
+        return if (svc.coverAt(x, y, pkg) == null) null else "알림이 누를 곳을 가려 누르지 않았어요. 잠시 뒤 다시 보세요"
     }
 
     /**

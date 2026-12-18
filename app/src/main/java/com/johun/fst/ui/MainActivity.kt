@@ -170,7 +170,7 @@ fun PipView(c: Controller) {
         if (t == null) Text("대기 중", fontSize = 12.sp)
         else {
             Text(t!!.goal, fontSize = 12.sp, maxLines = 2)
-            Text("단계 ${t!!.step}/25 · ${t!!.engine}", fontSize = 10.sp)
+            Text("${t!!.step}단계 · ${t!!.engine}", fontSize = 10.sp)
             Text(t!!.last, fontSize = 10.sp, maxLines = 2)
         }
     }
@@ -257,7 +257,7 @@ fun ChatPane(app: App, enterPip: () -> Unit, showMenu: Boolean, onMenu: () -> Un
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("진행 중: ${t.goal}", fontWeight = FontWeight.Bold, maxLines = 2)
-                            Text("단계 ${t.step}/25 · ${t.engine} · ${t.last}", fontSize = 12.sp, maxLines = 2)
+                            Text("${t.step}단계 · ${t.engine} · ${t.last}", fontSize = 12.sp, maxLines = 2)
                             Text("FST 화면이 열려 있는 동안은 잠시 멈춰요", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
                         }
                         Column {

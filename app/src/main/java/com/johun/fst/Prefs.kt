@@ -89,6 +89,16 @@ class Prefs(ctx: Context) {
         get() = sp.getInt("pointDelay", 600)
         set(v) = sp.edit().putInt("pointDelay", v).apply()
 
+    /** 작업 중 화면이 잠기면 저장된 PIN/비밀번호로 풀고 이어감(기본 꺼짐) */
+    var unlockEnabled: Boolean
+        get() = sp.getBoolean("unlockEnabled", false)
+        set(v) = sp.edit().putBoolean("unlockEnabled", v).apply()
+
+    /** 잠금 PIN/비밀번호 — Keystore 로 암호화해 이 폰에만. 모델·서버·로그·기록에 넣지 않는다 */
+    var unlockCode: String
+        get() = Secret.open(sp.getString("unlockCode", "").orEmpty())
+        set(v) = sp.edit().putString("unlockCode", Secret.seal(v)).apply()
+
     /** 성공했던 경로를 모델 없이 다시 실행 */
     var replayRoutes: Boolean
         get() = sp.getBoolean("replayRoutes", true)

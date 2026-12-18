@@ -75,6 +75,26 @@ class RoutesTest {
         assertNull(QuickCommand.directScreenApp("오늘 날씨 어때"))
     }
 
+    @Test fun goalApp() {
+        val apps = listOf(com.johun.fst.service.AppResolver.AppInfo("com.google.android.youtube", "YouTube"),
+            com.johun.fst.service.AppResolver.AppInfo("com.android.vending", "Play 스토어"), com.johun.fst.service.AppResolver.AppInfo("com.android.settings", "설정"),
+            com.johun.fst.service.AppResolver.AppInfo("com.sec.android.app.myfiles", "내 파일"), com.johun.fst.service.AppResolver.AppInfo("com.sec.android.app.clockpackage", "시계"))
+        fun g(s: String) = com.johun.fst.service.AppResolver.goalApp(apps, s)?.pkg
+        assertEquals("com.google.android.youtube", g("유튜브에서 고양이 검색 결과 보기"))
+        assertEquals("com.android.vending", g("Play 스토어에서 토스 검색"))
+        assertEquals("com.android.settings", g("설정 앱에서 휴대전화 정보 열기"))
+        assertEquals("com.sec.android.app.myfiles", g("내 파일 앱에서 다운로드 폴더 열기"))
+        assertEquals("com.sec.android.app.clockpackage", g("시계 앱에서 타이머 탭 열기"))
+        assertNull(g("알림창 내리기"))
+        assertNull(g("엄마에게 전화하기")) // '포함' 일치는 쓰지 않음
+    }
+
+    @Test fun unlockKeyDigits() {
+        fun d(s: String) = com.johun.fst.service.Unlocker.keyDigit(s)
+        assertEquals('2', d("2")); assertEquals('2', d("2 ABC")); assertEquals('0', d(" 0 "))
+        assertNull(d("12:30")); assertNull(d("확인")); assertNull(d(""))
+    }
+
     @Test fun evalTasks() {
         val f = listOf("src/main/assets/eval_tasks.json", "app/src/main/assets/eval_tasks.json").map(::File).first { it.exists() }
         val cases = Eval.cases(f.readText())

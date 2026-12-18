@@ -1,6 +1,6 @@
 [
   {"id": "set-about", "goal": "설정 앱에서 휴대전화 정보 화면 열기", "pkg": "com.android.settings", "text": ["모델 이름", "일련번호", "소프트웨어 정보"]},
-  {"id": "set-battery", "goal": "설정에서 배터리 화면 열기", "pkg": "com.android.settings", "text": ["배터리"]},
+  {"id": "set-battery", "goal": "설정에서 배터리 화면 열기", "pkg": null, "text": ["배터리"], "reset": ["com.android.settings", "com.samsung.android.lool"]},
   {"id": "set-wifi", "goal": "설정에서 Wi-Fi 화면 열기", "pkg": "com.android.settings", "text": ["Wi-Fi"]},
   {"id": "set-bt", "goal": "설정에서 블루투스 화면 열기", "pkg": "com.android.settings", "text": ["블루투스"]},
   {"id": "set-dark", "goal": "설정의 디스플레이 화면에서 다크 모드 항목이 보이게 하기", "pkg": "com.android.settings", "text": ["다크 모드"]},
@@ -18,5 +18,5 @@
   {"id": "kakao-friends", "goal": "카카오톡 친구 탭 열기", "pkg": "com.kakao.talk", "text": ["친구"]},
   {"id": "msg-open", "goal": "메시지 앱 열기", "pkg": "com.samsung.android.messaging", "text": []},
   {"id": "notif", "goal": "알림창 내리기", "pkg": "com.android.systemui", "text": []},
-  {"id": "maps-seoul", "goal": "지도 앱에서 서울역 검색하기", "pkg": null, "text": ["서울역"]}
+  {"id": "maps-seoul", "goal": "지도 앱에서 서울역 검색하기", "pkg": null, "text": ["서울역"], "reset": ["com.google.android.apps.maps", "com.nhn.android.nmap", "net.daum.android.map"]}
 ]

@@ -131,22 +131,27 @@ class EngineRouter(
                 continue
             }
             val req = build(e.caps) ?: run { tried += "${id.label}: 이 화면엔 맞지 않음"; null } ?: continue
-            val t0 = now()
-            try {
-                val text = withTimeout(req.timeoutMs) { e.generate(req) }
-                if (text.isBlank()) throw EngineException(BlockReason.ERROR, "빈 응답")
-                return RoutedResult(text, id, now() - t0, tried)
-            } catch (ex: TimeoutCancellationException) {
-                tried += "${id.label}: 시간 초과"
-                rest(id, role, 30_000)
-            } catch (ex: EngineException) {
-                tried += "${id.label}: ${ex.message}"
-                rest(id, role, if (ex.reason == BlockReason.QUOTA) (if (ex.retryAfterMs > 0) ex.retryAfterMs else 3_600_000) else 30_000)
-            } catch (ex: kotlinx.coroutines.CancellationException) {
-                throw ex
-            } catch (ex: Exception) {
-                tried += "${id.label}: ${ex.message ?: ex.javaClass.simpleName}"
-                rest(id, role, 30_000)
+            // 시간 초과·일시 오류는 한 번 더 해 보고 그래도 안 되면 30초 쉬게 한다(한 번의 지연으로 다음 작업까지 줄줄이 막히던 것, 실기기 채점에서 확인)
+            for (attempt in 1..2) {
+                val t0 = now()
+                val retry = try {
+                    val text = withTimeout(req.timeoutMs) { e.generate(req) }
+                    if (text.isBlank()) throw EngineException(BlockReason.ERROR, "빈 응답")
+                    return RoutedResult(text, id, now() - t0, tried)
+                } catch (ex: TimeoutCancellationException) {
+                    tried += "${id.label}: 시간 초과"
+                    true
+                } catch (ex: EngineException) {
+                    tried += "${id.label}: ${ex.message}"
+                    if (ex.reason == BlockReason.QUOTA) { rest(id, role, if (ex.retryAfterMs > 0) ex.retryAfterMs else 3_600_000); false } else true
+                } catch (ex: kotlinx.coroutines.CancellationException) {
+                    throw ex
+                } catch (ex: Exception) {
+                    tried += "${id.label}: ${ex.message ?: ex.javaClass.simpleName}"
+                    true
+                }
+                if (!retry) break
+                if (attempt == 2) rest(id, role, 30_000)
             }
         }
         throw EngineException(BlockReason.ERROR, "쓸 수 있는 엔진이 없어요 (" + tried.joinToString(", ") + ")")

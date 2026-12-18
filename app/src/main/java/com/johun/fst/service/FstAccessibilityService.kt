@@ -171,6 +171,24 @@ class FstAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * (x,y) 를 시스템 창(헤드업 알림·알림창 등, 시스템 UI)이 덮고 있으면 그 영역. 누를 앱이 맨 위면 null.
+     * FST 자신의 창·키보드·접근성 오버레이는 덮개로 치지 않는다(PiP 는 실행기가 따로 피함).
+     */
+    fun coverAt(x: Int, y: Int, targetPkg: String?): android.graphics.Rect? {
+        val ws = runCatching { windows }.getOrDefault(emptyList()).sortedByDescending { it.layer }
+        for (w in ws) {
+            val r = android.graphics.Rect().also { w.getBoundsInScreen(it) }
+            if (!r.contains(x, y)) continue
+            if (w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
+                w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
+            val p = w.root?.packageName?.toString() ?: continue
+            if (p == packageName) continue
+            return if (p == "com.android.systemui" && p != targetPkg) r else null
+        }
+        return null
+    }
+
     /** 지금 입력 초점이 있는 칸 */
     fun focusedInput(): AccessibilityNodeInfo? = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable && it.packageName != packageName }
 
@@ -194,6 +212,7 @@ class FstAccessibilityService : AccessibilityService() {
 
     /** 앱 이름으로 실행할 앱 찾기. (패키지, 이름) */
     fun resolveApp(name: String): Pair<String, String>? = AppResolver.resolve(this, name)
+    fun goalApp(goal: String) = AppResolver.goalApp(AppResolver.installed(this), goal)
 
     fun launch(pkg: String): Boolean {
         overlay.markOwnAction(2500)

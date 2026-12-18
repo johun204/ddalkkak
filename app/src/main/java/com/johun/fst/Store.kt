@@ -26,6 +26,8 @@ data class TaskLog(
     var sttMs: Long? = null, var firstActionMs: Long? = null,
     val steps: MutableList<StepLog> = mutableListOf(),
     var status: String = "진행 중", var result: String = "",
+    /** 모델 호출 수(끝내기·질문 판단 포함, 저장된 경로·앱 판단 제외) — 자동 채점용, 파일에는 안 남김 */
+    var modelCalls: Int = 0,
 )
 
 data class Session(
