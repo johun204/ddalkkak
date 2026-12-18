@@ -67,6 +67,7 @@ class Voice(private val ctx: Context) {
             var began = false
             var endAt = 0L
             val done = CompletableDeferred<Heard>()
+            listening = done
             r.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(p: Bundle?) {}
                 override fun onBeginningOfSpeech() { began = true }
@@ -91,7 +92,9 @@ class Voice(private val ctx: Context) {
         }
     }
 
-    fun cancelListening() { recognizer?.cancel() }
+    /** 지금 듣는 중이면 끊는다. recognizer.cancel() 은 콜백을 안 불러 듣기가 끝나지 않으므로 직접 '못 들음'으로 끝낸다 */
+    @Volatile private var listening: CompletableDeferred<Heard>? = null
+    fun cancelListening() { recognizer?.cancel(); listening?.complete(Heard(null, 0, SpeechRecognizer.ERROR_CLIENT)) }
 
     fun destroy() {
         recognizer?.destroy(); recognizer = null

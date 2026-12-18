@@ -167,9 +167,12 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
 
     fun answerPrompt(index: Int, text: String? = null) { pending?.complete(AgentUi.Answer(index, text)) }
 
+    /** 음성 모드에서 말하기·"더 할 일 있으세요?" 듣기 — 멈춤이면 함께 끊는다 */
+    private var speakJob: kotlinx.coroutines.Job? = null
+
     private fun reply(text: String, followUp: Boolean = false) {
         app.store.add(Msg("assistant", text))
-        if (voiceMode.value) scope.launch {
+        if (voiceMode.value) speakJob = scope.launch {
             svc?.overlay?.subtitle(text.take(80))
             if (followUp && current == null && pending == null) followUp(text) else voice.speak(text)
         }
@@ -275,10 +278,12 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         taskJob?.cancel()
         mainJob?.cancel()
         voice.stopSpeaking()
+        // 멈춤(화면 버튼·진행 표시·알림·"멈춰")은 음성 듣기도 끝낸다. 예전엔 "멈췄어요" 뒤 "더 할 일 있으세요?"로 다시 듣기 시작했다
+        endVoice()
         svc?.overlay?.let { it.hideOperating(); it.dismissPrompt() }
         current = null
         task.value = null
-        if (wasRunning) reply("멈췄어요.", followUp = true)
+        if (wasRunning) reply("멈췄어요.")
     }
 
     override suspend fun confirm(title: String, body: String, yes: String) = ask(title, body, listOf(yes, "취소")).index == 0
@@ -367,6 +372,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         scope.launch {
             svc?.overlay?.showVoiceBanner("듣고 있어요…")
             val h = listenOnce(8000)
+            if (!voiceMode.value) return@launch // 듣는 사이 멈춤
             if (h?.text.isNullOrBlank()) { endVoice(); return@launch }
             svc?.overlay?.banner("“${h!!.text}”")
             submit(h.text!!, fromVoice = true, sttMs = h.sttMs)
@@ -384,6 +390,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
             while (voiceMode.value && (current != null || pending != null)) {
                 if (voice.speaking || awaitingFollow) { delay(200); continue }
                 val h = listenOnce(8000)
+                if (!voiceMode.value) break
                 h?.text?.takeIf { it.isNotBlank() }?.let { submit(it, fromVoice = true, sttMs = h.sttMs) }
             }
         }
@@ -398,6 +405,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
             svc?.overlay?.showVoiceBanner("더 할 일 있으세요? (5초)")
             val h = listenOnce(5000)
             val text = h?.text
+            if (!voiceMode.value) return
             if (text.isNullOrBlank() || QuickCommand.parse(text) == QuickCommand.Cmd.NothingMore) {
                 if (!text.isNullOrBlank()) app.store.add(Msg("user", text, voice = true))
                 endVoice()
@@ -410,7 +418,9 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
     fun endVoice() {
         voiceMode.value = false
         voiceLoop?.cancel()
+        speakJob?.cancel()
         voice.cancelListening()
+        voice.stopSpeaking()
         svc?.overlay?.subtitle(null)
         if (current == null) svc?.overlay?.hideOperating()
     }
