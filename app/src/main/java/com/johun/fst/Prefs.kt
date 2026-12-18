@@ -72,7 +72,8 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putStringSet("notifExcluded", v).apply()
 
     var keywords: List<String>
-        get() = sp.getString("keywords", null)?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: Guardrails.DEFAULT_KEYWORDS
+        // 기본은 비어 있음: 승인 판단은 AI 가 한다. 여기 적은 낱말은 AI 판정과 상관없이 항상 확인
+        get() = sp.getString("keywords", null)?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
         set(v) = sp.edit().putString("keywords", v.joinToString("\n")).apply()
 
     fun rules() = Guardrails.Rules(keywords, confirmApps, blockedApps)

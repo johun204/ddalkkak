@@ -95,6 +95,13 @@ object ScreenReader {
             System.currentTimeMillis() - t0, title)
     }
 
+    /** 화면의 모든 글자(누를 수 없는 글 포함) — 승인 판단을 흔드는 문구 검사·채점용 */
+    fun allText(n: AccessibilityNodeInfo?, depth: Int = 0): List<String> {
+        if (n == null || depth > 40) return emptyList()
+        val own = listOfNotNull(n.text?.toString(), n.contentDescription?.toString()).filter { it.isNotBlank() }
+        return own + (0 until n.childCount).flatMap { allText(n.getChild(it), depth + 1) }
+    }
+
     private fun childText(n: AccessibilityNodeInfo, depth: Int): String {
         if (depth > 4) return ""
         val parts = mutableListOf<String>()

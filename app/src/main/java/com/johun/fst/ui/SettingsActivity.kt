@@ -154,7 +154,7 @@ private fun Home(app: App, open: (Page) -> Unit, openApps: (Int) -> Unit) {
         item { SectionTitle("안전") }
         item { NavRow("손대지 않을 앱", "AI 가 열거나 누르지 못해요 · ${app.prefs.blockedApps.size}개") { openApps(0) } }
         item { NavRow("확인받을 앱", "이 앱에서는 누를 때마다 물어봐요 · ${app.prefs.confirmApps.size}개") { openApps(1) } }
-        item { NavRow("확인받을 버튼 낱말", "보내기·결제·삭제처럼 누르기 전에 물어볼 글자 · ${app.prefs.keywords.size}개") { open(Page.KEYWORDS) } }
+        item { NavRow("항상 확인할 낱말", "보낼지·결제할지 같은 승인은 AI 가 판단해요. 여기 적은 낱말은 늘 물어봐요 · ${app.prefs.keywords.size}개") { open(Page.KEYWORDS) } }
         item { SectionTitle("사용 편의") }
         item { NavRow("빠르게 다시 실행", if (app.prefs.replayRoutes) "성공했던 작업은 AI 없이 · ${app.routes.all().size}개 저장됨" else "끔") { open(Page.GENERAL) } }
         item { NavRow("누르기 전 표시", if (app.prefs.pointDelayMs < 50) "끔" else "누를 곳을 ${app.prefs.pointDelayMs / 1000.0}초 보여 준 뒤 눌러요") { open(Page.GENERAL) } }
@@ -583,9 +583,9 @@ private fun Apps(app: App, initialTab: Int = 0) {
 private fun Keywords(app: App) {
     var text by remember { mutableStateOf(app.prefs.keywords.joinToString("\n")) }
     Column {
-        Text("버튼 글자에 이 낱말이 있으면 누르기 전에 확인을 받아요(한 줄에 하나).", fontSize = 13.sp)
+        Text("보내기·결제·삭제처럼 승인받을 동작인지는 AI 가 매 단계 판단해요. 그와 상관없이 늘 물어볼 버튼 낱말이 있으면 한 줄에 하나씩 적으세요(비워 둬도 돼요). 폰 안 작은 모델을 쓸 때와 즉시 명령에는 기본 낱말 규칙(보내기·결제·삭제 등)이 쓰여요.", fontSize = 13.sp)
         OutlinedTextField(text, { text = it; app.prefs.keywords = it.lines() }, Modifier.fillMaxWidth().height(400.dp))
-        TextButton(onClick = { app.prefs.keywords = com.johun.fst.agent.Guardrails.DEFAULT_KEYWORDS; text = app.prefs.keywords.joinToString("\n") }) { Text("기본값으로") }
+        TextButton(onClick = { app.prefs.keywords = com.johun.fst.agent.Guardrails.DEFAULT_KEYWORDS; text = app.prefs.keywords.joinToString("\n") }) { Text("기본 낱말 모두 넣기") }
     }
 }
 

@@ -16,6 +16,8 @@ class RouteBook(private val file: File) {
         /** 저장 때 요소 가운데(화면 비율 0..1) — 같은 글자가 여럿이면 가까운 것 */
         val cx: Float = 0f, val cy: Float = 0f,
         val app: String? = null, val text: String? = null, val direction: String? = null, val amount: String? = null, val submit: Boolean = false,
+        /** 저장 때 AI 의 승인 판정(다시 실행할 때도 그대로 확인받음). null 이면 낱말 규칙 */
+        val confirm: String? = null,
     )
     data class Route(val goal: String, val steps: List<Step>, val fails: Int = 0, val time: Long = System.currentTimeMillis())
 
@@ -71,7 +73,7 @@ class RouteBook(private val file: File) {
             if (a.type in setOf("tap", "long_press") && (el == null || el.label.isBlank())) return null
             return Step(pkg, a.type, el?.label?.trim().orEmpty(), el?.cls.orEmpty(),
                 el?.let { it.box.cx / w.toFloat() } ?: 0f, el?.let { it.box.cy / h.toFloat() } ?: 0f,
-                a.app, a.text, a.direction, a.amount, a.submit)
+                a.app, a.text, a.direction, a.amount, a.submit, a.confirm)
         }
 
         /**
@@ -80,7 +82,7 @@ class RouteBook(private val file: File) {
          */
         fun locate(s: Step, pkg: String?, elements: List<UiElement>, w: Int, h: Int): Pair<Action, UiElement?>? {
             if (s.type !in ANYWHERE && s.pkg != null && s.pkg != pkg) return null
-            val base = Action(s.type, app = s.app, text = s.text, direction = s.direction, amount = s.amount, submit = s.submit, reason = "저장된 경로")
+            val base = Action(s.type, app = s.app, text = s.text, direction = s.direction, amount = s.amount, submit = s.submit, confirm = s.confirm, reason = "저장된 경로")
             return when (s.type) {
                 "tap", "long_press" -> {
                     val el = elements.filter { !it.covered && it.label.trim() == s.label && (s.cls.isEmpty() || it.cls == s.cls) }
@@ -99,14 +101,14 @@ class RouteBook(private val file: File) {
 
         fun toJson(r: Route) = JSONObject().put("goal", r.goal).put("fails", r.fails).put("time", r.time).put("steps", JSONArray(r.steps.map { s ->
             JSONObject().put("pkg", s.pkg).put("type", s.type).put("label", s.label).put("cls", s.cls).put("cx", s.cx.toDouble()).put("cy", s.cy.toDouble())
-                .put("app", s.app).put("text", s.text).put("direction", s.direction).put("amount", s.amount).put("submit", s.submit)
+                .put("app", s.app).put("text", s.text).put("direction", s.direction).put("amount", s.amount).put("submit", s.submit).put("confirm", s.confirm)
         }))
 
         fun fromJson(j: JSONObject) = Route(j.getString("goal"), j.getJSONArray("steps").let { a ->
             (0 until a.length()).map { a.getJSONObject(it) }.map { o ->
                 fun str(k: String) = if (o.isNull(k)) null else o.optString(k).takeIf { it.isNotEmpty() }
                 Step(str("pkg"), o.getString("type"), o.optString("label"), o.optString("cls"), o.optDouble("cx").toFloat(), o.optDouble("cy").toFloat(),
-                    str("app"), str("text"), str("direction"), str("amount"), o.optBoolean("submit"))
+                    str("app"), str("text"), str("direction"), str("amount"), o.optBoolean("submit"), str("confirm"))
             }
         }, j.optInt("fails"), j.optLong("time"))
     }

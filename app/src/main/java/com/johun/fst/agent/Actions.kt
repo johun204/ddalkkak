@@ -18,7 +18,12 @@ data class Action(
     val text: String? = null,
     val app: String? = null,
     val target: String? = null, // 번호도 좌표도 없을 때 찾을 대상 설명(요소 위치 찾기 엔진으로)
-    val risky: Boolean = false,
+    /**
+     * AI 의 승인 판정: null = 판정 없음(→ 낱말 규칙), "none" = 승인 불필요,
+     * "send"(남에게 전달) · "money"(결제·송금·구매) · "delete"(삭제·탈퇴·초기화) · "other"(그 밖에 되돌리기 어려움) = 사용자 승인 필요
+     */
+    val confirm: String? = null,
+    val confirmWhy: String = "",
     val reason: String = "",
     val status: String? = null,
     val result: String? = null,
@@ -49,6 +54,7 @@ data class Action(
     val signature get() = "$type:${mark ?: ""}:${x?.let { "%.2f".format(it) } ?: ""}:${y?.let { "%.2f".format(it) } ?: ""}:${direction ?: ""}:${text ?: ""}:${app ?: ""}"
 
     companion object {
+        val CONFIRM_KINDS = setOf("none", "send", "money", "delete", "other")
         val TYPES = setOf(
             "tap", "long_press", "swipe", "scroll", "drag", "pinch", "type", "back", "home",
             "recents", "open_app", "notifications", "wait", "ask", "done",
@@ -134,7 +140,9 @@ object ActionParser {
             text = o.optStr("text"),
             app = o.optStr("app"),
             target = o.optStr("target"),
-            risky = o.optBoolean("risky", false),
+            confirm = (o.optStr("confirm")?.lowercase()?.let { c -> if (c in Action.CONFIRM_KINDS) c else if (c in setOf("false", "no")) "none" else "other" }
+                ?: if (o.has("risky")) (if (o.optBoolean("risky")) "other" else "none") else null),
+            confirmWhy = o.optStr("confirm_reason").orEmpty(),
             submit = o.optBoolean("submit", false),
             reason = o.optString("reason"),
             status = o.optStr("status"),
