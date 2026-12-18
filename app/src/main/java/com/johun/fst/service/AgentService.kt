@@ -15,7 +15,10 @@ import com.johun.fst.App
 import com.johun.fst.R
 import com.johun.fst.ui.MainActivity
 
-/** 포그라운드 서비스로 상주. 잠금/해제를 받아 작업을 일시정지·재개한다. */
+/**
+ * 화면 작업·음성 듣기 중에만 올라가는 포그라운드 서비스(상단바 알림: 명령 입력·멈춤). 할 일이 없으면 내려서 알림도 없앤다(배터리 절약).
+ * 앱 자체는 접근성 서비스로 살아 있으므로 평소에는 필요 없다. 잠금/해제를 받아 작업을 일시정지·재개한다.
+ */
 class AgentService : Service() {
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -76,5 +79,6 @@ class AgentService : Service() {
         const val EXTRA_MIC = "mic"
         /** 앞에 보이는 화면(활동·타일)에서 불러야 마이크 유형으로 올라간다. */
         fun start(c: Context, mic: Boolean) = runCatching { c.startForegroundService(Intent(c, AgentService::class.java).putExtra(EXTRA_MIC, mic)) }
+        fun stop(c: Context) = runCatching { c.stopService(Intent(c, AgentService::class.java)) }
     }
 }

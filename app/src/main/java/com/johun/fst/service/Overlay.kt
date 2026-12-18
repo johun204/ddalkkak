@@ -60,6 +60,7 @@ class Overlay(private val ctx: Context) {
     private var watcher: View? = null
     private var prompt: View? = null
     private var labels: LabelsView? = null
+    private var glow: EdgeGlowView? = null
     private val hideLabels = Runnable { hideMarkLabels() }
 
     private fun lp(w: Int, h: Int, flags: Int, gravity: Int = Gravity.TOP or Gravity.START) =
@@ -124,6 +125,16 @@ class Overlay(private val ctx: Context) {
     /** 음성 모드에서 배너만(목표 없이) 보여 줄 때. */
     fun showVoiceBanner(text: String) { showOperating(); banner(text); ui { border?.visibility = View.GONE } }
     fun showBorder() = ui { border?.visibility = View.VISIBLE }
+
+    /** 음성을 듣는 동안 화면 테두리를 따라 도는 빛(빅스비·제미나이의 듣는 중 표시처럼). 터치는 그대로 통과. */
+    fun listening(on: Boolean) = ui {
+        if (on && glow == null) {
+            glow = EdgeGlowView(ctx, density).also { wm.addView(it, lp(LP.MATCH_PARENT, LP.MATCH_PARENT, passThrough)) }
+        } else if (!on) {
+            glow?.let { it.stop(); runCatching { wm.removeView(it) } }
+            glow = null
+        }
+    }
 
     fun subtitle(text: String?) = ui {
         if (text.isNullOrBlank()) { subtitle?.let { runCatching { wm.removeView(it) } }; subtitle = null; return@ui }
@@ -284,5 +295,40 @@ class Overlay(private val ctx: Context) {
             }
             if (taps.isNotEmpty() || pointAt != null) postInvalidateOnAnimation()
         }
+    }
+}
+
+/** 화면 가장자리를 도는 무지개 빛 테두리(듣는 중 표시) */
+private class EdgeGlowView(ctx: Context, private val density: Float) : View(ctx) {
+    private val colors = intArrayOf(Color.parseColor("#7C4DFF"), Color.parseColor("#448AFF"), Color.parseColor("#18FFFF"),
+        Color.parseColor("#FF4081"), Color.parseColor("#7C4DFF"))
+    private val outer = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 14 * density; alpha = 90
+        maskFilter = android.graphics.BlurMaskFilter(10 * density, android.graphics.BlurMaskFilter.Blur.NORMAL) }
+    private val inner = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4 * density }
+    private val rect = RectF()
+    private val m = android.graphics.Matrix()
+    private var angle = 0f
+    private val anim = android.animation.ValueAnimator.ofFloat(0f, 360f).apply {
+        duration = 2400; repeatCount = android.animation.ValueAnimator.INFINITE; interpolator = android.view.animation.LinearInterpolator()
+        addUpdateListener { angle = it.animatedValue as Float; invalidate() }
+    }
+
+    init { setLayerType(LAYER_TYPE_SOFTWARE, null); anim.start() }
+
+    fun stop() = anim.cancel()
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        val shader = android.graphics.SweepGradient(w / 2f, h / 2f, colors, null)
+        outer.shader = shader; inner.shader = shader
+    }
+
+    override fun onDraw(c: Canvas) {
+        m.setRotate(angle, width / 2f, height / 2f)
+        outer.shader?.setLocalMatrix(m); inner.shader?.setLocalMatrix(m)
+        val pad = 3 * density
+        rect.set(pad, pad, width - pad, height - pad)
+        val r = 28 * density
+        c.drawRoundRect(rect, r, r, outer)
+        c.drawRoundRect(rect, r, r, inner)
     }
 }

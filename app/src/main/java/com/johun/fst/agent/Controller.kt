@@ -250,6 +250,8 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         val wake = app.getSystemService(android.os.PowerManager::class.java)
             .newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "fst:task")
             .apply { setReferenceCounted(false); acquire(30 * 60_000L) }
+        // 상단바 알림은 작업 중에만. 음성 모드면 마이크용으로 이미 올라가 있다(다시 부르면 마이크 유형이 빠질 수 있어 건드리지 않음)
+        if (!voiceMode.value) com.johun.fst.service.AgentService.start(app, mic = false)
         s.overlay.showOperating()
         progress(t)
         pipRequest.tryEmit(true)
@@ -260,6 +262,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         catch (e: Exception) { Report("막힘", "오류: ${e.message}") }
         finally {
             runCatching { wake.release() }
+            if (!voiceMode.value) com.johun.fst.service.AgentService.stop(app)
             current = null
             task.value = null
             s.overlay.hideOperating()
@@ -380,7 +383,9 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
     }
 
     private suspend fun listenOnce(silenceMs: Long): Voice.Heard? = listenLock.withLock {
-        voice.listen(silenceMs) { svc?.overlay?.subtitle(it) }.also { svc?.overlay?.subtitle(it.text) }
+        svc?.overlay?.listening(true) // 듣는 동안 화면 테두리 빛
+        try { voice.listen(silenceMs) { svc?.overlay?.subtitle(it) }.also { svc?.overlay?.subtitle(it.text) } }
+        finally { svc?.overlay?.listening(false) }
     }
 
     /** 작업 중·확인 대기 중에는 계속 듣는다(말하는 동안은 듣지 않음). */
@@ -422,6 +427,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         voice.cancelListening()
         voice.stopSpeaking()
         svc?.overlay?.subtitle(null)
-        if (current == null) svc?.overlay?.hideOperating()
+        svc?.overlay?.listening(false)
+        if (current == null) { svc?.overlay?.hideOperating(); com.johun.fst.service.AgentService.stop(app) }
     }
 }

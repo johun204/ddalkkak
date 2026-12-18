@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val need = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 1)
-        AgentService.start(this, mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+        // 상주 알림은 작업·음성 중에만(배터리 절약) — 여기서 서비스를 올리지 않는다
         registerReceiver(pipActions, IntentFilter().apply { addAction(ACT_STOP); addAction(ACT_OPEN) }, RECEIVER_NOT_EXPORTED)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -92,10 +92,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        AgentService.start(this, mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
-    }
 
     private fun pipParams(auto: Boolean): PictureInPictureParams {
         val flags = PendingIntent.FLAG_IMMUTABLE

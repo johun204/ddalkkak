@@ -600,7 +600,12 @@ private fun General(app: App) {
     var code by remember { mutableStateOf("") }
     val hadCode = remember { app.prefs.unlockCode.isNotEmpty() }
     var routeCount by remember { mutableStateOf(app.routes.all().size) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     Column {
+        Text("측면 버튼으로 바로 부르기", fontWeight = FontWeight.Bold)
+        Text("'디지털 어시스턴트 앱'을 FST 로 고르면, 측면 버튼 길게(설정 → 유용한 기능 → 측면 버튼에서 '디지털 어시스턴트 깨우기') 등으로 부를 때 앱 화면 없이 바로 듣기 시작해요.", fontSize = 12.sp)
+        TextButton(onClick = { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) } }) { Text("기본 앱 설정 열기") }
+        HorizontalDivider(Modifier.padding(vertical = 12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) { Switch(replay, { replay = it; app.prefs.replayRoutes = it }); Text(" 성공했던 작업은 빠르게 다시 실행", fontWeight = FontWeight.Bold) }
         Text("같은 일을 다시 시키면 전에 성공한 순서를 AI 없이 바로 실행해요. 단계마다 화면이 그때와 같은지 확인하고, 앱이 바뀌어 다르면 그 자리에서 AI 가 이어받아요. 지금 ${routeCount}개 저장됨.", fontSize = 12.sp)
         if (routeCount > 0) TextButton(onClick = { app.routes.clear(); routeCount = 0 }) { Text("저장된 순서 모두 지우기") }

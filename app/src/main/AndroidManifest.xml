@@ -48,6 +48,26 @@
             </intent-filter>
         </activity>
 
+        <!-- 기본 디지털 어시스턴트로 고르면(측면 버튼 길게·홈 길게 등) 화면 없이 바로 음성 듣기 -->
+        <activity
+            android:name=".ui.AssistActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:showWhenLocked="true"
+            android:label="FST">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".ui.SettingsActivity"
             android:exported="false"
