@@ -105,6 +105,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         }
         if (current != null) { // 작업 중 끼어든 말: 방향 수정 또는 상관없는 질문
             scope.launch {
+                ensureVisibleForNano()
                 val r = runCatching { main.turn(t, sideTurn = true).text }.getOrElse { "답하지 못했어요: ${it.message}" }
                 reply(r)
             }
@@ -113,9 +114,21 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         runMain(t)
     }
 
+    /**
+     * 폰 기본 Gemini 방식: Gemini Nano 는 FST 창(대화 화면·PiP)이 보일 때만 동작(폴드8 실측) →
+     * 보이는 창이 없으면 대화 화면을 PiP 로 띄운다.
+     */
+    private suspend fun ensureVisibleForNano() {
+        if (app.prefs.aiMode != com.johun.fst.Prefs.MODE_GEMINI || app.startedActivities > 0) return
+        app.startActivity(android.content.Intent(app, com.johun.fst.ui.MainActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(com.johun.fst.ui.MainActivity.EXTRA_PIP, true))
+        repeat(20) { if (app.startedActivities > 0) return; delay(100) }
+    }
+
     private fun runMain(t: String) {
         mainJob?.cancel()
         mainJob = scope.launch {
+            ensureVisibleForNano()
             busy.value = true
             val r = try {
                 main.turn(t, sideTurn = false).also { it.blockedTwice?.let { b -> pendingResume = b } }.text
@@ -203,6 +216,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
     override suspend fun operateScreen(goal: String, facts: String, constraints: String): Report {
         if (current != null) return Report("막힘", "이미 다른 화면 작업이 진행 중이에요")
         val s = svc ?: return Report("막힘", "접근성 서비스가 꺼져 있어요")
+        ensureVisibleForNano()
         val log = app.store.startTask(goal)
         log.sttMs = lastSttMs
         val t = ScreenTask(goal, facts, constraints, lastRequestAt.takeIf { it > 0 } ?: System.currentTimeMillis(), log)

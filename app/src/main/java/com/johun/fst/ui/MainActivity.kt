@@ -110,8 +110,18 @@ class MainActivity : ComponentActivity() {
         if (!runCatching { enterPictureInPictureMode(pipParams(true)) }.getOrDefault(false)) moveTaskToBack(true)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
     override fun onResume() {
         super.onResume()
+        if (intent?.getBooleanExtra(EXTRA_PIP, false) == true && !isInPictureInPictureMode) {
+            intent.removeExtra(EXTRA_PIP)
+            enterPip()
+            return
+        }
         // 작업 중 FST 자신의 동작(대상 앱에서 '뒤로' 등) 때문에 이 화면이 앞으로 나왔으면 멈추지 않고 바로 PiP 로 되돌린다
         if (!isInPictureInPictureMode && app.controller.task.value != null && FstAccessibilityService.instance?.overlay?.ownActionRecent() == true) {
             enterPip()
@@ -139,6 +149,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val ACT_STOP = "com.johun.fst.PIP_STOP"
         const val ACT_OPEN = "com.johun.fst.PIP_OPEN"
+        /** 띄우자마자 PiP 로(폰 기본 Gemini 가 동작하도록 FST 창을 보이게 할 때) */
+        const val EXTRA_PIP = "pip"
     }
 }
 

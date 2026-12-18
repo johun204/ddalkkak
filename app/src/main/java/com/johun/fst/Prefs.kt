@@ -38,6 +38,11 @@ data class Profile(
 data class SavedCommand(val label: String, val text: String)
 
 class Prefs(ctx: Context) {
+    companion object {
+        const val MODE_GEMINI = "gemini"
+        const val MODE_SERVER = "server"
+    }
+
     private val sp = ctx.getSharedPreferences("fst", Context.MODE_PRIVATE)
 
     var profiles: List<Profile>
@@ -49,6 +54,11 @@ class Prefs(ctx: Context) {
 
     fun mainProfile() = profiles.firstOrNull { it.id == mainProfileId } ?: profiles.firstOrNull()
     fun screenProfile() = profiles.firstOrNull { it.id == screenProfileId } ?: mainProfile()
+
+    /** AI 연결 방식: "gemini"(폰 기본 Gemini, 설정 불필요) / "server"(내 AI 서버). 정한 적 없으면 서버 프로필이 있을 때만 server */
+    var aiMode: String
+        get() = sp.getString("aiMode", null) ?: if (profiles.isNotEmpty()) MODE_SERVER else MODE_GEMINI
+        set(v) = sp.edit().putString("aiMode", v).apply()
 
     var blockedApps: Set<String>
         get() = sp.getStringSet("blockedApps", emptySet())!!

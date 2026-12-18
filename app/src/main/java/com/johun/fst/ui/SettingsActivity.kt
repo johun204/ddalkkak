@@ -35,7 +35,9 @@ import androidx.compose.ui.unit.sp
 import androidx.work.WorkInfo
 import com.johun.fst.App
 import com.johun.fst.Header
+import com.johun.fst.Prefs
 import com.johun.fst.Profile
+import com.johun.fst.engine.EngineStatus
 import com.johun.fst.engine.Bench
 import com.johun.fst.engine.EngineChoice
 import com.johun.fst.engine.EngineRouter
@@ -67,32 +69,175 @@ class SettingsActivity : ComponentActivity() {
 }
 
 private enum class Page(val title: String) {
-    HOME("설정"), PROFILES("AI 제공자 프로필"), ENGINES("화면 인식 엔진"), BENCH("엔진 시험"), GATE("Gemini Nano 관문 시험"),
-    APPS("앱 목록"), KEYWORDS("민감 키워드"), GENERAL("동작·기록"), MEMORY("기억 관리"), PERMS("권한 점검표")
+    HOME("설정"), AI("AI 연결"), PROFILES("내 AI 서버"), ENGINES("엔진 세부 설정"), BENCH("엔진 시험"), GATE("Gemini Nano 점검"),
+    APPS("앱 고르기"), KEYWORDS("확인받을 버튼 낱말"), GENERAL("동작·기록"), MEMORY("기억"), PERMS("권한")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsRoot(app: App, close: () -> Unit) {
     var page by remember { mutableStateOf(Page.HOME) }
-    BackHandler(page != Page.HOME) { page = Page.HOME }
+    var appsTab by remember { mutableIntStateOf(0) }
+    BackHandler(page != Page.HOME) { page = if (page == Page.PROFILES) Page.AI else Page.HOME }
     Scaffold(topBar = {
         TopAppBar(title = { Text(page.title) }, navigationIcon = {
-            IconButton(onClick = { if (page == Page.HOME) close() else page = Page.HOME }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로") }
+            IconButton(onClick = { if (page == Page.HOME) close() else page = if (page == Page.PROFILES) Page.AI else Page.HOME }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로") }
         })
     }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize().padding(horizontal = 16.dp)) {
             when (page) {
-                Page.HOME -> LazyColumn { items(Page.entries.drop(1)) { p -> ListItem(headlineContent = { Text(p.title) }, modifier = Modifier.clickable { page = p }); HorizontalDivider() } }
+                Page.HOME -> Home(app, open = { page = it }, openApps = { appsTab = it; page = Page.APPS })
+                Page.AI -> AiPage(app) { page = Page.PROFILES }
                 Page.PROFILES -> Profiles(app)
                 Page.ENGINES -> Engines(app)
                 Page.BENCH -> BenchPage(app)
                 Page.GATE -> Gate(app)
-                Page.APPS -> Apps(app)
+                Page.APPS -> Apps(app, appsTab)
                 Page.KEYWORDS -> Keywords(app)
                 Page.GENERAL -> General(app)
                 Page.MEMORY -> MemoryPage(app)
                 Page.PERMS -> Perms(app)
+            }
+        }
+    }
+}
+
+/** 설정 첫 화면: 맨 위 '시작하기' 점검표, 그 아래 묶음별 항목(지금 값이 바로 보이게). 고급은 접어 둔다. */
+@Composable
+private fun Home(app: App, open: (Page) -> Unit, openApps: (Int) -> Unit) {
+    val ctx = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1500); tick++ } }
+    val a11y by FstAccessibilityService.connected.collectAsState()
+    val mic = remember(tick) { ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
+    var aiReady by remember { mutableStateOf<Boolean?>(null) }
+    var aiText by remember { mutableStateOf("") }
+    LaunchedEffect(tick / 4) {
+        if (app.prefs.aiMode == Prefs.MODE_GEMINI) {
+            val st = app.nano.status()
+            aiReady = st is EngineStatus.Ready || st is EngineStatus.Blocked
+            aiText = "폰 기본 Gemini · " + if (aiReady == true) "준비됨" else EngineRouter.statusText(st)
+        } else {
+            val p = app.prefs.mainProfile()
+            aiReady = p != null && p.model.isNotBlank()
+            aiText = p?.let { "내 AI 서버 · ${it.name} · ${it.model.ifBlank { "모델 고르기 필요" }}" } ?: "내 AI 서버 · 서버를 추가해 주세요"
+        }
+    }
+    var advanced by remember { mutableStateOf(false) }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        item {
+            val done = listOf(a11y, aiReady == true).count { it }
+            Card(Modifier.fillMaxWidth().padding(vertical = 8.dp), colors = CardDefaults.cardColors(
+                if (done == 2) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer)) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(if (done == 2) "준비 완료 ✓" else "시작하기 · ${done}/2", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(if (done == 2) "채팅이나 음성으로 시켜 보세요." else "아래 두 가지만 하면 바로 쓸 수 있어요.", fontSize = 13.sp)
+                    SetupRow("1. 화면 조작 허용", "FST 가 화면을 읽고 누를 수 있게 접근성을 켜요", a11y, "켜기") {
+                        ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    }
+                    SetupRow("2. AI 연결", aiText, aiReady == true, "고르기") { open(Page.AI) }
+                    SetupRow("음성 명령(선택)", "말로 시키려면 마이크를 허용해요", mic, "허용") {
+                        ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+                    }
+                }
+            }
+        }
+        item { SectionTitle("AI") }
+        item { NavRow("AI 연결", aiText) { open(Page.AI) } }
+        item { SectionTitle("안전") }
+        item { NavRow("손대지 않을 앱", "AI 가 열거나 누르지 못해요 · ${app.prefs.blockedApps.size}개") { openApps(0) } }
+        item { NavRow("확인받을 앱", "이 앱에서는 누를 때마다 물어봐요 · ${app.prefs.confirmApps.size}개") { openApps(1) } }
+        item { NavRow("확인받을 버튼 낱말", "보내기·결제·삭제처럼 누르기 전에 물어볼 글자 · ${app.prefs.keywords.size}개") { open(Page.KEYWORDS) } }
+        item { SectionTitle("사용 편의") }
+        item { NavRow("누르기 전 표시", if (app.prefs.pointDelayMs < 50) "끔" else "누를 곳을 ${app.prefs.pointDelayMs / 1000.0}초 보여 준 뒤 눌러요") { open(Page.GENERAL) } }
+        item { NavRow("대화 기록 보관", if (app.prefs.autoDelete) "${app.prefs.autoDeleteDays}일 뒤 자동 삭제" else "지우지 않음") { open(Page.GENERAL) } }
+        item { NavRow("기억", "'기억해'라고 한 것과 자주 가는 경로 · ${app.memory.all().size}개") { open(Page.MEMORY) } }
+        item { NavRow("권한 점검", "접근성·알림·마이크·배터리") { open(Page.PERMS) } }
+        item {
+            TextButton(onClick = { advanced = !advanced }, Modifier.padding(top = 8.dp)) { Text(if (advanced) "고급 설정 접기 ▴" else "고급 설정 ▾") }
+        }
+        if (advanced) {
+            item { NavRow("엔진 세부 설정", "역할별 엔진, 폰 안 모델(실험)") { open(Page.ENGINES) } }
+            item { NavRow("엔진 시험", "화면 5장으로 엔진별 정답률·시간") { open(Page.BENCH) } }
+            item { NavRow("Gemini Nano 점검", "상태·백그라운드 제한·한국어 시험") { open(Page.GATE) } }
+            item { NavRow("알림 읽기에서 뺄 앱", "${app.prefs.notifExcludedApps.size}개") { openApps(2) } }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+@Composable
+private fun SectionTitle(t: String) = Text(t, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+
+@Composable
+private fun NavRow(title: String, sub: String, onClick: () -> Unit) {
+    ListItem(headlineContent = { Text(title) }, supportingContent = { Text(sub, fontSize = 12.sp, maxLines = 2) },
+        trailingContent = { Text("›", fontSize = 20.sp) }, modifier = Modifier.clickable(onClick = onClick))
+}
+
+@Composable
+private fun SetupRow(title: String, sub: String, ok: Boolean, action: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (ok) "✅" else "⬜", fontSize = 18.sp)
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) { Text(title, fontWeight = FontWeight.Bold); Text(sub, fontSize = 12.sp, maxLines = 2) }
+        if (!ok) FilledTonalButton(onClick = onClick) { Text(action) }
+    }
+}
+
+/** AI 연결 방식 고르기: 폰 기본 Gemini(설정 없음) / 내 AI 서버. 고른 쪽만 필요한 것을 보여 준다. */
+@Composable
+private fun AiPage(app: App, openServers: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var mode by remember { mutableStateOf(app.prefs.aiMode) }
+    var nano by remember { mutableStateOf<EngineStatus?>(null) }
+    var progress by remember { mutableStateOf("") }
+    LaunchedEffect(mode) { nano = app.nano.status() }
+    val profile = remember(mode) { app.prefs.mainProfile() }
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("FST 가 생각할 때 쓸 AI 를 골라 주세요.", fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
+        ModeCard(mode == Prefs.MODE_GEMINI, "폰 기본 Gemini", "설정할 것 없음 · 무료 · 인터넷 서버 불필요",
+            "폰에 들어 있는 Gemini Nano 로 동작해요. 간단한 조작에 알맞고, 복잡한 일은 서툴 수 있어요. 작업 중에는 FST 창이 작게(PiP) 떠 있어야 해요.") {
+            mode = Prefs.MODE_GEMINI; app.prefs.aiMode = mode
+        }
+        if (mode == Prefs.MODE_GEMINI) {
+            when (val st = nano) {
+                null -> Text("확인 중…")
+                is EngineStatus.Ready, is EngineStatus.Blocked -> Text("✅ 이 폰에서 쓸 수 있어요", fontWeight = FontWeight.Bold)
+                is EngineStatus.NeedsDownload, is EngineStatus.Downloading -> Column {
+                    Text("처음 한 번 모델을 내려받아야 해요(와이파이 권장).")
+                    Button(onClick = { scope.launch {
+                        progress = "내려받는 중…"
+                        progress = runCatching { app.nano.prepare { progress = "내려받는 중 ${(it * 100).toInt()}%" }; "준비됨" }.getOrElse { "실패: ${it.message}" }
+                        nano = app.nano.status()
+                    } }) { Text("Gemini 모델 내려받기") }
+                    if (progress.isNotBlank()) Text(progress, fontSize = 13.sp)
+                }
+                is EngineStatus.Unsupported -> Text("⚠ 이 폰은 Gemini Nano 를 지원하지 않아요. '내 AI 서버'를 골라 주세요.", color = MaterialTheme.colorScheme.error)
+            }
+        }
+        ModeCard(mode == Prefs.MODE_SERVER, "내 AI 서버", "더 똑똑하고 빠름 · 서버 주소 필요",
+            "맥미니 같은 OpenAI 호환 서버를 연결해요. 주소와 키를 넣으면 모델 목록을 자동으로 불러와요.") {
+            mode = Prefs.MODE_SERVER; app.prefs.aiMode = mode
+        }
+        if (mode == Prefs.MODE_SERVER) {
+            Text(profile?.let { "연결됨: ${it.name} · ${it.model.ifBlank { "모델을 골라 주세요" }}" } ?: "아직 연결된 서버가 없어요.", fontSize = 14.sp)
+            Button(onClick = openServers) { Text(if (profile == null) "서버 추가하기" else "서버 관리·연결 테스트") }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun ModeCard(selected: Boolean, title: String, tagline: String, desc: String, onClick: () -> Unit) {
+    OutlinedCard(onClick = onClick, Modifier.fillMaxWidth(),
+        border = androidx.compose.foundation.BorderStroke(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
+            RadioButton(selected, onClick)
+            Column(Modifier.padding(start = 8.dp)) {
+                Text(title, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text(tagline, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
+                Text(desc, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
             }
         }
     }
@@ -106,16 +251,22 @@ private fun Profiles(app: App) {
     var edit by remember { mutableStateOf<Profile?>(null) }
     var test by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    var split by remember { mutableStateOf(mainId != screenId) }
+    LaunchedEffect(Unit) { if (list.isEmpty()) edit = Profile(name = "", baseUrl = "", model = "") } // 처음이면 바로 추가 창
     LazyColumn {
-        item { Text("OpenAI 호환 주소(예: http://맥미니:8000/v1). 메인용·화면용 모델을 따로 고를 수 있어요.", fontSize = 13.sp) }
+        item { Text("쓸 서버를 고르세요. 처음이면 '서버 추가'를 눌러 주소와 키만 넣으면 돼요.", fontSize = 13.sp) }
         items(list, key = { it.id }) { p ->
             Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                 Column(Modifier.padding(12.dp)) {
-                    Text("${p.name} · ${p.model}${if (p.vision) " · 이미지" else ""}", fontWeight = FontWeight.Bold)
+                    Text("${p.name} · ${p.model.ifBlank { "모델 미선택" }}", fontWeight = FontWeight.Bold)
                     Text(p.baseUrl, fontSize = 12.sp)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(mainId == p.id, { mainId = p.id; app.prefs.mainProfileId = p.id }); Text("메인", fontSize = 13.sp)
-                        RadioButton(screenId == p.id, { screenId = p.id; app.prefs.screenProfileId = p.id }); Text("화면", fontSize = 13.sp)
+                        if (!split) {
+                            RadioButton(mainId == p.id, { mainId = p.id; screenId = p.id; app.prefs.mainProfileId = p.id; app.prefs.screenProfileId = p.id }); Text("사용", fontSize = 13.sp)
+                        } else {
+                            RadioButton(mainId == p.id, { mainId = p.id; app.prefs.mainProfileId = p.id }); Text("대화", fontSize = 13.sp)
+                            RadioButton(screenId == p.id, { screenId = p.id; app.prefs.screenProfileId = p.id }); Text("화면", fontSize = 13.sp)
+                        }
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = { edit = p }) { Text("편집") }
                         TextButton(onClick = { test = "${p.name} 테스트 중…"; scope.launch { test = "${p.name}\n" + RemoteApiEngine.test(p) } }) { Text("연결 테스트") }
@@ -125,7 +276,11 @@ private fun Profiles(app: App) {
             }
         }
         item {
-            Button(onClick = { edit = Profile() }) { Text("프로필 추가") }
+            Button(onClick = { edit = Profile(name = "", baseUrl = "", model = "") }) { Text("서버 추가") }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                Switch(split, { split = it; if (!it) { screenId = mainId; app.prefs.screenProfileId = mainId } })
+                Text(" 대화용·화면 조작용 서버를 따로 고르기(고급)", fontSize = 13.sp)
+            }
             if (test.isNotBlank()) Text(test, Modifier.padding(top = 12.dp), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
         }
     }
@@ -145,35 +300,51 @@ private fun Profiles(app: App) {
         }
         LaunchedEffect(p0.id) { if (p.baseUrl.isNotBlank()) fetch() }
         AlertDialog(onDismissRequest = { edit = null }, confirmButton = {
-            TextButton(onClick = { list = list.filter { it.id != p.id } + p; app.prefs.profiles = list; edit = null }) { Text("저장") }
-        }, dismissButton = { TextButton(onClick = { edit = null }) { Text("취소") } }, title = { Text("프로필") }, text = {
+            TextButton(enabled = p.baseUrl.isNotBlank() && p.model.isNotBlank(), onClick = {
+                val saved = p.copy(name = p.name.ifBlank { runCatching { Uri.parse(p.baseUrl).host }.getOrNull() ?: "내 서버" })
+                list = list.filter { it.id != saved.id } + saved; app.prefs.profiles = list
+                if (mainId == null) { mainId = saved.id; screenId = saved.id; app.prefs.mainProfileId = saved.id; app.prefs.screenProfileId = saved.id }
+                app.prefs.aiMode = Prefs.MODE_SERVER
+                edit = null
+            }) { Text("저장") }
+        }, dismissButton = { TextButton(onClick = { edit = null }) { Text("취소") } }, title = { Text(if (p0.baseUrl.isBlank()) "서버 추가" else "서버 편집") }, text = {
+            var adv by remember(p0.id) { mutableStateOf(p0.headers.isNotEmpty()) }
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(p.name, { p = p.copy(name = it) }, label = { Text("이름") })
-                OutlinedTextField(p.baseUrl, { p = p.copy(baseUrl = it.trim()) }, label = { Text("주소 (…/v1)") })
-                OutlinedTextField(p.apiKey, { p = p.copy(apiKey = it.trim()) }, label = { Text("API 키") }, visualTransformation = PasswordVisualTransformation())
-                Text("커스텀 헤더", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
-                p.headers.forEachIndexed { i, h ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(h.name, { v -> p = p.copy(headers = p.headers.toMutableList().also { it[i] = h.copy(name = v) }) }, Modifier.weight(1f), label = { Text("이름") }, singleLine = true)
-                        OutlinedTextField(h.value, { v -> p = p.copy(headers = p.headers.toMutableList().also { it[i] = h.copy(value = v) }) }, Modifier.weight(1f).padding(start = 4.dp),
-                            label = { Text("값") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-                        IconButton(onClick = { p = p.copy(headers = p.headers.filterIndexed { k, _ -> k != i }) }) { Icon(Icons.Default.Delete, "헤더 삭제") }
-                    }
-                }
-                TextButton(onClick = { p = p.copy(headers = p.headers + Header("", "")) }) { Text("+ 헤더 추가") }
-                Text("모델", fontWeight = FontWeight.Bold)
+                Text("① 서버 주소", fontWeight = FontWeight.Bold)
+                OutlinedTextField(p.baseUrl, { p = p.copy(baseUrl = it.trim()) }, placeholder = { Text("https://내서버/v1") }, singleLine = true)
+                Text("② API 키 (없으면 비워 두세요)", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                OutlinedTextField(p.apiKey, { p = p.copy(apiKey = it.trim()) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                Text("③ 모델", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
-                        OutlinedButton(onClick = { pick = true }, enabled = models.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text(p.model.ifBlank { "모델 고르기" }, maxLines = 1) }
+                        OutlinedButton(onClick = { pick = true }, enabled = models.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                            Text(p.model.ifBlank { if (models.isEmpty()) "주소를 넣고 '불러오기'" else "모델 고르기" }, maxLines = 1)
+                        }
                         DropdownMenu(pick, { pick = false }) {
                             models.forEach { m -> DropdownMenuItem(text = { Text(m) }, onClick = { p = p.copy(model = m); pick = false }) }
                         }
                     }
-                    TextButton(onClick = { fetch() }) { Text("목록 받기") }
+                    TextButton(onClick = { fetch() }, enabled = p.baseUrl.isNotBlank()) { Text("불러오기") }
                 }
                 if (modelNote.isNotBlank()) Text(modelNote, fontSize = 12.sp)
-                Row(verticalAlignment = Alignment.CenterVertically) { Switch(p.vision, { p = p.copy(vision = it) }); Text(" 이미지 지원") }
-                TextButton(onClick = { dialogTest = "테스트 중…"; scope.launch { dialogTest = RemoteApiEngine.test(p) } }) { Text("연결 테스트") }
+                FilledTonalButton(onClick = { dialogTest = "연결 확인 중…"; scope.launch { dialogTest = RemoteApiEngine.test(p) } },
+                    enabled = p.baseUrl.isNotBlank(), modifier = Modifier.padding(top = 8.dp)) { Text("연결 확인") }
+                if (dialogTest.isNotBlank()) Text(dialogTest, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                TextButton(onClick = { adv = !adv }, Modifier.padding(top = 4.dp)) { Text(if (adv) "고급 접기 ▴" else "고급(이름·헤더·이미지) ▾") }
+                if (adv) {
+                    OutlinedTextField(p.name, { p = p.copy(name = it) }, label = { Text("이름") }, singleLine = true)
+                    Text("커스텀 헤더(서버가 요구할 때만)", fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                    p.headers.forEachIndexed { i, h ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(h.name, { v -> p = p.copy(headers = p.headers.toMutableList().also { it[i] = h.copy(name = v) }) }, Modifier.weight(1f), label = { Text("이름") }, singleLine = true)
+                            OutlinedTextField(h.value, { v -> p = p.copy(headers = p.headers.toMutableList().also { it[i] = h.copy(value = v) }) }, Modifier.weight(1f).padding(start = 4.dp),
+                                label = { Text("값") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                            IconButton(onClick = { p = p.copy(headers = p.headers.filterIndexed { k, _ -> k != i }) }) { Icon(Icons.Default.Delete, "헤더 삭제") }
+                        }
+                    }
+                    TextButton(onClick = { p = p.copy(headers = p.headers + Header("", "")) }) { Text("+ 헤더 추가") }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Switch(p.vision, { p = p.copy(vision = it) }); Text(" 화면 이미지도 보내기(모델이 이미지를 볼 수 있을 때)", fontSize = 13.sp) }
+                }
                 if (dialogTest.isNotBlank()) Text(dialogTest, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
             }
         })
@@ -198,7 +369,7 @@ private fun Engines(app: App) {
                 Box {
                     OutlinedButton(onClick = { open = true }) { Text(choice.label) }
                     DropdownMenu(open, { open = false }) {
-                        EngineChoice.entries.forEach { c -> DropdownMenuItem(text = { Text(c.label) }, onClick = { choice = c; app.prefs.setEngineChoice(role, c); open = false }) }
+                        EngineChoice.entries.filter { it != EngineChoice.NANO_ONLY }.forEach { c -> DropdownMenuItem(text = { Text(c.label) }, onClick = { choice = c; app.prefs.setEngineChoice(role, c); open = false }) }
                     }
                 }
             }
@@ -303,10 +474,10 @@ private fun Gate(app: App) {
 }
 
 @Composable
-private fun Apps(app: App) {
+private fun Apps(app: App, initialTab: Int = 0) {
     val ctx = LocalContext.current
     val all = remember { AppResolver.installed(ctx) }
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by remember { mutableIntStateOf(initialTab) }
     var q by remember { mutableStateOf("") }
     var blocked by remember { mutableStateOf(app.prefs.blockedApps) }
     var confirm by remember { mutableStateOf(app.prefs.confirmApps) }

@@ -13,7 +13,9 @@ enum class Role(val label: String) {
 }
 
 /** 설정 > 화면 인식 엔진에서 역할별로 고르는 값. */
-enum class EngineChoice(val label: String) { AUTO("자동"), REMOTE("원격"), NANO("Gemini Nano"), LOCAL("폰 안 모델(실험)"), HYBRID("하이브리드(실험)") }
+enum class EngineChoice(val label: String) { AUTO("자동"), REMOTE("원격"), NANO("Gemini Nano"), LOCAL("폰 안 모델(실험)"), HYBRID("하이브리드(실험)"),
+    /** 'AI 연결 방식: 폰 기본 Gemini' — 서버 없이 Gemini Nano 만(서버로 넘어가지 않음) */
+    NANO_ONLY("폰 기본 Gemini만") }
 
 data class EngineCaps(
     val text: Boolean, val image: Boolean, val grounding: Boolean,
@@ -78,6 +80,7 @@ data class RoutedResult(val text: String, val engine: EngineId, val ms: Long, va
 object EngineOrder {
     fun of(role: Role, choice: EngineChoice, richTree: Boolean): List<EngineId> = when (choice) {
         EngineChoice.REMOTE -> listOf(EngineId.REMOTE_API)
+        EngineChoice.NANO_ONLY -> listOf(EngineId.GEMINI_NANO)
         EngineChoice.NANO -> listOf(EngineId.GEMINI_NANO, EngineId.LOCAL_VLM, EngineId.REMOTE_API)
         EngineChoice.LOCAL -> listOf(EngineId.LOCAL_VLM, EngineId.REMOTE_API)
         EngineChoice.HYBRID -> when (role) {

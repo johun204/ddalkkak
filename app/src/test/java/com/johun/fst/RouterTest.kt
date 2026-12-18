@@ -109,4 +109,13 @@ class RouterTest {
         remote.fail = RuntimeException("x"); nano.fail = RuntimeException("y"); local.fail = RuntimeException("z")
         router().run(Role.SCREEN_STEP, true, req)
     }
+
+    @Test fun geminiOnlyModeNeverCallsServer() = runTest {
+        // 'AI 연결: 폰 기본 Gemini' — 서버가 있어도 부르지 않고, Nano 가 막히면 서버로 넘어가지 않고 실패
+        assertEquals(EngineId.GEMINI_NANO, router(EngineChoice.NANO_ONLY).run(Role.MAIN_AGENT, true, req).engine)
+        assertEquals(EngineId.GEMINI_NANO, router(EngineChoice.NANO_ONLY).run(Role.SCREEN_STEP, false, req).engine)
+        nano.fail = EngineException(BlockReason.BACKGROUND, "Nano 백그라운드 차단")
+        assertTrue(runCatching { router(EngineChoice.NANO_ONLY).run(Role.SCREEN_STEP, true, req) }.exceptionOrNull() is EngineException)
+        assertEquals(0, remote.calls); assertEquals(0, local.calls)
+    }
 }

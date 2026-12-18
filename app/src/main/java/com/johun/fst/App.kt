@@ -54,7 +54,7 @@ class App : Application(), DeviceGuard {
         localVlm = LocalVlmEngine(this)
         remoteMain = RemoteApiEngine { prefs.mainProfile() }
         remoteScreen = RemoteApiEngine { prefs.screenProfile() }
-        router = EngineRouter(prefs::engineChoice, ::engine, this)
+        router = EngineRouter({ role -> if (prefs.aiMode == Prefs.MODE_GEMINI) com.johun.fst.engine.EngineChoice.NANO_ONLY else prefs.engineChoice(role) }, ::engine, this)
         controller = Controller(this)
         getSystemService(NotificationManager::class.java).apply {
             createNotificationChannel(NotificationChannel(CH_RUN, "FST 상주", NotificationManager.IMPORTANCE_LOW))
