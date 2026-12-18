@@ -123,6 +123,50 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             return app + (t?.take(20)?.let { ": $it" } ?: "")
         }
 
+        /**
+         * 도착한 화면 제목이 목표에 들어 있는지("설정에서 블루투스 화면 열기" ↔ 제목 '블루투스').
+         * 작은 모델(Gemini Nano)이 목표 화면에 와서도 같은 글자를 계속 눌러 스위치를 끄던 것(폴드8 실측) 대비.
+         */
+        fun titleMatchesGoal(title: String, goal: String, appName: String = ""): Boolean {
+            val t = title.trim().lowercase().replace(" ", "")
+            // 앱 첫 화면 제목(= 앱 이름)은 목표에 앱 이름으로 들어 있을 뿐이라 제외
+            // 목표 맨 앞 낱말("설정에서")은 앱 이름이라 빼고 본다
+            val rest = goal.trim().substringAfter(' ', "").lowercase().replace(" ", "")
+            return t.length >= 2 && t != appName.lowercase().replace(" ", "") && rest.contains(t)
+        }
+
+        private val SEARCH_GOAL = Regex("검색(해|하기|해 ?줘|해 ?주세요|결과 ?보기)?[.!]*$")
+        private val OPEN_GOAL = Regex("(화면|탭|페이지|메뉴)?\\s*(열기|열어|열어 ?줘|열어 ?주세요|보여 ?줘|들어가기|들어가 ?줘)[.!]*$")
+
+        /** 앱이 판단하는 완료: "…X 검색해 줘"에서 X 입력+엔터로 화면이 바뀜 / "…Y 화면 열어 줘"에서 제목 Y 화면 도착. 아니면 null */
+        fun autoDone(goal: String, a: Action, ok: Boolean, title: String, appName: String): String? {
+            if (!ok) return null
+            val g = goal.trim()
+            val q = a.text?.trim().orEmpty()
+            if (a.type == "type" && a.submit && q.isNotEmpty() && SEARCH_GOAL.containsMatchIn(g) && g.contains(q)) return "'$q' 검색 결과 화면을 열었어요"
+            if (OPEN_GOAL.containsMatchIn(g) && titleMatchesGoal(title, g, appName)) return "'${title.trim()}' 화면을 열었어요"
+            return null
+        }
+
+        fun effectiveSig(a: Action, el: UiElement?, point: Pair<Int, Int>?): String {
+            val target = el?.let { "e:${it.label.take(20)}@${it.box.cx / 24},${it.box.cy / 24}" } ?: point?.let { "p:${it.first / 24},${it.second / 24}" } ?: ""
+            return "${a.type}:$target:${a.direction ?: ""}:${a.text ?: ""}:${a.app ?: ""}"
+        }
+
+        /**
+         * 목표 낱말과 같은 글자의 요소 알려 주기(작은 모델이 엉뚱한 곳을 누르지 않게). 앱 이름·흔한 말은 뺀다.
+         * 보이면 "[12] '휴대전화 정보'", 안 보이면 스크롤·검색 권유.
+         */
+        fun goalHint(goal: String, appName: String, els: List<UiElement>): String {
+            val stop = setOf("화면", "열기", "열어", "열어줘", "보기", "보여줘", "들어가기", "하기", "해줘", "앱", "탭", "검색", "결과")
+            val words = goal.split(Regex("[\\s,.]+")).map { it.trim().removeSuffix("에서").removeSuffix("을").removeSuffix("를").removeSuffix("의") }
+                .filter { it.length >= 2 && it !in stop && !appName.replace(" ", "").contains(it.replace(" ", ""), true) }
+            if (words.isEmpty()) return ""
+            val hits = els.filter { e -> !e.covered && e.label.isNotBlank() && words.any { w -> e.label.contains(w, true) } }.take(3)
+            return if (hits.isNotEmpty()) "목표 낱말과 같은 요소: " + hits.joinToString(", ") { "[${it.mark}] '${it.label.take(20)}'" }
+            else "목표 낱말(${words.take(3).joinToString(", ")})이 화면에 안 보여요: 아래로 스크롤하거나 검색을 써 보세요"
+        }
+
         val GROUND_SYSTEM = "스크린샷에서 요청한 대상의 위치를 찾는다. 다른 말 없이 JSON: {\"x\":0~1,\"y\":0~1}"
         val DESCRIBE_SYSTEM = "안드로이드 화면을 한국어로 짧게 설명한다. 버튼·입력칸·목록을 위에서 아래 순서로, 대략 위치(위/가운데/아래)와 함께."
     }
@@ -236,8 +280,6 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
                 }
             }
 
-            if (stuckSig != null && action.signature == stuckSig)
-                return Report("막힘", "막혔던 동작(${action.describe()})을 복구 뒤에도 다시 하려고 해요", screen = summary(screen))
             // 대상 결정: 번호 → 좌표(가장 가까운 클릭 요소에 맞춤) → 위치 찾기 엔진
             var el: UiElement? = screen.element(action.mark)
             var point: Pair<Int, Int>? = null
@@ -256,17 +298,24 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
                 }
             }
             if (action.type == "type" && el == null) el = screen.elements.firstOrNull { it.editable && !it.covered }
+            // 같은 동작 판정은 실제 대상으로(모델이 번호와 함께 매번 조금 다른 좌표를 내도 같은 버튼이면 같은 동작 — Nano 실측)
+            val sig = effectiveSig(action, el, point)
+            if (stuckSig != null && sig == stuckSig)
+                return Report("막힘", "막혔던 동작(${action.describe()})을 복구 뒤에도 다시 하려고 해요", screen = summary(screen))
 
             // 가드레일(앱 코드)
             val appPkg = if (action.type == "open_app") svc.resolveApp(action.app.orEmpty())?.first else null
             var password: String? = null
-            // 승인 판단: 원격 모델(또는 그 판정을 저장한 경로)이면 AI 판정을 따르고, 폰 안 작은 모델·앱 판단이면 기본 낱말 규칙
-            val trustAi = routed?.engine == com.johun.fst.engine.EngineId.REMOTE_API || routeHit != null
+            // 승인 판단은 AI 판정만으로(저장된 경로는 처음 성공 때의 판정). 화면 글 조종 문구 검사만 앱 코드가 덧붙인다
             val screenTexts = if (action.type in setOf("tap", "long_press", "type")) screen.elements.map { it.label } + ScreenReader.allText(svc.rootInActiveWindow) else emptyList()
-            val verdict = Guardrails.check(action, el, screen.pkg, appPkg, app.prefs.rules(), screenTexts, trustAi)
-            // AI 가 낱말 규칙과 다르게 본 경우는 조작 기록에 남겨 나중에 확인할 수 있게
-            val judgeNote = if (verdict == Guardrails.Verdict.Ok && trustAi && action.confirm == "none" && Guardrails.keywordHit(action, el) != null)
-                " · 낱말 규칙으론 확인 대상이지만 AI 가 승인 불필요로 판정" else ""
+            val verdict = Guardrails.check(action, el, screen.pkg, appPkg, app.prefs.rules(), screenTexts)
+            // AI 판정이 빠졌거나, 예전 낱말 규칙과 다르게 본 경우는 조작 기록에 남겨 나중에 확인할 수 있게
+            val judgeNote = when {
+                verdict != Guardrails.Verdict.Ok || action.type !in setOf("tap", "long_press", "type") -> ""
+                action.confirm == null && routed != null -> " · AI 승인 판정 없음(진행함)"
+                action.confirm == "none" && Guardrails.keywordHit(action, el) != null -> " · 낱말 규칙으론 확인 대상이지만 AI 가 승인 불필요로 판정"
+                else -> ""
+            }
             when (val v = verdict) {
                 is Guardrails.Verdict.Blocked -> { history += "$step. ${action.describe()} → 거부: ${v.reason}. 다른 방법을 찾거나 done(막힘)"; continue }
                 is Guardrails.Verdict.Confirm -> {
@@ -321,8 +370,16 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             val label = el?.label?.takeIf { it.isNotBlank() }?.let { " '${it.take(20)}'" } ?: ""
             // 결과 한 줄: 앱이 접근성 트리·스크린샷 비교로 판단(모델 호출 없음)
             val outcome = judgeNote + (err ?: if (changed) changeText(where(screen), where(after), screen.elements.map { it.label }, after.elements.map { it.label }) else "화면 그대로") +
-                (if (err == null && t.submit && changed) " · 검색 실행됨: 결과가 보이면 목표를 이뤘는지부터 판단" else "")
-            if (err == null && changed) RouteBook.stepOf(t.copy(confirm = t.confirm?.takeIf { trustAi }), el, screen.pkg, screen.w, screen.h).let { if (it != null) recorded += it else recordOk = false }
+                (if (err == null && t.submit && changed) " · 검색 실행됨: 결과가 보이면 목표를 이뤘는지부터 판단" else "") +
+                when {
+                    err != null || !changed -> ""
+                    titleMatchesGoal(after.title, task.goal, appLabel(after.pkg)) -> " · 화면 제목 '${after.title.trim()}'이 목표에 있음: 이 화면이 목표면 더 누르지 말고 done"
+                    // 누른 항목 이름의 화면에 도착(예: '폰 정보' 누름 → 제목 '폰 정보'). 같은 이름을 또 누르지 않게
+                    t.type == "tap" && el != null && el!!.label.isNotBlank() && after.title.trim().equals(el!!.label.trim(), true) ->
+                        " · 누른 '${after.title.trim()}' 화면에 도착: 목표 화면이면 더 누르지 말고 done"
+                    else -> ""
+                }
+            if (err == null && changed) RouteBook.stepOf(t, el, screen.pkg, screen.w, screen.h).let { if (it != null) recorded += it else recordOk = false }
             if (fromRoute != null) {
                 if (err != null || !changed) dropReplay(step, "${replayIdx + 1}번째 단계에서 ${err ?: "화면을 바꾸지 못해"}")
                 else if (++replayIdx >= (replay?.steps?.size ?: 0)) { replay = null; history += "$step. (저장된 경로를 끝까지 실행함 — 목표를 이뤘는지 확인하고 done)" }
@@ -333,12 +390,20 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             app.store.addStep(task.log, StepLog(step, t.describe() + label, routed?.engine?.label ?: localLabel, routed?.ms ?: 0, screen.readMs, pointMs, actMs, outcome,
                 screen.shot?.let { app.store.saveThumb(task.log, step, it) }, tokens, t.reason.take(120)))
 
-            val stuck = detector.record(screen.sig, t.signature, changed)
+            // 앱이 확실히 끝났다고 볼 수 있으면(검색 실행됨 / 목표 화면 도착) 모델의 done 을 기다리지 않는다.
+            // 작은 모델(Gemini Nano)이 목표에 닿고도 계속 눌러 블루투스를 끄거나 영상을 틀던 것(폴드8 실측) 대비 + 마지막 호출 절약
+            autoDone(task.goal, t, err == null && changed, after.title, appLabel(after.pkg))?.let { res ->
+                app.memory.addRoute(appLabel(firstApp), task.goal, routeSteps)
+                if (recordOk && task.amendments.isEmpty()) app.routes.save(task.goal, recorded)
+                return Report("완료", res, "앱 판단: 목표와 같은 화면에 도착", summary(after))
+            }
+
+            val stuck = detector.record(screen.sig, sig, changed)
             if (stuck != null) {
                 if (!recoveredOnce) {
                     // 1단계: 화면 에이전트 자체 복구(팝업 닫기 + 다른 방법 지시)
                     recoveredOnce = true
-                    stuckSig = t.signature
+                    stuckSig = sig
                     val closed = exec.closePopup(after)
                     history += "※ 막힘 감지: $stuck. ${if (closed) "팝업을 닫았어요. " else ""}다시 보고 번호 대신 좌표, 스크롤로 찾기, 뒤로 가기 중 다른 방법을 쓰세요."
                     if (closed) cached = null
@@ -364,6 +429,7 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             append("[현재 화면] 단계 ${task.step} · ${where(s)} (${s.pkg ?: "?"})\n")
             if (s.captureBlocked) append("(이 화면은 캡처가 막혀 요소 목록만 있음)\n")
             if (description.isNotBlank()) append("화면 설명: $description\n")
+            goalHint(task.goal, appLabel(s.pkg), s.elements).takeIf { it.isNotEmpty() }?.let { append("[도움] $it\n") }
             append("요소:\n").append(list.ifBlank { "(요소 없음 — 좌표나 target 을 쓰세요)" })
         }
         return EngineRequest(SYSTEM, listOf(ChatMsg("user", user)),

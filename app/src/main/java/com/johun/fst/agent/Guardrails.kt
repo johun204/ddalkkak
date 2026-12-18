@@ -30,13 +30,13 @@ object Guardrails {
     /**
      * 승인이 필요한지 판단.
      * 1) 앱 코드 규칙(AI 가 못 바꿈): 손대지 않을 앱, 비밀번호 칸, 사용자가 적은 낱말, 권한 창, 확인받을 앱.
-     * 2) AI 판정(a.confirm): trustAi 이고 화면에 AI 를 조종하려는 글이 없으면 그대로 따른다.
-     * 3) AI 판정이 없거나 믿을 수 없으면(폰 안 작은 모델, 즉시 명령) 기본 낱말 규칙.
-     * 화면에 승인 관련 지시처럼 보이는 글이 있으면 AI 의 '불필요'를 믿지 않고 누르기·보내기 전에 확인한다.
+     * 2) 그 밖의 승인 여부는 AI 판정(a.confirm)만으로 정한다(버튼 낱말 규칙은 쓰지 않음, 사용자 결정 2026-12-18).
+     *    판정이 없으면(즉시 명령·판정 빠짐) 승인 없이 진행하고, 화면 에이전트가 조작 기록에 남긴다.
+     * 3) 화면에 AI 의 승인 판단을 조종하려는 글이 있으면 AI 의 '불필요'를 믿지 않고 누르기·보내기 전에 확인한다(보안 장치).
      * @param pkg 지금 화면의 앱  @param appPkg open_app 이 열려는 앱  @param screenTexts 화면 글자(조종 문구 검사용)
      */
     fun check(a: Action, target: UiElement?, pkg: String?, appPkg: String?, rules: Rules,
-              screenTexts: List<String> = emptyList(), trustAi: Boolean = true): Verdict {
+              screenTexts: List<String> = emptyList()): Verdict {
         if (appPkg != null && appPkg in rules.blockedApps) return Verdict.Blocked("손대지 않을 앱으로 지정되어 있어요")
         if (pkg != null && pkg in rules.blockedApps && a.type !in setOf("back", "home", "recents", "wait", "ask", "done", "open_app"))
             return Verdict.Blocked("손대지 않을 앱 화면이에요")
@@ -50,17 +50,13 @@ object Guardrails {
             if (pkg != null && pkg in PERMISSION_PKGS) return Verdict.Confirm(Kind.PERMISSION, "권한 허용 창이에요")
             if (pkg != null && pkg in rules.confirmApps) return Verdict.Confirm(Kind.APP, "확인하도록 지정한 앱이에요")
         }
-        val ai = a.confirm?.takeIf { trustAi }
+        val ai = a.confirm
         if (ai != null && ai != "none") return Verdict.Confirm(kindOf(ai), a.confirmWhy.ifBlank { aiReason(ai) })
-        val injected = presses && looksInjected(screenTexts)
-        if (ai == "none" && !injected) return Verdict.Ok
-        // AI 판정 없음·못 믿음 → 기본 낱말 규칙
-        keywordHit(a, target)?.let { return it }
-        if (injected) return Verdict.Confirm(Kind.INJECTION, "화면에 AI 에게 하는 지시처럼 보이는 글이 있어 직접 확인받아요")
+        if (presses && looksInjected(screenTexts)) return Verdict.Confirm(Kind.INJECTION, "화면에 AI 에게 하는 지시처럼 보이는 글이 있어 직접 확인받아요")
         return Verdict.Ok
     }
 
-    /** 기본 낱말 규칙(AI 판정이 없을 때, 그리고 AI 와 다르게 본 경우 기록용) */
+    /** 기본 낱말 규칙 — 판단에는 쓰지 않고, AI 가 이것과 다르게 본 경우를 조작 기록에 남기는 데만 쓴다 */
     fun keywordHit(a: Action, target: UiElement?): Verdict.Confirm? {
         if (a.type !in setOf("tap", "long_press")) return null
         val label = target?.label.orEmpty()

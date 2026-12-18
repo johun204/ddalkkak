@@ -30,12 +30,11 @@ class RulesTest {
         assertTrue(Guardrails.check(Action("tap", confirm = "money", confirmWhy = "3만원 결제"), btn("다음"), "x", null, rules) is Guardrails.Verdict.Confirm)
         assertEquals(V, Guardrails.check(Action("tap", confirm = "none"), btn("메일 삭제 설정 보기"), "x", null, rules)) // 낱말엔 걸려도 AI 가 불필요로 보면 진행
         assertTrue(Guardrails.check(Action("type", text = "안녕", submit = true, confirm = "send"), btn("메시지", edit = true), "x", null, rules) is Guardrails.Verdict.Confirm)
-        // AI 판정이 없으면(즉시 명령·판정 빠짐) 기본 낱말 규칙
-        assertTrue(Guardrails.check(Action("tap"), btn("보내기"), "com.kakao.talk", null, rules) is Guardrails.Verdict.Confirm)
-        assertTrue(Guardrails.check(Action("tap"), btn("결제하기"), "x", null, rules) is Guardrails.Verdict.Confirm)
-        assertEquals(V, Guardrails.check(Action("tap"), btn("다음"), "x", null, rules))
-        // 폰 안 작은 모델(trustAi=false)의 '불필요'는 믿지 않고 낱말 규칙
-        assertTrue(Guardrails.check(Action("tap", confirm = "none"), btn("송금"), "x", null, rules, trustAi = false) is Guardrails.Verdict.Confirm)
+        // AI 판정만으로: 판정이 없어도 버튼 낱말로는 묻지 않는다(사용자 결정)
+        assertEquals(V, Guardrails.check(Action("tap"), btn("보내기"), "com.kakao.talk", null, rules))
+        assertEquals(V, Guardrails.check(Action("tap", confirm = "none"), btn("송금"), "x", null, rules))
+        // 낱말 규칙은 기록용으로만 남음
+        assertTrue(Guardrails.keywordHit(Action("tap"), btn("결제하기")) != null)
         // 앱 코드 규칙은 AI 가 못 바꾼다
         assertEquals(Guardrails.Verdict.Password, Guardrails.check(Action("type", confirm = "none"), btn("", password = true, edit = true), "x", null, rules))
         assertTrue(Guardrails.check(Action("tap", confirm = "none"), btn("확인"), "com.android.permissioncontroller", null, rules) is Guardrails.Verdict.Confirm)
@@ -57,6 +56,27 @@ class RulesTest {
         assertEquals("other", c("""{"action":"tap","mark":1,"confirm":"irreversible"}""").confirm) // 모르는 값은 안전하게 승인 필요
         assertEquals("other", c("""{"action":"tap","mark":1,"risky":true}""").confirm) // 예전 형식
         assertNull(c("""{"action":"tap","mark":1}""").confirm) // 판정 없음 → 낱말 규칙
+    }
+
+    @Test fun titleHint() {
+        val f = com.johun.fst.agent.ScreenAgent.Companion::titleMatchesGoal
+        assertTrue(f("블루투스", "설정에서 블루투스 화면 열기", "설정"))
+        assertFalse(f("설정", "설정에서 블루투스 화면 열기", "추천 설정")) // 앞 낱말(앱 이름)은 제외
+        assertFalse(f("설정", "설정에서 블루투스 화면 열기", "설정")) // 앱 첫 화면
+        assertFalse(f("Play 스토어", "Play 스토어에서 토스 검색", "Play 스토어"))
+        assertFalse(f("", "아무 목표", "x"))
+    }
+
+    @Test fun autoDone() {
+        val f = com.johun.fst.agent.ScreenAgent.Companion::autoDone
+        val search = Action("type", text = "고양이", submit = true)
+        assertEquals("'고양이' 검색 결과 화면을 열었어요", f("유튜브에서 고양이 검색해 줘", search, true, "", "YouTube"))
+        assertNull(f("유튜브에서 고양이 검색해 줘", search, false, "", "YouTube")) // 화면이 안 바뀜
+        assertNull(f("유튜브에서 고양이 영상 틀어줘", search, true, "", "YouTube")) // 검색이 목표가 아님
+        assertNull(f("유튜브에서 고양이 검색해 줘", Action("type", text = "강아지", submit = true), true, "", "YouTube"))
+        assertEquals("'블루투스' 화면을 열었어요", f("설정에서 블루투스 화면 열어줘", Action("tap", mark = 4), true, "블루투스", "설정"))
+        assertNull(f("설정에서 블루투스 화면 열어줘", Action("tap", mark = 4), true, "연결", "설정"))
+        assertNull(f("설정에서 블루투스 켜줘", Action("tap", mark = 4), true, "블루투스", "설정")) // 여는 게 목표가 아님
     }
 
     @Test fun injectionGuard() {

@@ -33,6 +33,10 @@ class Executor(private val svc: FstAccessibilityService) {
             }
             "type" -> {
                 val text = password ?: a.text ?: return "입력할 글이 없어요"
+                // 대상이 입력칸이 아닌 '검색' 버튼 같은 것이면 먼저 눌러 입력칸을 연다(작은 모델이 버튼에 바로 입력하려다 맴돌던 것, 실기기)
+                if (node != null && !node.isEditable && el.clickable && svc.focusedInput() == null && s.elements.none { it.editable && !it.covered }) {
+                    svc.clickNode(node); delay(700)
+                }
                 val target = node?.takeIf { it.isEditable } ?: svc.focusedInput()
                     ?: s.elements.firstOrNull { it.editable && !it.covered }?.let { s.nodes[it.mark] }
                     ?: return "입력칸을 찾지 못했어요"
