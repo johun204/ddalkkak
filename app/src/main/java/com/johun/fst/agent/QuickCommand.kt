@@ -13,20 +13,32 @@ object QuickCommand {
         data object NothingMore : Cmd
         /** "번호 보여줘": 화면 요소 번호를 20초 동안 띄움 */
         data object ShowMarks : Cmd
+        /** "번호 숨겨": 띄운 번호를 바로 닫음 */
+        data object HideMarks : Cmd
         /** "2번 눌러": 띄운 번호를 모델 없이 바로 누름 */
         data class TapMark(val mark: Int, val long: Boolean) : Cmd
         data class Do(val action: Action) : Cmd
     }
 
+    /** 직전 즉시 스크롤(방향, 시각 ms). "조금 더"는 이로부터 15초 안에만 받는다. */
+    data class LastScroll(val direction: String, val atMs: Long)
+    const val MORE_WINDOW_MS = 15_000L
+
     private val STOP = Regex("^(멈춰|멈춤|그만|그만해|중지|중단|스톱|stop|취소해)[!.요 ]*$", RegexOption.IGNORE_CASE)
     private val CONTINUE = Regex("^(계속|계속해|이어서|이어가|계속 해)[!.요줘 ]*$")
     private val YES = Regex("^(보내|보내줘|응|네|예|좋아|진행|진행해|그래|해|해줘|ㅇㅇ|확인)[!.요 ]*$")
     private val NO = Regex("^(아니|아니야|아니요|아뇨|하지마|보내지마|ㄴㄴ|안돼)[!.요 ]*$")
-    private val SHOW_MARKS = Regex("^(번호|숫자) ?(보여|보여줘|보여 줘|띄워|띄워줘|표시|표시해|표시해줘)[!.요 ]*$")
+    private val SHOW_MARKS = Regex("^(?:(번호|숫자) ?(보여|보여줘|보여 줘|띄워|띄워줘|표시|표시해|표시해줘)|show (numbers|marks))[!.요 ]*$", RegexOption.IGNORE_CASE)
+    private val HIDE_MARKS = Regex("^(?:(번호|숫자) ?(숨겨|숨겨줘|꺼|꺼줘|지워|지워줘|없애|없애줘|닫아|닫아줘)|hide (numbers|marks))[!.요 ]*$", RegexOption.IGNORE_CASE)
     private val TAP_MARK = Regex("^([0-9]{1,3}) ?번(?: ?을| ?를)?(?: ?(길게))?(?: ?(?:눌러|눌러줘|누르기|클릭|탭|선택))?[!.요 ]*$")
+    private val TAP_MARK_EN = Regex("^(long press|long tap|click|tap|press|select) (?:number |#)?([0-9]{1,3})$", RegexOption.IGNORE_CASE)
     private val NOTHING = Regex("^(없어|없어요|없습니다|됐어|됐어요|괜찮아|끝|그게 다야|아니 없어)[!.요 ]*$")
+    private val MORE = Regex("^(조금 더|조금만 더|좀 더|살짝 더|더 내려|a little more|a bit more|little more|bit more)(?: ?(내려|올려|스크롤))?[!.요줘 ]*$", RegexOption.IGNORE_CASE)
 
-    fun parse(raw: String): Cmd? {
+    /**
+     * lastScroll/nowMs 는 "조금 더" 판단용. 직전 즉시 스크롤이 없거나 15초가 지났으면 "조금 더"는 null(메인으로).
+     */
+    fun parse(raw: String, lastScroll: LastScroll? = null, nowMs: Long = 0): Cmd? {
         val s = raw.trim().trimEnd('.', '!', '?')
         if (s.isEmpty()) return null
         if (STOP.matches(s)) return Cmd.Stop
@@ -35,8 +47,35 @@ object QuickCommand {
         if (NO.matches(s)) return Cmd.No
         if (NOTHING.matches(s)) return Cmd.NothingMore
         if (SHOW_MARKS.matches(s)) return Cmd.ShowMarks
+        if (HIDE_MARKS.matches(s)) return Cmd.HideMarks
         TAP_MARK.matchEntire(s)?.let { m -> return Cmd.TapMark(m.groupValues[1].toInt(), m.groupValues[2].isNotEmpty()) }
-        return action(s)?.let { Cmd.Do(it) }
+        TAP_MARK_EN.matchEntire(s)?.let { m -> return Cmd.TapMark(m.groupValues[2].toInt(), m.groupValues[1].startsWith("long", true)) }
+        if (MORE.matches(s)) {
+            val l = lastScroll ?: return null
+            return if (nowMs - l.atMs in 0..MORE_WINDOW_MS) Cmd.Do(Action("scroll", direction = l.direction, amount = "small")) else null
+        }
+        return (english(s) ?: action(s))?.let { Cmd.Do(it) }
+    }
+
+    private fun english(s: String): Action? {
+        val t = s.lowercase().replace(Regex("\\s+"), " ")
+        when (t) {
+            "back", "go back" -> return Action("back")
+            "home", "go home" -> return Action("home")
+            "recent apps", "recents", "show recent apps" -> return Action("recents")
+            "notifications", "open notifications", "show notifications" -> return Action("notifications")
+            "scroll", "scroll down" -> return Action("scroll", direction = "down")
+            "scroll up" -> return Action("scroll", direction = "up")
+            "scroll left" -> return Action("scroll", direction = "left")
+            "scroll right" -> return Action("scroll", direction = "right")
+            "scroll to top", "go to top", "top" -> return Action("scroll", direction = "up", amount = "end")
+            "scroll to bottom", "go to bottom", "bottom" -> return Action("scroll", direction = "down", amount = "end")
+        }
+        Regex("^(?:open|launch|start|run) (?:the )?(.+?)(?: app)?$").matchEntire(t)?.let { m ->
+            val name = m.groupValues[1].trim()
+            if (name.isNotEmpty() && name.length <= 20 && name.split(' ').size <= 2) return Action("open_app", app = name)
+        }
+        return null
     }
 
     private fun action(s: String): Action? {
@@ -46,6 +85,10 @@ object QuickCommand {
             Regex("^(홈|홈으로|홈 화면|홈화면|홈으로 가|home)$").matches(t) -> return Action("home")
             Regex("^(최근 앱|최근앱|최근 앱 보기|멀티태스킹)$").matches(t) -> return Action("recents")
             Regex("^(알림창|알림 창|알림창 열어|알림 내려|알림창 내려)$").matches(t) -> return Action("notifications")
+            Regex("^(맨 ?위|맨 ?위로|맨 ?위로 가|맨 ?위로 올려|최상단|최상단으로|끝까지 올려|끝까지 위로)$").matches(t) ->
+                return Action("scroll", direction = "up", amount = "end")
+            Regex("^(맨 ?아래|맨 ?아래로|맨 ?아래로 가|맨 ?아래로 내려|맨 ?밑|맨 ?밑으로|최하단|최하단으로|끝까지 내려|끝까지 아래로)$").matches(t) ->
+                return Action("scroll", direction = "down", amount = "end")
         }
         Regex("^(?:(위|아래|위로|아래로|왼쪽|오른쪽|왼쪽으로|오른쪽으로) ?)?(스크롤|내려|올려)(?: ?(위로|아래로))?$").matchEntire(t)?.let { m ->
             val word = (m.groupValues[1] + m.groupValues[3]).ifEmpty { m.groupValues[2] }

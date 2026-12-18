@@ -67,6 +67,74 @@ class RulesTest {
         assertNull(QuickCommand.parse("검색창에 날씨 입력"))
     }
 
+    @Test fun quickCommandsExtended() {
+        // 끝까지 스크롤
+        listOf("맨 위", "맨 위로", "맨위로 가줘", "최상단", "끝까지 올려", "scroll to top").forEach {
+            val a = (QuickCommand.parse(it) as Cmd.Do).action
+            assertEquals(it, "up", a.direction); assertEquals(it, "end", a.amount)
+        }
+        listOf("맨 아래", "맨 아래로", "끝까지 내려", "최하단", "Scroll to bottom").forEach {
+            val a = (QuickCommand.parse(it) as Cmd.Do).action
+            assertEquals(it, "down", a.direction); assertEquals(it, "end", a.amount)
+        }
+        assertNull((QuickCommand.parse("스크롤") as Cmd.Do).action.amount) // 보통 스크롤은 그대로
+        // "조금 더": 직전 즉시 스크롤 15초 안에만, 같은 방향으로 조금
+        val last = QuickCommand.LastScroll("up", 100_000)
+        listOf("조금 더", "조금만 더", "살짝 더", "더 내려", "a little more", "A bit more").forEach {
+            val a = (QuickCommand.parse(it, last, 100_000 + 15_000) as Cmd.Do).action
+            assertEquals(it, "up", a.direction); assertEquals(it, "small", a.amount)
+        }
+        assertNull(QuickCommand.parse("조금 더", last, 100_000 + 15_001)) // 만료 → 메인으로
+        assertNull(QuickCommand.parse("조금 더")) // 기록 없음 → 메인으로
+        assertNull(QuickCommand.parse("조금 더", last, 99_000)) // 시계가 거꾸로면 받지 않음
+        // 번호 숨기기·영어 즉시 명령
+        listOf("번호 숨겨", "번호 꺼", "숫자 지워", "hide numbers", "Hide numbers.").forEach { assertEquals(it, Cmd.HideMarks, QuickCommand.parse(it)) }
+        listOf("show numbers", "Show Numbers", "번호 보여줘").forEach { assertEquals(it, Cmd.ShowMarks, QuickCommand.parse(it)) }
+        assertEquals(Cmd.TapMark(2, false), QuickCommand.parse("click 2"))
+        assertEquals(Cmd.TapMark(12, false), QuickCommand.parse("tap 12"))
+        assertEquals(Cmd.TapMark(3, true), QuickCommand.parse("long press 3"))
+        assertEquals("down", (QuickCommand.parse("scroll down") as Cmd.Do).action.direction)
+        assertEquals("up", (QuickCommand.parse("Scroll up") as Cmd.Do).action.direction)
+        assertEquals("recents", (QuickCommand.parse("recent apps") as Cmd.Do).action.type)
+        assertEquals("back", (QuickCommand.parse("go back") as Cmd.Do).action.type)
+        val open = (QuickCommand.parse("open YouTube") as Cmd.Do).action
+        assertEquals("open_app", open.type); assertEquals("youtube", open.app)
+        assertEquals("kakao talk", (QuickCommand.parse("launch kakao talk app") as Cmd.Do).action.app)
+        // 애매한 문장은 그대로 메인으로
+        assertNull(QuickCommand.parse("검색창에 날씨 입력"))
+        assertNull(QuickCommand.parse("open the door and tell me what you see"))
+        assertNull(QuickCommand.parse("맨 위에 있는 글 읽어줘"))
+        assertNull(QuickCommand.parse("더 좋은 방법 없어?"))
+        assertEquals("곧 도착해", (QuickCommand.parse("'곧 도착해'라고 입력해") as Cmd.Do).action.text)
+    }
+
+    @Test fun appAliases() {
+        val apps = listOf(
+            AppResolver.AppInfo("com.kakao.talk", "카카오톡"), AppResolver.AppInfo("com.google.android.youtube", "YouTube"),
+            AppResolver.AppInfo("com.android.settings", "설정"), AppResolver.AppInfo("com.sampleapp", "배달의민족"),
+            AppResolver.AppInfo("com.towneers.www", "당근"), AppResolver.AppInfo("com.skt.tmap.ku", "TMAP"),
+            AppResolver.AppInfo("net.daum.android.map", "카카오맵"), AppResolver.AppInfo("com.nhn.android.nmap", "네이버 지도"),
+            AppResolver.AppInfo("com.android.vending", "Play 스토어"), AppResolver.AppInfo("com.sec.android.app.sbrowser", "인터넷"),
+            AppResolver.AppInfo("com.samsung.android.messaging", "메시지"), AppResolver.AppInfo("com.android.chrome", "Chrome"),
+            AppResolver.AppInfo("com.instagram.android", "Instagram"), AppResolver.AppInfo("com.naverfin.payapp", "네이버페이"),
+        )
+        fun pkg(n: String) = AppResolver.pick(apps, n)?.pkg
+        assertEquals("com.kakao.talk", pkg("카톡")); assertEquals("com.kakao.talk", pkg("kakao"))
+        assertEquals("com.google.android.youtube", pkg("유튭")); assertEquals("com.google.android.youtube", pkg("youtube"))
+        assertEquals("com.sampleapp", pkg("배민"))
+        assertEquals("com.towneers.www", pkg("당근마켓")) // 이름이 '당근'으로 바뀌어도 패키지로 찾음
+        assertEquals("com.skt.tmap.ku", pkg("티맵"))
+        assertEquals("net.daum.android.map", pkg("카맵"))
+        assertEquals("com.nhn.android.nmap", pkg("네지"))
+        assertEquals("com.android.vending", pkg("플스")); assertEquals("com.android.vending", pkg("play store"))
+        assertEquals("com.sec.android.app.sbrowser", pkg("사파리"))
+        assertEquals("com.samsung.android.messaging", pkg("문자"))
+        assertEquals("com.android.chrome", pkg("크롬")); assertEquals("com.instagram.android", pkg("인스타"))
+        assertEquals("com.naverfin.payapp", pkg("네페"))
+        assertEquals("com.android.settings", pkg("Settings")); assertEquals("com.android.settings", pkg("설정 앱"))
+        assertNull(pkg("요기요")) // 설치 안 됨
+    }
+
     @Test fun stuckDetection() {
         val d = StuckDetector()
         assertNull(d.record(1, "tap:3", changed = false))

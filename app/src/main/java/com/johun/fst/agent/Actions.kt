@@ -11,6 +11,8 @@ data class Action(
     val x2: Float? = null,
     val y2: Float? = null,
     val direction: String? = null,
+    /** 스크롤 거리: null 보통, "end" 끝까지, "small" 조금(즉시 명령 전용) */
+    val amount: String? = null,
     val text: String? = null,
     val app: String? = null,
     val target: String? = null, // 번호도 좌표도 없을 때 찾을 대상 설명(요소 위치 찾기 엔진으로)
@@ -24,7 +26,7 @@ data class Action(
         "tap" -> "누르기 ${where()}"
         "long_press" -> "길게 누르기 ${where()}"
         "type" -> "입력 \"${text.orEmpty().take(30)}\" ${where()}"
-        "scroll" -> "스크롤 ${direction ?: "down"} ${where()}"
+        "scroll" -> "스크롤 ${direction ?: "down"}${when (amount) { "end" -> " 끝까지"; "small" -> " 조금"; else -> "" }} ${where()}"
         "swipe" -> "스와이프"
         "drag" -> "끌기"
         "pinch" -> "핀치 ${direction ?: "out"}"

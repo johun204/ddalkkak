@@ -42,6 +42,8 @@ class Executor(private val svc: FstAccessibilityService) {
                 val dir = a.direction ?: "down"
                 val forward = dir == "down" || dir == "right"
                 val scrollEl = el?.takeIf { it.scrollable } ?: scrollArea(s, dir)
+                if (a.amount == "end") return scrollToEnd(s, dir, scrollEl?.box)
+                if (a.amount == "small") return swipeDir(s, dir, scrollEl?.box, SMALL)
                 // 실제 스와이프가 먼저: 삼성 설정 목록 등은 접근성 스크롤 동작에 true 를 주고도 움직이지 않는다(실기기 확인)
                 if (swipeDir(s, dir, scrollEl?.box) == null) null
                 else scrollEl?.let { s.nodes[it.mark] }?.takeIf { svc.scrollNode(it, forward) }?.let { null } ?: "스크롤하지 못했어요"
@@ -91,20 +93,42 @@ class Executor(private val svc: FstAccessibilityService) {
         return "대상이 FST 창에 가려져 화면을 옮겼어요. 다시 확인하세요"
     }
 
-    /** 방향 스와이프(내용 기준: down = 아래 내용 보기). PiP 를 피해 x 를 고른다. */
-    private suspend fun swipeDir(s: ScreenState, dir: String, area: Box?): String? {
+    /**
+     * 끝까지 스크롤: 빠르게 연달아 밀고, 화면(요소 서명)이 그대로면 끝으로 본다. 최대 [END_SWIPES]번.
+     */
+    private suspend fun scrollToEnd(s: ScreenState, dir: String, area: Box?): String? {
+        var sig = s.sig
+        repeat(END_SWIPES) {
+            swipeDir(s, dir, area, ms = 150)?.let { return it }
+            delay(450) // 관성 스크롤이 멈출 때까지
+            val now = svc.readScreen(withShot = false).sig
+            if (now == sig) return null
+            sig = now
+        }
+        return null
+    }
+
+    /** 방향 스와이프(내용 기준: down = 아래 내용 보기). PiP 를 피해 x 를 고른다. frac = 영역 대비 미는 거리. */
+    private suspend fun swipeDir(s: ScreenState, dir: String, area: Box?, frac: Float = 0.5f, ms: Long = 350): String? {
         val b = area ?: Box(0, s.h / 6, s.w, s.h * 5 / 6)
         var x = b.cx
         val pip = s.pip
         if (pip != null && x in pip.l..pip.r) x = if (pip.l - b.l > b.r - pip.r) (b.l + pip.l) / 2 else (pip.r + b.r) / 2
-        val y1 = b.t + b.h * 3 / 4; val y2 = b.t + b.h / 4
+        val dy = (b.h * frac / 2).toInt(); val dx = (b.w * frac / 2).toInt()
+        val y1 = b.cy + dy; val y2 = b.cy - dy
         val ok = when (dir) {
-            "down" -> svc.swipe(x, y1, x, y2)
-            "up" -> svc.swipe(x, y2, x, y1)
-            "left" -> svc.swipe(b.l + b.w / 4, b.cy, b.l + b.w * 3 / 4, b.cy) // 왼쪽 내용 보기
-            else -> svc.swipe(b.l + b.w * 3 / 4, b.cy, b.l + b.w / 4, b.cy)
+            "down" -> svc.swipe(x, y1, x, y2, ms)
+            "up" -> svc.swipe(x, y2, x, y1, ms)
+            "left" -> svc.swipe(b.cx - dx, b.cy, b.cx + dx, b.cy, ms) // 왼쪽 내용 보기
+            else -> svc.swipe(b.cx + dx, b.cy, b.cx - dx, b.cy, ms)
         }
         return if (ok) null else "스와이프 실패"
+    }
+
+    companion object {
+        /** "조금 더": 보통 스크롤(영역의 1/2)보다 짧게 */
+        const val SMALL = 0.28f
+        const val END_SWIPES = 6
     }
 
     /** 광고·업데이트 팝업 닫기(권한 창은 건드리지 않음). 닫았으면 true. */

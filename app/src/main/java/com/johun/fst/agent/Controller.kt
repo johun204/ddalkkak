@@ -59,6 +59,8 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
     private var lastRequestAt = 0L
     /** "번호 보여줘"로 띄운 화면과 만료 시각(20초) */
     @Volatile private var shownMarks: Pair<ScreenState, Long>? = null
+    /** 마지막 즉시 스크롤(방향·시각). 15초 안의 "조금 더"를 같은 방향으로. 다른 명령·멈춤이면 지운다. */
+    @Volatile private var lastScroll: QuickCommand.LastScroll? = null
 
     private val svc get() = FstAccessibilityService.instance
 
@@ -69,7 +71,8 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         if (t.isEmpty()) return
         lastRequestAt = System.currentTimeMillis() - (sttMs ?: 0)
         lastSttMs = sttMs
-        val cmd = QuickCommand.parse(t)
+        val cmd = QuickCommand.parse(t, lastScroll, System.currentTimeMillis())
+        lastScroll = null // 스크롤이면 실행 뒤 다시 기록
         val p = pending
         if (p != null) {
             val pr = prompt.value
@@ -85,6 +88,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         when (cmd) {
             QuickCommand.Cmd.Stop -> { stopNow(); return }
             QuickCommand.Cmd.ShowMarks -> { scope.launch { showMarks() }; return }
+            QuickCommand.Cmd.HideMarks -> { svc?.overlay?.hideMarkLabels(); shownMarks = null; reply("번호를 숨겼어요"); return }
             is QuickCommand.Cmd.TapMark -> {
                 if (current != null) { amend("사용자 지시: ${cmd.mark}번 요소를 ${if (cmd.long) "길게 " else ""}누르기"); reply("작업에 반영할게요"); return }
                 scope.launch { tapMark(cmd.mark, cmd.long) }
@@ -200,6 +204,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         }
         val t0 = System.currentTimeMillis()
         val err = Executor(s).exec(a, screen, el, null)
+        if (err == null && a.type == "scroll") lastScroll = QuickCommand.LastScroll(a.direction ?: "down", System.currentTimeMillis())
         reply(err ?: "${a.describe()} 했어요 (${System.currentTimeMillis() - t0}ms)", followUp = true)
     }
 
@@ -252,6 +257,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
     fun stopNow() {
         android.util.Log.w("FST", "stopNow 호출", Throwable("호출 위치"))
         val wasRunning = current != null || mainJob?.isActive == true
+        lastScroll = null
         pending?.complete(AgentUi.Answer(-1, null))
         taskJob?.cancel()
         mainJob?.cancel()
