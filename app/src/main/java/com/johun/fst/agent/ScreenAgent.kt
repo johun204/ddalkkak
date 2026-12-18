@@ -142,7 +142,11 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             val svc = FstAccessibilityService.instance ?: return Report("막힘", "접근성 서비스 연결이 끊겼어요")
             val exec = Executor(svc)
             while (true) task.mailbox.poll()?.let { task.amendments += it } ?: break
-            while (true) task.events.poll()?.let { history += "$step. ($it)" } ?: break
+            while (true) task.events.poll()?.let {
+                history += "$step. ($it)"
+                // 조작 기록에도 남긴다(터치 오인 원인 추적용)
+                app.store.addStep(task.log, StepLog(step, "($it)", "", 0, 0, 0, 0, "", null))
+            } ?: break
 
             val screen = cached?.takeIf { it.w to it.h == svc.screenSize() } ?: svc.readScreen(withShot = true)
             cached = null
@@ -240,9 +244,10 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             var pointMs = 0L
             val delayMs = ui.pointDelayMs()
             val pt = el?.let { Elements.visiblePoint(it.box, screen.pip) } ?: point
+            // 모델이 생각하는 동안 사용자가 화면을 만졌으면 이 동작은 보류하고 터치 처리부터(같은 화면이면 이어감, 바뀌면 5초 질문)
+            if (task.userTouched) { history += "$step. ${t.describe()} → 사용자 터치로 보류, 화면 다시 확인"; cached = null; continue }
             if (delayMs > 0 && pt != null && t.type in setOf("tap", "long_press", "drag")) {
                 val p0 = System.currentTimeMillis()
-                task.userTouched = false
                 svc.overlay.pointing(pt.first, pt.second, delayMs.toLong())
                 while (System.currentTimeMillis() - p0 < delayMs) { delay(40); if (task.userTouched) break }
                 svc.overlay.clearPointing()

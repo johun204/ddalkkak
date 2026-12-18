@@ -19,6 +19,8 @@ class ShellCommandReceiver : BroadcastReceiver() {
         val ctl = app.controller
         when {
             i.getBooleanExtra("dump", false) -> dump(app)
+            // 시험용: 실제 손가락 대신 '사용자 터치 감지'를 일으킨다(adb input 은 주입 터치라 걸러지므로)
+            i.getBooleanExtra("faketouch", false) -> FstAccessibilityService.instance?.overlay?.onUserTouch?.invoke("adb 시험")
             i.hasExtra("vlm") -> vlmProbe(app, i.getIntExtra("vlm", 0))
             i.getBooleanExtra("voice", false) -> ctl.startVoice()
             i.hasExtra("answer") -> ctl.answerPrompt(i.getIntExtra("answer", 0))
