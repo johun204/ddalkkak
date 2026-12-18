@@ -43,6 +43,12 @@
 - 앱 별칭 약 70개: 카톡·유튭·인스타·네페·배민·당근·티맵·카맵·네지·플스·문자·사파리(→인터넷) 등과 영어(youtube, chrome, settings, maps, kakao). 설치된 앱의 패키지 이름부터 맞춰 봐서 앱 이름이 바뀌어도 찾습니다.
 - 영어: show/hide numbers, click 2, long press 3, scroll down/up, recent apps, go back, open <app>.
 
+### 성공했던 작업 빠르게 다시 실행
+같은 일을 다시 시키면 전에 성공한 동작 순서를 AI 없이 실행합니다. 단계마다 화면(같은 앱·같은 글자의 버튼)을 확인하고, 다르면 그 자리에서 AI 가 이어받습니다. AI 가 새로 성공하면 순서를 덮어쓰고, 2번 연속 어긋나면 버립니다.
+
+### 자동 채점
+`adb shell am broadcast -a com.johun.fst.CMD -p com.johun.fst --es eval all` → 작업 20개(app/src/main/assets/eval_tasks.json, 읽기·이동만)를 돌려 logcat `FST_EVAL` 에 통과·단계·모델 호출·시간·토큰을 냅니다. `--ez replay true` 면 저장된 경로도 사용.
+
 ### 번호 보여주고 말로 누르기
 "번호 보여줘"라고 하면 화면 에이전트가 쓰는 것과 같은 요소 번호를 20초 동안 화면에 띄웁니다(이 번호는 화면 에이전트 스크린샷에는 들어가지 않음). 그 사이 "2번 눌러", "3번 길게 눌러"처럼 말하거나 입력하면 모델 없이 바로 누릅니다. 민감 동작 확인은 그대로입니다.
 

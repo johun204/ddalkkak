@@ -19,7 +19,7 @@ import kotlinx.coroutines.delay
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /** 화면 작업 하나(작업마다 새 세션). */
-class ScreenTask(val goal: String, val facts: String, val constraints: String, val requestAt: Long, val log: TaskLog) {
+class ScreenTask(val goal: String, val facts: String, val constraints: String, val requestAt: Long, val log: TaskLog, val allowReplay: Boolean = true) {
     /** 작업 중 방향 수정 우편함 — 매 단계 시작 전에 꺼내 반영 */
     val mailbox = ConcurrentLinkedQueue<String>()
     val amendments = mutableListOf<String>()
@@ -63,11 +63,12 @@ class ScreenAgent(private val app: App, private val ui: AgentUi) {
 너는 안드로이드 폰 화면을 조작하는 화면 에이전트다. 목표를 이루기 위해 한 번에 한 동작만 고른다.
 입력: 지시서(목표·알려진 사실·제약), 지난 단계 기록, 현재 화면(앱 이름, 요소 목록 `[번호] 종류 "글자" (x,y)`, 좌표는 0~1). 이미지가 있으면 같은 번호가 그려진 스크린샷이다.
 출력: 다른 말 없이 JSON 한 개.
-{"action":"...","mark":번호,"x":0.5,"y":0.5,"x2":0.5,"y2":0.2,"direction":"up|down|left|right|in|out","text":"...","app":"앱 이름","target":"번호가 없을 때 찾을 대상","risky":false,"reason":"짧은 근거"}
-action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽: 아래 내용을 보려면 down, 위 내용은 up. mark=스크롤영역), drag(mark 또는 x,y → x2,y2), pinch(direction in|out), type(text, mark=입력칸), back, home, recents, open_app(app), notifications, wait, ask(text=사용자에게 할 질문), done(status=완료|부분 완료|막힘|확인 필요, result=결과, evidence=근거)
+{"action":"...","mark":번호,"x":0.5,"y":0.5,"x2":0.5,"y2":0.2,"direction":"up|down|left|right|in|out","text":"...","submit":false,"app":"앱 이름","target":"번호가 없을 때 찾을 대상","risky":false,"reason":"짧은 근거"}
+action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽: 아래 내용을 보려면 down, 위 내용은 up. mark=스크롤영역), drag(mark 또는 x,y → x2,y2), pinch(direction in|out), type(text, mark=입력칸, submit=true 면 입력 뒤 엔터로 검색·실행), back, home, recents, open_app(app), notifications, wait, ask(text=사용자에게 할 질문), done(status=완료|부분 완료|막힘|확인 필요, result=결과, evidence=근거)
 규칙:
 - 매 단계 먼저 지금 화면이 목표를 이미 이뤘는지 본다. 이뤘으면 다른 동작 없이 done. (예: 검색 결과가 보이면 검색 완료)
 - 검색창에 검색어가 남아 있고 그 아래 항목이 보이면 검색 결과 화면이다. 맨 위에 큰 앱·상품 카드가 있어도 상세 페이지가 아니다.
+- 검색할 때 입력칸이 이미 보이면 누르지 말고 type(mark=입력칸, text=검색어, submit=true) 한 번으로 끝낸다.
 - 목록에 번호가 있으면 mark 를 쓴다. 목록에 없는 것만 x,y 또는 target.
 - "가려짐" 요소는 FST 창 아래에 있다. mark 를 그대로 써도 앱이 피해서 누른다.
 - 앱은 open_app 으로 연다.
@@ -134,6 +135,16 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
         var stuckSig: String? = null // 막힘을 부른 동작 — 복구 뒤 또 하면 바로 막힘
         var cached: ScreenState? = null
         val routes = app.memory.relevantRoutes(task.goal).joinToString("\n") { "- ${it.app}: ${it.text}" }
+        // 저장된 경로(같은 목표가 전에 성공): 단계마다 화면이 맞으면 모델 없이 실행, 어긋나면 그 자리에서 모델로
+        var replay = if (task.allowReplay && app.prefs.replayRoutes) app.routes.find(task.goal) else null
+        var replayIdx = 0
+        val recorded = mutableListOf<RouteBook.Step>()
+        var recordOk = true // 다시 실행할 수 없는 단계(비밀번호, 질문, 좌표만 있는 터치, 사용자 터치)가 끼면 저장 안 함
+        fun dropReplay(step: Int, why: String) {
+            val removed = app.routes.failed(task.goal)
+            history += "$step. (저장된 경로가 $why 모델이 이어받음${if (removed) " · 연속으로 어긋나 그 경로는 지움" else ""})"
+            replay = null
+        }
 
         for (step in 1..MAX_STEPS) {
             task.step = step
@@ -143,6 +154,7 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             val exec = Executor(svc)
             while (true) task.mailbox.poll()?.let { task.amendments += it } ?: break
             while (true) task.events.poll()?.let {
+                recordOk = false
                 history += "$step. ($it)"
                 // 조작 기록에도 남긴다(터치 오인 원인 추적용)
                 app.store.addStep(task.log, StepLog(step, "($it)", "", 0, 0, 0, 0, "", null))
@@ -164,13 +176,21 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
                 }.getOrDefault("")
             }
 
-            val routed = try {
-                app.router.run(Role.SCREEN_STEP, Elements.isRich(screen.elements)) { caps -> request(caps, task, history, screen, routes, description) }
-            } catch (e: EngineException) {
-                return Report("막힘", e.message ?: "엔진 오류", screen = summary(screen))
-            }
-            task.engineNote = "${routed.engine.label} ${routed.ms}ms"
-            val action = ActionParser.parseAction(routed.text)
+            val rs = replay?.steps?.getOrNull(replayIdx)
+            val fromRoute = rs?.let { RouteBook.locate(it, screen.pkg, screen.elements, screen.w, screen.h) }
+            if (rs != null && fromRoute == null) dropReplay(step, "${replayIdx + 1}번째 단계에서 지금 화면과 달라")
+            // 이미지 아끼기: 트리가 충분하면 글만. 빈약하거나, 막혔거나, 직전 동작이 화면을 못 바꿨으면 이미지
+            val needImage = !app.prefs.leanImages || !Elements.isRich(screen.elements) || stuckSig != null || history.lastOrNull()?.endsWith("화면 그대로") == true
+            var routed: com.johun.fst.engine.RoutedResult? = null
+            if (fromRoute == null) {
+                routed = try {
+                    app.router.run(Role.SCREEN_STEP, Elements.isRich(screen.elements)) { caps -> request(caps, task, history, screen, routes, description, needImage) }
+                } catch (e: EngineException) {
+                    return Report("막힘", e.message ?: "엔진 오류", screen = summary(screen))
+                }
+                task.engineNote = "${routed.engine.label} ${routed.ms}ms"
+            } else task.engineNote = "저장된 경로 ${replayIdx + 1}/${replay?.steps?.size}"
+            val action = fromRoute?.first ?: ActionParser.parseAction(routed!!.text)
             if (action == null) {
                 history += "$step. (응답을 해석하지 못함) → JSON 한 개로만 답할 것"
                 if (detector.parseFailed()) return Report("막힘", "모델 응답을 3번 연속 해석하지 못했어요", screen = summary(screen))
@@ -182,10 +202,15 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             when (action.type) {
                 "done" -> {
                     val status = action.status ?: "완료"
-                    if (status == "완료") app.memory.addRoute(appLabel(firstApp), task.goal, routeSteps)
+                    if (status == "완료") {
+                        app.memory.addRoute(appLabel(firstApp), task.goal, routeSteps)
+                        // 모델이 (새 화면으로) 성공했으면 그 경로로 덮어씀 — 앱 화면이 바뀌어도 경로가 따라감
+                        if (recordOk && task.amendments.isEmpty()) app.routes.save(task.goal, recorded)
+                    }
                     return Report(status, action.result ?: "", action.evidence ?: "", summary(screen))
                 }
                 "ask" -> {
+                    recordOk = false
                     val ans = ui.ask("FST 가 묻습니다", action.text.orEmpty(), listOf("답하기", "멈춤"), input = true)
                     if (ans.index == 1) return Report("부분 완료", "사용자가 멈췄어요")
                     history += "$step. 질문 \"${action.text}\" → 사용자 답: ${ans.text.orEmpty()}"
@@ -257,23 +282,30 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
 
             val a0 = System.currentTimeMillis()
             val err = exec.exec(t, screen, el, point, password)
+            if (password != null) recordOk = false
             password = null
             val actMs = System.currentTimeMillis() - a0
             if (task.log.firstActionMs == null) task.log.firstActionMs = System.currentTimeMillis() - task.requestAt
             task.lastAction = t.describe()
 
-            delay(1500) // 동작 후 1.5초 뒤 비교
+            svc.settle(maxMs = if (t.type == "open_app") 3000 else 2000) // 화면 변화가 잦아들면 바로(예전 고정 1.5초)
             val after = svc.readScreen(withShot = true)
             val changed = !after.sameAs(screen)
             cached = after
             task.lastPkg = after.pkg; task.lastTitle = after.title
             val label = el?.label?.takeIf { it.isNotBlank() }?.let { " '${it.take(20)}'" } ?: ""
             // 결과 한 줄: 앱이 접근성 트리·스크린샷 비교로 판단(모델 호출 없음)
-            val outcome = err ?: if (changed) changeText(where(screen), where(after), screen.elements.map { it.label }, after.elements.map { it.label }) else "화면 그대로"
+            val outcome = (err ?: if (changed) changeText(where(screen), where(after), screen.elements.map { it.label }, after.elements.map { it.label }) else "화면 그대로") +
+                (if (err == null && t.submit && changed) " · 검색 실행됨: 결과가 보이면 목표를 이뤘는지부터 판단" else "")
+            if (err == null && changed) RouteBook.stepOf(t, el, screen.pkg, screen.w, screen.h).let { if (it != null) recorded += it else recordOk = false }
+            if (fromRoute != null) {
+                if (err != null || !changed) dropReplay(step, "${replayIdx + 1}번째 단계에서 ${err ?: "화면을 바꾸지 못해"}")
+                else if (++replayIdx >= (replay?.steps?.size ?: 0)) { replay = null; history += "$step. (저장된 경로를 끝까지 실행함 — 목표를 이뤘는지 확인하고 done)" }
+            }
             history += "$step. ${t.describe()}$label (${t.reason.take(60)}) → $outcome"
             if (err == null && changed) routeSteps += (if (t.type == "open_app") "${t.app} 열기" else t.describe().substringBefore(" [") + label)
-            val tokens = if (routed.engine == com.johun.fst.engine.EngineId.REMOTE_API) (app.engine(routed.engine, Role.SCREEN_STEP) as? com.johun.fst.engine.RemoteApiEngine)?.lastPromptTokens ?: -1 else -1
-            app.store.addStep(task.log, StepLog(step, t.describe() + label, routed.engine.label, routed.ms, screen.readMs, pointMs, actMs, outcome,
+            val tokens = if (routed?.engine == com.johun.fst.engine.EngineId.REMOTE_API) (app.engine(routed.engine, Role.SCREEN_STEP) as? com.johun.fst.engine.RemoteApiEngine)?.lastPromptTokens ?: -1 else -1
+            app.store.addStep(task.log, StepLog(step, t.describe() + label, routed?.engine?.label ?: "저장된 경로", routed?.ms ?: 0, screen.readMs, pointMs, actMs, outcome,
                 screen.shot?.let { app.store.saveThumb(task.log, step, it) }, tokens, t.reason.take(120)))
 
             val stuck = detector.record(screen.sig, t.signature, changed)
@@ -292,9 +324,9 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
         return Report("부분 완료", "단계 한도 ${MAX_STEPS}회를 넘었어요. 마지막 동작: ${task.lastAction}")
     }
 
-    private fun request(caps: EngineCaps, task: ScreenTask, history: List<String>, s: ScreenState, routes: String, description: String): EngineRequest {
+    private fun request(caps: EngineCaps, task: ScreenTask, history: List<String>, s: ScreenState, routes: String, description: String, needImage: Boolean = true): EngineRequest {
         // 폰 안 모델은 CPU 로 이미지 1장에 25~60초(폴드8 실측) → 접근성 트리가 빈약할 때만 이미지
-        val useImage = caps.image && s.shot != null && !s.captureBlocked && (!caps.onDevice || !Elements.isRich(s.elements))
+        val useImage = needImage && caps.image && s.shot != null && !s.captureBlocked && (!caps.onDevice || !Elements.isRich(s.elements))
         val list = if (caps.maxContextTokens < 8000) Elements.compact(s.elements, s.w, s.h) else Elements.format(s.elements, s.w, s.h)
         // 지난 단계: 이전 스크린샷 대신 '행동 → 결과' 이력만(최근 8개, 이유는 최근 3개만)
         val hist = compactHistory(history)

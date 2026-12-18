@@ -135,6 +135,13 @@ private fun Home(app: App, open: (Page) -> Unit, openApps: (Int) -> Unit) {
                     SetupRow("1. 화면 조작 허용", "FST 가 화면을 읽고 누를 수 있게 접근성을 켜요", a11y, "켜기") {
                         ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     }
+                    if (!a11y) {
+                        // 설치 파일로 받은 앱은 Android 13+ 에서 접근성 스위치가 회색으로 막혀 있다 → 앱 정보에서 먼저 풀어야 함
+                        Text("스위치가 회색으로 막혀 있나요? 앱 정보 화면 오른쪽 위 ⋮ → '제한된 설정 허용'을 누른 뒤 다시 '켜기'를 누르세요.",
+                            fontSize = 12.sp, modifier = Modifier.padding(start = 28.dp, top = 4.dp))
+                        TextButton(onClick = { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) },
+                            modifier = Modifier.padding(start = 20.dp)) { Text("앱 정보 열기") }
+                    }
                     SetupRow("2. AI 연결", aiText, aiReady == true, "고르기") { open(Page.AI) }
                     SetupRow("음성 명령(선택)", "말로 시키려면 마이크를 허용해요", mic, "허용") {
                         ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
@@ -149,6 +156,7 @@ private fun Home(app: App, open: (Page) -> Unit, openApps: (Int) -> Unit) {
         item { NavRow("확인받을 앱", "이 앱에서는 누를 때마다 물어봐요 · ${app.prefs.confirmApps.size}개") { openApps(1) } }
         item { NavRow("확인받을 버튼 낱말", "보내기·결제·삭제처럼 누르기 전에 물어볼 글자 · ${app.prefs.keywords.size}개") { open(Page.KEYWORDS) } }
         item { SectionTitle("사용 편의") }
+        item { NavRow("빠르게 다시 실행", if (app.prefs.replayRoutes) "성공했던 작업은 AI 없이 · ${app.routes.all().size}개 저장됨" else "끔") { open(Page.GENERAL) } }
         item { NavRow("누르기 전 표시", if (app.prefs.pointDelayMs < 50) "끔" else "누를 곳을 ${app.prefs.pointDelayMs / 1000.0}초 보여 준 뒤 눌러요") { open(Page.GENERAL) } }
         item { NavRow("대화 기록 보관", if (app.prefs.autoDelete) "${app.prefs.autoDeleteDays}일 뒤 자동 삭제" else "지우지 않음") { open(Page.GENERAL) } }
         item { NavRow("기억", "'기억해'라고 한 것과 자주 가는 경로 · ${app.memory.all().size}개") { open(Page.MEMORY) } }
@@ -586,7 +594,17 @@ private fun General(app: App) {
     var delay by remember { mutableFloatStateOf(app.prefs.pointDelayMs.toFloat()) }
     var auto by remember { mutableStateOf(app.prefs.autoDelete) }
     var days by remember { mutableStateOf(app.prefs.autoDeleteDays.toString()) }
+    var replay by remember { mutableStateOf(app.prefs.replayRoutes) }
+    var lean by remember { mutableStateOf(app.prefs.leanImages) }
+    var routeCount by remember { mutableStateOf(app.routes.all().size) }
     Column {
+        Row(verticalAlignment = Alignment.CenterVertically) { Switch(replay, { replay = it; app.prefs.replayRoutes = it }); Text(" 성공했던 작업은 빠르게 다시 실행", fontWeight = FontWeight.Bold) }
+        Text("같은 일을 다시 시키면 전에 성공한 순서를 AI 없이 바로 실행해요. 단계마다 화면이 그때와 같은지 확인하고, 앱이 바뀌어 다르면 그 자리에서 AI 가 이어받아요. 지금 ${routeCount}개 저장됨.", fontSize = 12.sp)
+        if (routeCount > 0) TextButton(onClick = { app.routes.clear(); routeCount = 0 }) { Text("저장된 순서 모두 지우기") }
+        HorizontalDivider(Modifier.padding(vertical = 12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) { Switch(lean, { lean = it; app.prefs.leanImages = it }); Text(" 이미지 아끼기", fontWeight = FontWeight.Bold) }
+        Text("화면 글자 정보가 충분하면 스크린샷을 보내지 않아요(빠르고 데이터·토큰 절약). 아이콘뿐인 화면이나 막혔을 때는 보내요.", fontSize = 12.sp)
+        HorizontalDivider(Modifier.padding(vertical = 12.dp))
         Text("누르기 전 가리키기: ${if (delay < 50) "끔" else "${delay.toInt()}ms"}", fontWeight = FontWeight.Bold)
         Text("누를 위치를 표시하고 이 시간 뒤 터치해요. 그 사이 화면을 만지거나 '멈춰'라고 하면 멈춰요.", fontSize = 12.sp)
         Slider(delay, { delay = (it / 100).toInt() * 100f; app.prefs.pointDelayMs = delay.toInt() }, valueRange = 0f..2000f)

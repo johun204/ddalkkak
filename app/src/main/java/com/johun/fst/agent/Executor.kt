@@ -35,8 +35,12 @@ class Executor(private val svc: FstAccessibilityService) {
                 val target = node?.takeIf { it.isEditable } ?: svc.focusedInput()
                     ?: s.elements.firstOrNull { it.editable && !it.covered }?.let { s.nodes[it.mark] }
                     ?: return "입력칸을 찾지 못했어요"
-                if (svc.setText(target, text)) null
-                else { svc.clickNode(target); delay(300); if (svc.setText(target, text)) null else "입력하지 못했어요" }
+                val typed = svc.setText(target, text) || run { svc.clickNode(target); delay(300); svc.setText(target, text) }
+                when {
+                    !typed -> "입력하지 못했어요"
+                    a.submit && !svc.imeEnter(target) -> "입력은 했지만 엔터를 보내지 못했어요. 검색 버튼을 누르세요"
+                    else -> null
+                }
             }
             "scroll" -> {
                 val dir = a.direction ?: "down"

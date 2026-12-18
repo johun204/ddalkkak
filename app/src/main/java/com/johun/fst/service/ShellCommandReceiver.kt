@@ -12,6 +12,7 @@ import com.johun.fst.App
  * 매니페스트에서 android.permission.DUMP 로 보호 → 셸·시스템만 보낼 수 있고 다른 앱은 못 보낸다.
  * 예: adb shell am broadcast -a com.johun.fst.CMD --es text "번호 보여줘"
  *     adb shell am broadcast -a com.johun.fst.CMD --ez dump true   → 마지막 작업 기록을 logcat(FST_DUMP)으로
+ *     adb shell am broadcast -a com.johun.fst.CMD --es eval all       → 자동 채점(logcat FST_EVAL)
  */
 class ShellCommandReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
@@ -19,6 +20,11 @@ class ShellCommandReceiver : BroadcastReceiver() {
         val ctl = app.controller
         when {
             i.getBooleanExtra("dump", false) -> dump(app)
+            // 자동 채점: --es eval all | id1,id2  [--ez replay true]
+            i.hasExtra("eval") -> kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+                com.johun.fst.agent.Eval.run(app, i.getStringExtra("eval")?.takeIf { it != "all" }?.split(',')?.toSet(), i.getBooleanExtra("replay", false))
+            }
+            i.hasExtra("lean") -> app.prefs.leanImages = i.getBooleanExtra("lean", false)
             // 시험용: 실제 손가락 대신 '사용자 터치 감지'를 일으킨다(adb input 은 주입 터치라 걸러지므로)
             i.getBooleanExtra("faketouch", false) -> FstAccessibilityService.instance?.overlay?.onUserTouch?.invoke("adb 시험")
             i.hasExtra("vlm") -> vlmProbe(app, i.getIntExtra("vlm", 0))

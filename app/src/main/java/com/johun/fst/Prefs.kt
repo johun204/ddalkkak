@@ -89,6 +89,16 @@ class Prefs(ctx: Context) {
         get() = sp.getInt("pointDelay", 600)
         set(v) = sp.edit().putInt("pointDelay", v).apply()
 
+    /** 성공했던 경로를 모델 없이 다시 실행 */
+    var replayRoutes: Boolean
+        get() = sp.getBoolean("replayRoutes", true)
+        set(v) = sp.edit().putBoolean("replayRoutes", v).apply()
+
+    /** 화면 정보(접근성 트리)가 충분하면 이미지를 보내지 않음(빠르고 토큰 적음, 아이콘만 있는 화면엔 이미지) */
+    var leanImages: Boolean
+        get() = sp.getBoolean("leanImages", false)
+        set(v) = sp.edit().putBoolean("leanImages", v).apply()
+
     var wifiOnlyDownloads: Boolean
         get() = sp.getBoolean("wifiOnly", true)
         set(v) = sp.edit().putBoolean("wifiOnly", v).apply()

@@ -107,6 +107,16 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
             }
             else -> {}
         }
+        // 앱과 할 일이 분명한 화면 명령 → 대화 모델을 거치지 않고 바로 화면 작업(첫 호출 하나 절약)
+        if (current == null && QuickCommand.directScreenApp(t)?.let { svc?.resolveApp(it) } != null) {
+            mainJob?.cancel()
+            mainJob = scope.launch {
+                busy.value = true
+                val r = try { operateScreen(t, app.memory.promptBlock(), "") } finally { busy.value = false }
+                reply(if (r.status == "완료") r.result.ifBlank { "했어요" } else "${r.status}: ${r.result}", followUp = true)
+            }
+            return
+        }
         if (current != null) { // 작업 중 끼어든 말: 방향 수정 또는 상관없는 질문
             scope.launch {
                 ensureVisibleForNano()
@@ -218,13 +228,16 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         return true
     }
 
-    override suspend fun operateScreen(goal: String, facts: String, constraints: String): Report {
+    override suspend fun operateScreen(goal: String, facts: String, constraints: String): Report = operateScreen(goal, facts, constraints, true)
+
+    /** allowReplay=false 면 저장된 경로를 쓰지 않고 모델로만(자동 채점에서 모델 실력 재기) */
+    suspend fun operateScreen(goal: String, facts: String, constraints: String, allowReplay: Boolean): Report {
         if (current != null) return Report("막힘", "이미 다른 화면 작업이 진행 중이에요")
         val s = svc ?: return Report("막힘", "접근성 서비스가 꺼져 있어요")
         ensureVisibleForNano()
         val log = app.store.startTask(goal)
         log.sttMs = lastSttMs
-        val t = ScreenTask(goal, facts, constraints, lastRequestAt.takeIf { it > 0 } ?: System.currentTimeMillis(), log)
+        val t = ScreenTask(goal, facts, constraints, lastRequestAt.takeIf { it > 0 } ?: System.currentTimeMillis(), log, allowReplay)
         current = t
         app.store.add(Msg("assistant", "화면 작업 시작: $goal", taskId = log.id))
         s.overlay.onStopTap = { stopNow() }

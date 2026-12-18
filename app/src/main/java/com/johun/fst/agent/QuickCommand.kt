@@ -38,6 +38,14 @@ object QuickCommand {
     /**
      * lastScroll/nowMs 는 "조금 더" 판단용. 직전 즉시 스크롤이 없거나 15초가 지났으면 "조금 더"는 null(메인으로).
      */
+    private val DIRECT = Regex("^([^ ]{1,12}?)(?: ?앱)?에서 (.{1,40}?) ?(검색해|검색|찾아|틀어|재생해|재생|열어|보여|들어가|켜|꺼)(?: ?(?:줘|주세요|줄래))?$")
+
+    /**
+     * "유튜브에서 고양이 검색해 줘"처럼 앱과 할 일이 분명한 화면 명령이면 그 앱 이름(대화 모델을 거치지 않고 바로 화면 작업으로).
+     * 보내기·결제처럼 되돌리기 어려운 말은 대상이 아님(동사 목록에 없음). 앱이 설치돼 있는지는 부르는 쪽에서 확인.
+     */
+    fun directScreenApp(raw: String): String? = DIRECT.matchEntire(raw.trim().trimEnd('.', '!').replace(Regex("\\s+"), " "))?.groupValues?.get(1)
+
     fun parse(raw: String, lastScroll: LastScroll? = null, nowMs: Long = 0): Cmd? {
         val s = raw.trim().trimEnd('.', '!', '?')
         if (s.isEmpty()) return null

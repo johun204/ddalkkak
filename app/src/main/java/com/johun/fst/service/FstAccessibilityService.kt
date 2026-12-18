@@ -39,7 +39,9 @@ class FstAccessibilityService : AccessibilityService() {
         App.get(this).prefs.a11yWasOn = true
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent) { lastEventAt = SystemClock.elapsedRealtime() }
+    override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (event.packageName != packageName) lastEventAt = SystemClock.elapsedRealtime() // FST 자신의 창 변화는 빼고
+    }
     override fun onInterrupt() {}
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -146,6 +148,27 @@ class FstAccessibilityService : AccessibilityService() {
         n.refresh()
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
         return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    /** 입력칸에서 엔터(검색·전송 키) */
+    fun imeEnter(n: AccessibilityNodeInfo): Boolean {
+        overlay.markOwnAction(1500)
+        n.refresh()
+        return n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+    }
+
+    /**
+     * 동작 뒤 화면이 자리 잡을 때까지: 다른 앱의 접근성 이벤트가 quietMs 동안 없으면 끝(최소 minMs, 최대 maxMs).
+     * 고정 1.5초 대기를 대신한다. 영상처럼 계속 바뀌는 화면은 maxMs 에서 끝난다.
+     */
+    suspend fun settle(minMs: Long = 250, quietMs: Long = 300, maxMs: Long = 2000): Long {
+        val t0 = SystemClock.elapsedRealtime()
+        delay(minMs)
+        while (true) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastEventAt >= quietMs || now - t0 >= maxMs) return now - t0
+            delay(50)
+        }
     }
 
     /** 지금 입력 초점이 있는 칸 */

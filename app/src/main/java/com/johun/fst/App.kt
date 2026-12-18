@@ -25,6 +25,7 @@ class App : Application(), DeviceGuard {
     lateinit var prefs: Prefs
     lateinit var store: Store
     lateinit var memory: Memory
+    lateinit var routes: com.johun.fst.agent.RouteBook
     lateinit var router: EngineRouter
     lateinit var controller: Controller
     lateinit var nano: GeminiNanoEngine
@@ -50,6 +51,7 @@ class App : Application(), DeviceGuard {
         prefs = Prefs(this)
         store = Store(this)
         memory = Memory(File(filesDir, "memory.json"))
+        routes = com.johun.fst.agent.RouteBook(File(filesDir, "routes.json"))
         nano = GeminiNanoEngine({ getSharedPreferences("fst", MODE_PRIVATE).getBoolean("nanoImage", false) }, { startedActivities > 0 })
         localVlm = LocalVlmEngine(this)
         remoteMain = RemoteApiEngine { prefs.mainProfile() }
