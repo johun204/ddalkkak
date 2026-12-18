@@ -18,6 +18,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -87,7 +91,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             MaterialTheme(colorScheme = fstColors()) {
-                Surface(Modifier.fillMaxSize()) { if (inPip) PipView(app.controller) else Root(app, ::enterPip) }
+                Surface(Modifier.fillMaxSize()) { if (inPip) PipView(app.controller) else Root(app) { enterPip(required = true) } }
             }
         }
     }
@@ -99,10 +103,15 @@ class MainActivity : ComponentActivity() {
             PendingIntent.getBroadcast(this, 10, Intent(ACT_OPEN).setPackage(packageName), flags))
         val stop = RemoteAction(Icon.createWithResource(this, R.drawable.ic_stop), "멈춤", "작업 멈춤",
             PendingIntent.getBroadcast(this, 11, Intent(ACT_STOP).setPackage(packageName), flags))
-        return PictureInPictureParams.Builder().setAspectRatio(Rational(4, 3)).setActions(listOf(open, stop)).setAutoEnterEnabled(auto).build()
+        return PictureInPictureParams.Builder().setAspectRatio(Rational(4, 3)).setActions(listOf(open, stop)).setAutoEnterEnabled(auto && pipAllowed()).build()
     }
 
-    fun enterPip() {
+    /** PiP 를 써도 되는지: 설정이 켜져 있거나, 폰 기본 Gemini 방식(Nano 는 FST 창이 보여야 동작) */
+    private fun pipAllowed() = app.prefs.pipEnabled || app.prefs.aiMode == com.johun.fst.Prefs.MODE_GEMINI
+
+    /** 작업 화면을 비켜 준다. PiP 를 끈 경우엔 작은 창 없이 뒤로 숨는다. required = 사용자가 직접 'PiP로 이어가기'를 누름 */
+    fun enterPip(required: Boolean = false) {
+        if (!required && !pipAllowed()) { moveTaskToBack(true); return }
         if (!runCatching { enterPictureInPictureMode(pipParams(true)) }.getOrDefault(false)) moveTaskToBack(true)
     }
 
@@ -115,7 +124,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (intent?.getBooleanExtra(EXTRA_PIP, false) == true && !isInPictureInPictureMode) {
             intent.removeExtra(EXTRA_PIP)
-            enterPip()
+            enterPip(required = true) // Gemini Nano 를 위해 띄운 창
             return
         }
         // 작업 중 FST 자신의 동작(대상 앱에서 '뒤로' 등) 때문에 이 화면이 앞으로 나왔으면 멈추지 않고 바로 PiP 로 되돌린다
@@ -160,16 +169,44 @@ fun fstColors(): ColorScheme {
 /** PiP 창: 진행 중인 목표·단계·엔진·마지막 동작. 누르면 시스템 컨트롤(열기/멈춤). */
 @Composable
 fun PipView(c: Controller) {
+    // 화면 조작 표시(보라 테두리·배너)와 같은 색. 듣는 중이면 화면 테두리처럼 빛이 돈다
     val t by c.task.collectAsState()
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primaryContainer).padding(8.dp)) {
-        Text("FST", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-        if (t == null) Text("대기 중", fontSize = 12.sp)
-        else {
-            Text(t!!.goal, fontSize = 12.sp, maxLines = 2)
-            Text("${t!!.step}단계 · ${t!!.engine}", fontSize = 10.sp)
-            Text(t!!.last, fontSize = 10.sp, maxLines = 2)
+    val hearing by c.listening.collectAsState()
+    val voice by c.voiceMode.collectAsState()
+    val turn by rememberInfiniteTransition(label = "glow").animateFloat(0f, 360f,
+        infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "turn")
+    val glow = listOf(Color(0xFF7C4DFF), Color(0xFF448AFF), Color(0xFF18FFFF), Color(0xFFFF4081), Color(0xFF7C4DFF))
+    val shape = RoundedCornerShape(14.dp)
+    Box(Modifier.fillMaxSize().background(Color(0xFF1A1033)).padding(3.dp)
+        .then(if (hearing) Modifier.border(3.dp, rotatingSweep(glow, turn / 360f), shape) else Modifier.border(2.dp, Color(0xFF7C4DFF), shape))
+        .clip(shape).background(Color(0xE6311B92)).padding(horizontal = 10.dp, vertical = 8.dp)) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(if (t != null) Color(0xFF18FFFF) else if (hearing) Color(0xFFFF4081) else Color(0xFF9E9E9E)))
+                Text("  FST", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Spacer(Modifier.weight(1f))
+                if (t != null) Text("${t!!.step}단계", color = Color(0xFFD1C4E9), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+            when {
+                t != null -> {
+                    Text(t!!.goal, color = Color.White, fontSize = 12.sp, maxLines = 2, lineHeight = 15.sp)
+                    Text(t!!.last.ifBlank { "화면 보는 중…" }, color = Color(0xFFB39DDB), fontSize = 10.sp, maxLines = 1)
+                    Text(t!!.engine, color = Color(0xFF9575CD), fontSize = 9.sp, maxLines = 1)
+                }
+                hearing -> Text("듣고 있어요…", color = Color.White, fontSize = 13.sp)
+                voice -> Text("말하는 중…", color = Color.White, fontSize = 13.sp)
+                else -> Text("대기 중", color = Color(0xFFB39DDB), fontSize = 12.sp)
+            }
         }
     }
+}
+
+/** 색 위치를 phase 만큼 돌린 원형 그라데이션(테두리 빛이 도는 효과) */
+private fun rotatingSweep(colors: List<Color>, phase: Float): Brush {
+    val base = colors.dropLast(1)
+    val stops = base.mapIndexed { i, col -> ((i.toFloat() / base.size + phase) % 1f) to col }.sortedBy { it.first }
+    val edge = stops.last().second
+    return Brush.sweepGradient(*(listOf(0f to edge) + stops + listOf(1f to edge)).toTypedArray())
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

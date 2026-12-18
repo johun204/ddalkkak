@@ -40,6 +40,8 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
     val prompt = MutableStateFlow<PromptUi?>(null)
     val busy = MutableStateFlow(false)
     val voiceMode = MutableStateFlow(false)
+    /** 지금 음성을 듣는 중(PiP 테두리 빛) */
+    val listening = MutableStateFlow(false)
     /** 화면 작업 시작 → 대화 화면을 PiP 로 */
     val pipRequest = MutableSharedFlow<Boolean>(extraBufferCapacity = 4)
 
@@ -384,8 +386,9 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
 
     private suspend fun listenOnce(silenceMs: Long): Voice.Heard? = listenLock.withLock {
         svc?.overlay?.listening(true) // 듣는 동안 화면 테두리 빛
+        listening.value = true
         try { voice.listen(silenceMs) { svc?.overlay?.subtitle(it) }.also { svc?.overlay?.subtitle(it.text) } }
-        finally { svc?.overlay?.listening(false) }
+        finally { svc?.overlay?.listening(false); listening.value = false }
     }
 
     /** 작업 중·확인 대기 중에는 계속 듣는다(말하는 동안은 듣지 않음). */

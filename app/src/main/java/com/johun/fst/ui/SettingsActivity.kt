@@ -595,6 +595,7 @@ private fun General(app: App) {
     var auto by remember { mutableStateOf(app.prefs.autoDelete) }
     var days by remember { mutableStateOf(app.prefs.autoDeleteDays.toString()) }
     var replay by remember { mutableStateOf(app.prefs.replayRoutes) }
+    var pip by remember { mutableStateOf(app.prefs.pipEnabled) }
     var lean by remember { mutableStateOf(app.prefs.leanImages) }
     var unlock by remember { mutableStateOf(app.prefs.unlockEnabled) }
     var code by remember { mutableStateOf("") }
@@ -602,6 +603,9 @@ private fun General(app: App) {
     var routeCount by remember { mutableStateOf(app.routes.all().size) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     Column {
+        Row(verticalAlignment = Alignment.CenterVertically) { Switch(pip, { pip = it; app.prefs.pipEnabled = it }); Text(" 작업 중 작은 창(PiP)", fontWeight = FontWeight.Bold) }
+        Text("작업하는 동안 FST 대화 화면을 작은 창으로 띄워 진행 상황을 보여 줘요. 꺼도 화면 테두리와 배너로 진행이 보여요. 다만 'AI 연결'이 폰 기본 Gemini 면 Gemini 가 FST 창이 보일 때만 동작해서 작은 창이 켜지고, 대화 화면의 'PiP로 이어가기'를 직접 누를 때도 켜져요.", fontSize = 12.sp)
+        HorizontalDivider(Modifier.padding(vertical = 12.dp))
         Text("측면 버튼으로 바로 부르기", fontWeight = FontWeight.Bold)
         Text("'디지털 어시스턴트 앱'을 FST 로 고르면, 측면 버튼 길게(설정 → 유용한 기능 → 측면 버튼에서 '디지털 어시스턴트 깨우기') 등으로 부를 때 앱 화면 없이 바로 듣기 시작해요.", fontSize = 12.sp)
         TextButton(onClick = { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) } }) { Text("기본 앱 설정 열기") }

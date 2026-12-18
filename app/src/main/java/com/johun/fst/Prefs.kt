@@ -90,6 +90,11 @@ class Prefs(ctx: Context) {
         get() = sp.getInt("pointDelay", 600)
         set(v) = sp.edit().putInt("pointDelay", v).apply()
 
+    /** 작업 중 작은 창(PiP). 꺼도 꼭 필요할 때(폰 기본 Gemini — FST 창이 보여야 Nano 가 동작, 사용자가 'PiP로 이어가기')는 켠다 */
+    var pipEnabled: Boolean
+        get() = sp.getBoolean("pipEnabled", true)
+        set(v) = sp.edit().putBoolean("pipEnabled", v).apply()
+
     /** 작업 중 화면이 잠기면 저장된 PIN/비밀번호로 풀고 이어감(기본 꺼짐) */
     var unlockEnabled: Boolean
         get() = sp.getBoolean("unlockEnabled", false)
