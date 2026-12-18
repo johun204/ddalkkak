@@ -157,7 +157,7 @@ private fun Home(app: App, open: (Page) -> Unit, openApps: (Int) -> Unit) {
             TextButton(onClick = { advanced = !advanced }, Modifier.padding(top = 8.dp)) { Text(if (advanced) "고급 설정 접기 ▴" else "고급 설정 ▾") }
         }
         if (advanced) {
-            item { NavRow("엔진 세부 설정", "역할별 엔진, 폰 안 모델(실험)") { open(Page.ENGINES) } }
+            item { NavRow("엔진 세부 설정", "역할별 엔진 · 허깅페이스 폰 안 모델(고급 사용자)") { open(Page.ENGINES) } }
             item { NavRow("엔진 시험", "화면 5장으로 엔진별 정답률·시간") { open(Page.BENCH) } }
             item { NavRow("Gemini Nano 점검", "상태·백그라운드 제한·한국어 시험") { open(Page.GATE) } }
             item { NavRow("알림 읽기에서 뺄 앱", "${app.prefs.notifExcludedApps.size}개") { openApps(2) } }
@@ -386,9 +386,78 @@ private fun Engines(app: App) {
             Text(" Nano 이미지 입력(실험)")
         }
         HorizontalDivider(Modifier.padding(vertical = 12.dp))
-        Text("폰 안 모델", fontWeight = FontWeight.Bold)
+        Text("폰 안 모델 · 고급 사용자 기능", fontWeight = FontWeight.Bold)
+        Text("허깅페이스 GGUF 모델을 폰에 내려받아 인터넷 없이 쓰는 실험 기능이에요. 느리고(단계당 15초 이상) 용량이 커서(1~2GB) " +
+            "보통은 필요 없어요. FST 의 기본은 'AI 연결'에서 고르는 폰 기본 Gemini 나 내 AI 서버예요.", fontSize = 12.sp)
         Row(verticalAlignment = Alignment.CenterVertically) { Switch(wifi, { wifi = it; app.prefs.wifiOnlyDownloads = it }); Text(" 와이파이에서만 내려받기") }
-        ModelCatalog.all.forEach { ModelRow(app, it, wifi) }
+        val ctx = LocalContext.current
+        var models by remember { mutableStateOf(ModelCatalog.all(ctx)) }
+        var active by remember { mutableStateOf(ModelCatalog.activeId(ctx)) }
+        models.forEach { m ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(active == m.id, { active = m.id; ModelCatalog.setActive(ctx, m.id); app.localVlm.release() })
+                Text("이 모델 사용", fontSize = 13.sp)
+                if (m !in ModelCatalog.builtIn) TextButton(onClick = { ModelCatalog.removeCustom(ctx, m); models = ModelCatalog.all(ctx); active = ModelCatalog.activeId(ctx) }) { Text("목록에서 빼기") }
+            }
+            ModelRow(app, m, wifi)
+        }
+        CustomModelAdder { models = ModelCatalog.all(ctx) }
+    }
+}
+
+/** 허깅페이스 저장소를 직접 입력해 모델 추가(앱에 넣어 둔 모델이 나중에 내려받기 안 될 때를 대비). */
+@Composable
+private fun CustomModelAdder(onAdded: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    var repo by remember { mutableStateOf("") }
+    var files by remember { mutableStateOf<List<ModelCatalog.HfFile>>(emptyList()) }
+    var license by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var model by remember { mutableStateOf<ModelCatalog.HfFile?>(null) }
+    var mmproj by remember { mutableStateOf<ModelCatalog.HfFile?>(null) }
+    if (!open) { TextButton(onClick = { open = true }) { Text("+ 허깅페이스 모델 직접 추가") }; return }
+    Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Text("허깅페이스 모델 직접 추가", fontWeight = FontWeight.Bold)
+            Text("저장소 이름을 넣고 파일을 불러와 '모델 파일'과 '이미지 처리 파일(mmproj)'을 고르세요. 크기와 SHA-256 은 자동으로 확인해요.", fontSize = 12.sp)
+            OutlinedTextField(repo, { repo = it }, placeholder = { Text("예: Qwen/Qwen3-VL-2B-Instruct-GGUF") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            TextButton(enabled = repo.isNotBlank(), onClick = { note = "불러오는 중…"; scope.launch {
+                runCatching { ModelCatalog.listRepo(repo) }.onSuccess { (f, lic) ->
+                    files = f; license = lic
+                    model = f.filterNot { it.path.contains("mmproj", true) }.minByOrNull { it.bytes }
+                    mmproj = f.filter { it.path.contains("mmproj", true) }.minByOrNull { it.bytes }
+                    note = if (f.isEmpty()) "GGUF 파일이 없어요" else "파일 ${f.size}개 · 라이선스 ${lic.ifBlank { "표시 없음" }}"
+                }.onFailure { note = "실패: ${it.message}" }
+            } }) { Text("파일 불러오기") }
+            if (note.isNotBlank()) Text(note, fontSize = 12.sp)
+            if (files.isNotEmpty()) {
+                FilePick("모델 파일", files.filterNot { it.path.contains("mmproj", true) }, model) { model = it }
+                FilePick("이미지 처리 파일(mmproj)", files.filter { it.path.contains("mmproj", true) }, mmproj) { mmproj = it }
+                Row {
+                    Button(enabled = model != null && mmproj != null, onClick = {
+                        ModelCatalog.addCustom(ctx, ModelCatalog.customEntry(repo, model!!, mmproj!!, license))
+                        onAdded(); open = false; files = emptyList(); repo = ""; note = ""
+                    }) { Text("목록에 추가") }
+                    TextButton(onClick = { open = false }) { Text("닫기") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilePick(label: String, options: List<ModelCatalog.HfFile>, sel: ModelCatalog.HfFile?, onPick: (ModelCatalog.HfFile) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Text(label, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+    Box {
+        OutlinedButton(onClick = { open = true }, enabled = options.isNotEmpty()) {
+            Text(sel?.let { "${it.path.substringAfterLast('/')} · ${"%.2f".format(it.bytes / 1e9)}GB" } ?: if (options.isEmpty()) "없음" else "고르기", maxLines = 1)
+        }
+        DropdownMenu(open, { open = false }) {
+            options.forEach { f -> DropdownMenuItem(text = { Text("${f.path.substringAfterLast('/')} · ${"%.2f".format(f.bytes / 1e9)}GB") }, onClick = { onPick(f); open = false }) }
+        }
     }
 }
 

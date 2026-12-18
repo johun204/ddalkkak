@@ -27,7 +27,10 @@ object LlamaNative {
 }
 
 /** 폰 안 VLM(Qwen3-VL-2B Q4_K_M + mmproj). 작업 때 올리고 60초 안 쓰면 내린다. */
-class LocalVlmEngine(private val ctx: Context, private val entry: ModelEntry = ModelCatalog.QWEN3_VL_2B) : ReasoningEngine, ScreenGrounder {
+class LocalVlmEngine(private val ctx: Context) : ReasoningEngine, ScreenGrounder {
+    /** 설정에서 고른 모델(바뀌면 다음에 올릴 때 새 모델로) */
+    private val entry: ModelEntry get() = ModelCatalog.active(ctx)
+    private var loadedId: String? = null
     override val id = EngineId.LOCAL_VLM
     override val caps = EngineCaps(true, true, true, 4096, true, false)
 
@@ -45,10 +48,12 @@ class LocalVlmEngine(private val ctx: Context, private val entry: ModelEntry = M
     override suspend fun prepare(onProgress: (Float) -> Unit) { mutex.withLock { ensureLoaded() } }
 
     private suspend fun ensureLoaded() = withContext(Dispatchers.Default) {
-        if (handle != 0L) return@withContext
+        if (handle != 0L && loadedId == entry.id) return@withContext
+        if (handle != 0L) { LlamaNative.free(handle); handle = 0L }
         if (!LlamaNative.loaded) throw EngineException(BlockReason.ERROR, "네이티브 라이브러리를 불러오지 못했어요")
         val (m, p) = entry.files.map { ModelCatalog.file(ctx, it).path }
         handle = LlamaNative.load(m, p, 6, 4096)
+        loadedId = entry.id
         if (handle == 0L) throw EngineException(BlockReason.ERROR, "모델을 올리지 못했어요(메모리 부족?)")
     }
 
