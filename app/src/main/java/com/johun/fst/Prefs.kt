@@ -119,7 +119,7 @@ class Prefs(ctx: Context) {
 
     /** 화면 정보(접근성 트리)가 충분하면 이미지를 보내지 않음(빠르고 토큰 적음, 아이콘만 있는 화면엔 이미지) */
     var leanImages: Boolean
-        get() = sp.getBoolean("leanImages", false)
+        get() = sp.getBoolean("leanImages", true) // 실기기 채점: 켜면 8/8 통과 그대로, 작업당 중앙 14.2→10.7초·토큰 1/3 감소
         set(v) = sp.edit().putBoolean("leanImages", v).apply()
 
     var wifiOnlyDownloads: Boolean

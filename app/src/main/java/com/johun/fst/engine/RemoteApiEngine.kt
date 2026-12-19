@@ -133,20 +133,18 @@ class RemoteApiEngine(private val profile: () -> Profile?) : ReasoningEngine {
                 readTimeout = req.timeoutMs.toInt()
                 requestHeaders(p, json = true).forEach { (k, v) -> setRequestProperty(k, v) }
             }
-            coroutineContext.job.invokeOnCompletion { c.disconnect() }
+            coroutineContext.job.invokeOnCompletion { if (it != null) c.disconnect() }
             try {
                 c.outputStream.use { it.write(body(p, req).toString().toByteArray()) }
                 val code = c.responseCode
                 if (code == 429) throw EngineException(BlockReason.BUSY, "원격 혼잡(429)")
                 if (code !in 200..299) throw EngineException(BlockReason.ERROR, "HTTP $code " + (c.errorStream?.bufferedReader()?.readText()?.take(200) ?: ""))
                 val body = c.inputStream.bufferedReader().use { it.readText() }
-                parseResponse(body) to promptTokens(body)
+                parseResponse(body) to promptTokens(body) // 끝까지 읽었으니 연결은 풀로 돌아가 다음 요청이 다시 씀(끊지 않음)
             } catch (e: java.net.SocketTimeoutException) {
-                throw EngineException(BlockReason.TIMEOUT, "응답 시간 초과")
+                c.disconnect(); throw EngineException(BlockReason.TIMEOUT, "응답 시간 초과")
             } catch (e: java.io.IOException) {
-                throw EngineException(BlockReason.ERROR, "연결 실패: ${e.message}")
-            } finally {
-                c.disconnect()
+                c.disconnect(); throw EngineException(BlockReason.ERROR, "연결 실패: ${e.message}")
             }
         }
 
@@ -166,12 +164,17 @@ class RemoteApiEngine(private val profile: () -> Profile?) : ReasoningEngine {
                 requestHeaders(p, json = true).forEach { (k, v) -> setRequestProperty(k, v) }
                 setRequestProperty("Accept", "text/event-stream")
             }
-            coroutineContext.job.invokeOnCompletion { c.disconnect() }
+            coroutineContext.job.invokeOnCompletion { if (it != null) c.disconnect() }
             try {
-                c.outputStream.use { it.write(body(p, req).put("stream", true).toString().toByteArray()) }
+                c.outputStream.use { it.write(body(p, req).put("stream", true).also { b -> noThink(p, b, req) }.toString().toByteArray()) }
                 val code = c.responseCode
                 if (code == 429) throw EngineException(BlockReason.BUSY, "원격 혼잡(429)")
+                if (code == 400 && req.noThink && thinkOffOk[p.id] != false) {
+                    // 생각 끄기 옵션을 모르는 서버 → 기억하고 옵션 없이 다시
+                    thinkOffOk[p.id] = false; c.disconnect(); return@withContext stream(p, req, onDelta)
+                }
                 if (code !in 200..299) throw EngineException(BlockReason.ERROR, "HTTP $code " + (c.errorStream?.bufferedReader()?.readText()?.take(200) ?: ""))
+                if (req.noThink) thinkOffOk[p.id] = true
                 if (c.contentType?.contains("event-stream") != true) {
                     val text = parseResponse(c.inputStream.bufferedReader().use { it.readText() })
                     onDelta(text); return@withContext text
@@ -181,10 +184,30 @@ class RemoteApiEngine(private val profile: () -> Profile?) : ReasoningEngine {
                 if (sb.isEmpty()) throw EngineException(BlockReason.ERROR, "빈 응답(스트림)")
                 sb.toString()
             } catch (e: java.net.SocketTimeoutException) {
-                throw EngineException(BlockReason.TIMEOUT, "응답 시간 초과")
+                c.disconnect(); throw EngineException(BlockReason.TIMEOUT, "응답 시간 초과")
             } catch (e: java.io.IOException) {
-                throw EngineException(BlockReason.ERROR, "연결 실패: ${e.message}")
-            } finally { c.disconnect() }
+                c.disconnect(); throw EngineException(BlockReason.ERROR, "연결 실패: ${e.message}")
+            }
+        }
+
+        /** 프로필별 '생각 끄기' 옵션을 서버가 받는지(null 모름, false 거부) */
+        private val thinkOffOk = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+        /** 추론 모델이 답 전에 길게 생각하지 않게(라이브 모드): Qwen 계열 enable_thinking=false, OpenAI 계열 reasoning_effort */
+        private fun noThink(p: Profile, b: JSONObject, req: EngineRequest) {
+            if (!req.noThink || thinkOffOk[p.id] == false) return
+            b.put("chat_template_kwargs", JSONObject().put("enable_thinking", false)).put("reasoning_effort", "low")
+        }
+
+        /** 라이브 모드 시작 때 미리 연결(TLS 손잡기)을 열어 둔다 — 다음 요청이 같은 연결을 다시 씀 */
+        suspend fun warm(p: Profile) = withContext(Dispatchers.IO) {
+            runCatching {
+                val c = (URL(p.baseUrl.trimEnd('/') + "/models").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 3000; readTimeout = 5000
+                    requestHeaders(p, json = false).forEach { (k, v) -> setRequestProperty(k, v) }
+                }
+                c.inputStream.use { it.readBytes() } // 끝까지 읽어야 연결이 풀로 돌아감
+            }
         }
 
         /** 설정 > 연결 테스트: 응답 속도, 이미지 지원, 도구 호출 성공 여부. */

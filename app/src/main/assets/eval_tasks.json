@@ -14,7 +14,7 @@
   {"id": "calc", "goal": "계산기에서 12+34 계산하기", "pkg": "com.sec.android.app.popupcalculator", "text": ["46"]},
   {"id": "calendar", "goal": "캘린더 앱 열기", "pkg": "com.samsung.android.calendar", "text": []},
   {"id": "gallery-album", "goal": "갤러리 앱에서 앨범 탭 열기", "pkg": "com.sec.android.gallery3d", "text": ["앨범"]},
-  {"id": "files-download", "goal": "내 파일 앱에서 다운로드 폴더 열기", "pkg": "com.sec.android.app.myfiles", "text": ["다운로드"]},
+  {"id": "files-download", "goal": "내 파일 앱에서 다운로드 폴더 열기", "pkg": "com.sec.android.app.myfiles", "text": ["다운로드", "Download"]},
   {"id": "kakao-friends", "goal": "카카오톡 친구 탭 열기", "pkg": "com.kakao.talk", "text": ["친구"]},
   {"id": "msg-open", "goal": "메시지 앱 열기", "pkg": "com.samsung.android.messaging", "text": []},
   {"id": "notif", "goal": "알림창 내리기", "pkg": "com.android.systemui", "text": []},

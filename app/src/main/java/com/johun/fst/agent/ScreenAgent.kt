@@ -139,12 +139,15 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
         private val OPEN_GOAL = Regex("(화면|탭|페이지|메뉴)?\\s*(열기|열어|열어 ?줘|열어 ?주세요|보여 ?줘|들어가기|들어가 ?줘)[.!]*$")
 
         /** 앱이 판단하는 완료: "…X 검색해 줘"에서 X 입력+엔터로 화면이 바뀜 / "…Y 화면 열어 줘"에서 제목 Y 화면 도착. 아니면 null */
-        fun autoDone(goal: String, a: Action, ok: Boolean, title: String, appName: String): String? {
+        fun autoDone(goal: String, a: Action, ok: Boolean, title: String, appName: String, tapped: String = ""): String? {
             if (!ok) return null
             val g = goal.trim()
             val q = a.text?.trim().orEmpty()
             if (a.type == "type" && a.submit && q.isNotEmpty() && SEARCH_GOAL.containsMatchIn(g) && g.contains(q)) return "'$q' 검색 결과 화면을 열었어요"
             if (OPEN_GOAL.containsMatchIn(g) && titleMatchesGoal(title, g, appName)) return "'${title.trim()}' 화면을 열었어요"
+            // "시계 앱에서 타이머 탭 열기"에서 '타이머'를 눌러 화면이 바뀜 → 끝(제목이 안 잡히는 앱 대비, 마지막 모델 호출 절약)
+            val l = tapped.trim()
+            if (a.type == "tap" && OPEN_GOAL.containsMatchIn(g) && l.length >= 2 && l.length <= 15 && titleMatchesGoal(l, g, appName)) return "'$l' 을(를) 열었어요"
             return null
         }
 
@@ -369,7 +372,7 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             task.lastPkg = after.pkg; task.lastTitle = after.title
             val label = el?.label?.takeIf { it.isNotBlank() }?.let { " '${it.take(20)}'" } ?: ""
             // 결과 한 줄: 앱이 접근성 트리·스크린샷 비교로 판단(모델 호출 없음)
-            val outcome = judgeNote + (err ?: if (changed) changeText(where(screen), where(after), screen.elements.map { it.label }, after.elements.map { it.label }) else "화면 그대로") +
+            val outcome = (err ?: if (changed) changeText(where(screen), where(after), screen.elements.map { it.label }, after.elements.map { it.label }) else "화면 그대로") +
                 (if (err == null && t.submit && changed) " · 검색 실행됨: 결과가 보이면 목표를 이뤘는지부터 판단" else "") +
                 when {
                     err != null || !changed -> ""
@@ -387,12 +390,13 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             history += "$step. ${t.describe()}$label (${t.reason.take(60)}) → $outcome"
             if (err == null && changed) routeSteps += (if (t.type == "open_app") "${t.app} 열기" else t.describe().substringBefore(" [") + label)
             val tokens = if (routed?.engine == com.johun.fst.engine.EngineId.REMOTE_API) (app.engine(routed.engine, Role.SCREEN_STEP) as? com.johun.fst.engine.RemoteApiEngine)?.lastPromptTokens ?: -1 else -1
-            app.store.addStep(task.log, StepLog(step, t.describe() + label, routed?.engine?.label ?: localLabel, routed?.ms ?: 0, screen.readMs, pointMs, actMs, outcome,
+            app.store.addStep(task.log, StepLog(step, t.describe() + label, routed?.engine?.label ?: localLabel, routed?.ms ?: 0, screen.readMs, pointMs, actMs, outcome + judgeNote, // 판정 메모는 조작 기록에만(모델 이력엔 안 넣음)
                 screen.shot?.let { app.store.saveThumb(task.log, step, it) }, tokens, t.reason.take(120)))
 
             // 앱이 확실히 끝났다고 볼 수 있으면(검색 실행됨 / 목표 화면 도착) 모델의 done 을 기다리지 않는다.
             // 작은 모델(Gemini Nano)이 목표에 닿고도 계속 눌러 블루투스를 끄거나 영상을 틀던 것(폴드8 실측) 대비 + 마지막 호출 절약
-            autoDone(task.goal, t, err == null && changed, after.title, appLabel(after.pkg))?.let { res ->
+            // 다음 화면이 아직 뜨는 중(요소 거의 없음)이면 끝났다고 보지 않는다(배터리·지도에서 너무 일찍 끝내던 것, 실기기 채점)
+            autoDone(task.goal, t, err == null && changed && after.elements.size >= 4, after.title, appLabel(after.pkg), el?.label.orEmpty())?.let { res ->
                 app.memory.addRoute(appLabel(firstApp), task.goal, routeSteps)
                 if (recordOk && task.amendments.isEmpty()) app.routes.save(task.goal, recorded)
                 return Report("완료", res, "앱 판단: 목표와 같은 화면에 도착", summary(after))
@@ -434,7 +438,7 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             append("요소:\n").append(list.ifBlank { "(요소 없음 — 좌표나 target 을 쓰세요)" })
         }
         return EngineRequest(SYSTEM, listOf(ChatMsg("user", user)),
-            if (useImage) listOf(SetOfMark.draw(s.shot!!, s.elements, s.pip)) else emptyList(), maxOutputTokens = 1024, timeoutMs = 15_000)
+            if (useImage) listOf(SetOfMark.draw(s.shot!!, s.elements, s.pip)) else emptyList(), maxOutputTokens = 1024, timeoutMs = 15_000, noThink = true)
     }
 
     /** 동작 뒤 도착한 곳: 앱 이름 + 화면 첫 글자 요소 */

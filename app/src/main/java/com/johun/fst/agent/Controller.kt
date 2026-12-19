@@ -435,6 +435,11 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         app.store.newSession()
         svc?.overlay?.onStopTap = { stopNow() } // 작업 전에도 배너 '멈춤'이 먹게(예전엔 작업이 시작될 때만 연결됨)
         svc?.overlay?.showVoiceBanner("말씀하세요 · 끝내려면 '끝'")
+        // 첫 말을 빠르게: 서버는 연결(TLS)을 미리 열고, Gemini 는 미리 깨운다
+        scope.launch {
+            if (app.prefs.aiMode == com.johun.fst.Prefs.MODE_GEMINI) app.nano.warm()
+            else app.prefs.screenProfile()?.let { com.johun.fst.engine.RemoteApiEngine.warm(it) }
+        }
         if (uiForeground) pipRequest.tryEmit(true) // 앱의 '말하기'로 시작했으면 조작할 화면이 보이게 비켜 준다(PiP 꺼짐이면 뒤로 숨음)
         liveJob = scope.launch {
             var quiet = 0
@@ -550,11 +555,11 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
             app.router.runStream(com.johun.fst.engine.Role.SCREEN_STEP, com.johun.fst.screen.Elements.isRich(screen.elements), { splitter.add(it) }) { _ ->
                 com.johun.fst.engine.EngineRequest(LiveLines.SYSTEM, listOf(com.johun.fst.engine.ChatMsg("user",
                     LiveStep.user(liveHistory.toList(), appName(screen.pkg), screen.title, com.johun.fst.screen.Elements.compact(screen.elements, screen.w, screen.h), t, AppTips.of(app, screen.pkg)))),
-                    emptyList(), maxOutputTokens = 200, timeoutMs = 9_000, jsonOnly = false)
+                    emptyList(), maxOutputTokens = 200, timeoutMs = 9_000, jsonOnly = false, noThink = true)
             }
         } finally { splitter.finish(); lines.close(); busy.value = false }
         runner.await()
-        android.util.Log.i("FST_LIVE", "말 끝→첫 줄 ${if (firstLineAt > 0) firstLineAt - lastRequestAt else -1}ms · 첫 동작 ${if (firstActAt > 0) firstActAt - lastRequestAt else -1}ms · ${res.engine.label}")
+        android.util.Log.i("FST_LIVE", "말 끝→첫 줄 ${if (firstLineAt > 0) firstLineAt - lastRequestAt else -1}ms · 첫 동작 ${if (firstActAt > 0) firstActAt - lastRequestAt else -1}ms · 모델 전체 ${res.ms}ms · ${res.engine.label} · 요소 ${screen.elements.size}개")
         // 예전 형식(JSON)으로 답한 모델이면 그대로 처리
         if (did.isEmpty() && said.isEmpty() && task == null) {
             val plan = LiveStep.parse(res.text) ?: return reply("잘 못 알아들었어요. 다시 말해 주세요")

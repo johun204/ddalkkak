@@ -71,7 +71,7 @@ class RulesTest {
     }
 
     @Test fun autoDone() {
-        val f = com.johun.fst.agent.ScreenAgent.Companion::autoDone
+        fun f(g: String, a: Action, ok: Boolean, t: String, app: String, tapped: String = "") = com.johun.fst.agent.ScreenAgent.autoDone(g, a, ok, t, app, tapped)
         val search = Action("type", text = "고양이", submit = true)
         assertEquals("'고양이' 검색 결과 화면을 열었어요", f("유튜브에서 고양이 검색해 줘", search, true, "", "YouTube"))
         assertNull(f("유튜브에서 고양이 검색해 줘", search, false, "", "YouTube")) // 화면이 안 바뀜
@@ -80,6 +80,10 @@ class RulesTest {
         assertEquals("'블루투스' 화면을 열었어요", f("설정에서 블루투스 화면 열어줘", Action("tap", mark = 4), true, "블루투스", "설정"))
         assertNull(f("설정에서 블루투스 화면 열어줘", Action("tap", mark = 4), true, "연결", "설정"))
         assertNull(f("설정에서 블루투스 켜줘", Action("tap", mark = 4), true, "블루투스", "설정")) // 여는 게 목표가 아님
+        // 제목이 안 잡혀도 목표에 나온 항목을 눌러 화면이 바뀌면 끝
+        assertEquals("'타이머' 을(를) 열었어요", f("시계 앱에서 타이머 탭 열기", Action("tap", mark = 16), true, "", "시계", "타이머"))
+        assertNull(f("시계 앱에서 타이머 탭 열기", Action("tap", mark = 3), true, "", "시계", "알람"))
+        assertNull(f("시계 앱에서 타이머 탭 열기", Action("tap", mark = 3), true, "", "시계", "시계")) // 앱 이름은 제외
     }
 
     @Test fun injectionGuard() {

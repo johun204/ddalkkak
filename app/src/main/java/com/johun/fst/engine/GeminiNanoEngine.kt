@@ -89,6 +89,32 @@ class GeminiNanoEngine(private val imageEnabled: () -> Boolean = { false }, priv
         throw EngineException(BlockReason.BUSY, "Nano 바쁨")
     }
 
+    /** 글이 나오는 대로(라이브 모드 줄 명령을 첫 줄부터 실행). 조각이 누적이면 새로 붙은 부분만 넘긴다 */
+    override suspend fun generateStream(req: EngineRequest, onDelta: (String) -> Unit): String {
+        if (req.images.isNotEmpty() && imageEnabled()) return generate(req).also(onDelta)
+        val r = generateContentRequest(TextPart(flatten(req))) { temperature = req.temperature; maxOutputTokens = req.maxOutputTokens }
+        val sb = StringBuilder()
+        try {
+            model.generateContentStream(r).collect { resp ->
+                val t = resp.candidates.firstOrNull()?.text.orEmpty()
+                // 누적형(지금까지 전부)이면 새로 붙은 끝부분만, 조각형이면 그대로
+                val cumulative = t.startsWith(sb)
+                val d = if (cumulative) t.substring(sb.length) else t
+                if (d.isNotEmpty()) { sb.append(d); onDelta(d) }
+            }
+        } catch (e: GenAiException) {
+            throw when (e.errorCode) {
+                GenAiException.ErrorCode.BACKGROUND_USE_BLOCKED -> EngineException(BlockReason.BACKGROUND, "Nano 백그라운드 차단")
+                GenAiException.ErrorCode.BUSY -> EngineException(BlockReason.BUSY, "Nano 바쁨")
+                else -> EngineException(BlockReason.ERROR, "Nano 오류 ${e.errorCode}: ${e.message}")
+            }
+        }
+        return sb.toString().trim()
+    }
+
+    /** 라이브 모드 시작 때 미리 깨워 첫 호출을 빠르게 */
+    suspend fun warm() { runCatching { model.warmup() } }
+
     override fun release() {}
 
     companion object {

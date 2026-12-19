@@ -46,6 +46,8 @@ data class EngineRequest(
     val maxOutputTokens: Int = 384,
     val temperature: Float = 0.2f,
     val jsonOnly: Boolean = true,
+    /** 추론(생각) 없이 바로 답하게(라이브 모드 — 반응 속도) */
+    val noThink: Boolean = false,
     val timeoutMs: Long = 15_000,
 )
 

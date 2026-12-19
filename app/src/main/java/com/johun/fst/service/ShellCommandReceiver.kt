@@ -25,6 +25,12 @@ class ShellCommandReceiver : BroadcastReceiver() {
                 com.johun.fst.agent.Eval.run(app, i.getStringExtra("eval")?.takeIf { it != "all" }?.split(',')?.toSet(), i.getBooleanExtra("replay", false))
             }
             i.hasExtra("lean") -> app.prefs.leanImages = i.getBooleanExtra("lean", false)
+            // 시험용: AI 연결 방식(gemini|server)과 화면용 서버 프로필의 모델 바꾸기(바꾸기 전 값을 logcat 에 남겨 되돌리기 쉽게)
+            i.hasExtra("mode") -> { Log.i(TAG, "mode ${app.prefs.aiMode} → ${i.getStringExtra("mode")}"); app.prefs.aiMode = i.getStringExtra("mode")!! }
+            i.hasExtra("model") -> app.prefs.screenProfile()?.let { p ->
+                Log.i(TAG, "model ${p.model} → ${i.getStringExtra("model")}")
+                app.prefs.profiles = app.prefs.profiles.map { if (it.id == p.id) it.copy(model = i.getStringExtra("model")!!) else it }
+            }
             // 시험용: 실제 손가락 대신 '사용자 터치 감지'를 일으킨다(adb input 은 주입 터치라 걸러지므로)
             i.getBooleanExtra("faketouch", false) -> FstAccessibilityService.instance?.overlay?.onUserTouch?.invoke("adb 시험")
             i.hasExtra("vlm") -> vlmProbe(app, i.getIntExtra("vlm", 0))
