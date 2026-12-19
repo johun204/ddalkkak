@@ -48,6 +48,9 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
     private var liveJob: Job? = null
     /** 라이브 모드 최근 주고받은 것(모델에 짧게 넘김) */
     private val liveHistory = ArrayDeque<String>()
+    /** 라이브 모드 바로 전 동작(“다시”용)과 그때 대상 글자 */
+    @Volatile private var lastLive: Pair<Action, String?>? = null
+    private val REPEAT = Regex("^(다시|다시 해|다시 해줘|한 ?번 더|또|또 해|again|once more)$", RegexOption.IGNORE_CASE)
     /** 화면 작업 시작 → 대화 화면을 PiP 로 */
     val pipRequest = MutableSharedFlow<Boolean>(extraBufferCapacity = 4)
 
@@ -500,6 +503,14 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
             else -> {}
         }
         val screen = freshScreen(s)
+        // "다시"·"한 번 더": 바로 전 동작을 지금 화면에서 다시(번호였으면 같은 글자의 요소로)
+        if (REPEAT.matches(t.trim().trimEnd('.', '!'))) {
+            val (a, label) = lastLive ?: return reply("다시 할 동작이 없어요", quiet = true)
+            val el = label?.let { l -> screen.elements.firstOrNull { it.label == l && !it.covered } }
+            if (a.mark != null && el == null) return reply("아까 누른 '${label.orEmpty().take(15)}'이 지금 화면에 없어요")
+            runQuick(if (el != null) a.copy(mark = el.mark) else a, screen, el)
+            return
+        }
         // 누르지 않고 가리키기: "검색 어디 있어?"
         LiveMatcher.where(t, screen.elements)?.let { el -> point(s, el, "여기예요: ${el.label.take(20)}"); liveHistory += "말: $t → 가리킴 '${el.label.take(15)}'"; return }
         // 화면 글자로 바로 찾기(모델 없음): "로그인 눌러", "두 번째 거 눌러"
@@ -508,6 +519,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
             // 읽은 사이 화면이 바뀌었으면 한 번 다시 읽어 다시 찾는다
             if (err == Executor.STALE) s.readScreen(withShot = false).let { now -> LiveMatcher.match(t, now.elements, now.h)?.let { (a2, el2) -> runQuick(a2, now, el2) } }
             if (err != null && err != Executor.STALE) return
+            lastLive = a to el.label
             liveHistory += "말: $t → ${a.describe()} '${el.label.take(15)}'"
             return
         }
@@ -518,30 +530,59 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
             return
         }
         if (QuickCommand.directScreenApp(t)?.let { s.resolveApp(it) } != null) { liveTask(t); return }
-        // 모델 한 번(글만, 짧게): 지금 화면에서 할 동작 / 짧은 대답 / 여러 화면 작업이면 task
+        // 모델 한 번(글만): 한 줄에 명령 하나로 받아, 줄이 끝나는 대로 바로 실행(Freefall 처럼 — 답 전체를 기다리지 않음)
         ensureVisibleForNano()
         busy.value = true
-        val res = try {
-            app.router.run(com.johun.fst.engine.Role.SCREEN_STEP, com.johun.fst.screen.Elements.isRich(screen.elements)) { _ ->
-                com.johun.fst.engine.EngineRequest(LiveStep.SYSTEM, listOf(com.johun.fst.engine.ChatMsg("user",
-                    LiveStep.user(liveHistory.toList(), appName(screen.pkg), screen.title, com.johun.fst.screen.Elements.compact(screen.elements, screen.w, screen.h), t, AppTips.of(app, screen.pkg)))),
-                    emptyList(), maxOutputTokens = 400, timeoutMs = 9_000)
+        val lines = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        val splitter = LiveLines.Splitter { lines.trySend(it) }
+        var firstLineAt = 0L
+        var firstActAt = 0L
+        var said = ""
+        var task: String? = null
+        val did = mutableListOf<String>()
+        val runner = scope.async {
+            var stop = false
+            for (l in lines) {
+                if (firstLineAt == 0L) firstLineAt = System.currentTimeMillis()
+                if (stop || task != null) continue
+                when (val c = LiveLines.parse(l) ?: continue) {
+                    is LiveLines.Cmd.Task -> task = c.goal
+                    is LiveLines.Cmd.Say -> said = (said + " " + c.text).trim()
+                    is LiveLines.Cmd.Act -> {
+                        val a = c.action
+                        if (a.type == "point") { screen.element(a.mark)?.let { point(s, it, a.text ?: "여기예요") }; continue }
+                        if (did.isNotEmpty()) s.settle(maxMs = 1200)
+                        // 번호는 처음 읽은 화면 기준(바뀌었으면 실행기가 거부), 번호 없는 동작은 지금 화면으로
+                        val known = if (did.isEmpty() || a.mark != null) screen else null
+                        val el = known?.element(a.mark)
+                        val err = runQuick(a, known, el)
+                        if (firstActAt == 0L) firstActAt = System.currentTimeMillis()
+                        did += a.describe() + (el?.label?.takeIf { it.isNotBlank() }?.let { " '${it.take(15)}'" } ?: "")
+                        if (err == null) lastLive = a to el?.label else stop = true
+                    }
+                }
             }
-        } finally { busy.value = false }
-        val plan = LiveStep.parse(res.text) ?: return reply("잘 못 알아들었어요. 다시 말해 주세요")
-        plan.task?.let { liveHistory += "말: $t → 작업 '$it'"; liveTask(it); return }
-        var first = true
-        for (a in LiveStep.runnable(plan.actions)) {
-            if (a.type == "point") { screen.element(a.mark)?.let { point(s, it, a.text ?: "여기예요") }; first = false; continue }
-            val known = if (first) screen else null
-            val err = runQuick(a, known, known?.element(a.mark))
-            first = false
-            if (err != null) break
-            s.settle(maxMs = 1200)
         }
-        liveHistory += "말: $t → " + (plan.actions.joinToString(", ") { it.describe() }.ifBlank { "동작 없음" }) + (if (plan.say.isNotBlank()) " / 답: ${plan.say}" else "")
+        val res = try {
+            app.router.runStream(com.johun.fst.engine.Role.SCREEN_STEP, com.johun.fst.screen.Elements.isRich(screen.elements), { splitter.add(it) }) { _ ->
+                com.johun.fst.engine.EngineRequest(LiveLines.SYSTEM, listOf(com.johun.fst.engine.ChatMsg("user",
+                    LiveStep.user(liveHistory.toList(), appName(screen.pkg), screen.title, com.johun.fst.screen.Elements.compact(screen.elements, screen.w, screen.h), t, AppTips.of(app, screen.pkg)))),
+                    emptyList(), maxOutputTokens = 200, timeoutMs = 9_000, jsonOnly = false)
+            }
+        } finally { splitter.finish(); lines.close(); busy.value = false }
+        runner.await()
+        android.util.Log.i("FST_LIVE", "말 끝→첫 줄 ${if (firstLineAt > 0) firstLineAt - lastRequestAt else -1}ms · 첫 동작 ${if (firstActAt > 0) firstActAt - lastRequestAt else -1}ms · ${res.engine.label}")
+        // 예전 형식(JSON)으로 답한 모델이면 그대로 처리
+        if (did.isEmpty() && said.isEmpty() && task == null) {
+            val plan = LiveStep.parse(res.text) ?: return reply("잘 못 알아들었어요. 다시 말해 주세요")
+            plan.task?.let { task = it }
+            if (task == null) for (a in LiveStep.runnable(plan.actions)) { if (runQuick(a, if (did.isEmpty()) screen else null) != null) break; did += a.describe() }
+            said = plan.say
+        }
+        task?.let { liveHistory += "말: $t → 작업 '$it'"; liveTask(it); return }
+        liveHistory += "말: $t → " + did.joinToString(", ").ifBlank { "동작 없음" } + (if (said.isNotBlank()) " / 답: $said" else "")
         while (liveHistory.size > 8) liveHistory.removeFirst()
-        if (plan.say.isNotBlank()) reply(plan.say)
+        if (said.isNotBlank()) reply(said)
     }
 
     /** 대신 하지 않고 안내: 그 요소를 3초 가리키고 설명을 자막으로 */

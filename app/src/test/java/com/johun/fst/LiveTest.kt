@@ -72,6 +72,34 @@ class LiveTest {
         assertTrue(j.length() >= 10)
     }
 
+    @Test fun lines() {
+        fun act(l: String) = (com.johun.fst.agent.LiveLines.parse(l) as com.johun.fst.agent.LiveLines.Cmd.Act).action
+        assertEquals(3, act("tap 3").mark)
+        assertEquals(3, act("- tap [3]").mark)
+        assertEquals("long_press", act("hold 5").type)
+        act("type 2 고양이 enter").let { assertEquals(2, it.mark); assertEquals("고양이", it.text); assertTrue(it.submit) }
+        act("type - 곧 도착해").let { assertNull(it.mark); assertEquals("곧 도착해", it.text); assertTrue(!it.submit) }
+        assertEquals("send", act("tap 7 !send").confirm)
+        assertEquals("none", act("tap 7").confirm)
+        assertEquals("down", act("scroll down").direction)
+        assertEquals("카카오톡", act("open 카카오톡").app)
+        assertEquals("point", act("point 4 여기서 로그인").type)
+        assertEquals("3시예요", (com.johun.fst.agent.LiveLines.parse("say 3시예요") as com.johun.fst.agent.LiveLines.Cmd.Say).text)
+        assertEquals("엄마에게 카톡 보내기", (com.johun.fst.agent.LiveLines.parse("task 엄마에게 카톡 보내기") as com.johun.fst.agent.LiveLines.Cmd.Task).goal)
+        assertNull(com.johun.fst.agent.LiveLines.parse("네, 알겠습니다"))
+        assertNull(com.johun.fst.agent.LiveLines.parse("tap 로그인"))
+        // 흘러드는 조각을 줄로
+        val got = mutableListOf<String>()
+        val sp = com.johun.fst.agent.LiveLines.Splitter { got += it }
+        listOf("ta", "p 3\nscr", "oll do", "wn\n", "say 됐어요").forEach(sp::add)
+        assertEquals(listOf("tap 3", "scroll down"), got)
+        sp.finish(); assertEquals("say 됐어요", got.last())
+        // SSE 한 줄
+        assertEquals("tap", com.johun.fst.engine.RemoteApiEngine.sseDelta("""data: {"choices":[{"delta":{"content":"tap"}}]}"""))
+        assertNull(com.johun.fst.engine.RemoteApiEngine.sseDelta("data: [DONE]"))
+        assertNull(com.johun.fst.engine.RemoteApiEngine.sseDelta("""data: {"choices":[{"delta":{"reasoning_content":"생각"}}]}"""))
+    }
+
     @Test fun stepParse() {
         val p = LiveStep.parse("""{"actions":[{"action":"tap","mark":3,"confirm":"none"},{"action":"type","text":"안녕","submit":true,"confirm":"send"}],"say":"","task":null}""")!!
         assertEquals(2, p.actions.size); assertNull(p.task); assertEquals("send", p.actions[1].confirm)

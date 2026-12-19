@@ -59,6 +59,8 @@ interface ReasoningEngine {
     suspend fun prepare(onProgress: (Float) -> Unit = {}) {}
     /** 도구 호출은 `{"tool":이름,"args":{...}}` JSON 문자열로 돌려준다. */
     suspend fun generate(req: EngineRequest): String
+    /** 글이 나오는 대로 조각을 넘긴다(Freefall 처럼 한 줄씩 바로 실행하려고). 못 하는 엔진은 다 받은 뒤 한 번에. */
+    suspend fun generateStream(req: EngineRequest, onDelta: (String) -> Unit): String = generate(req).also(onDelta)
     fun release() {}
 }
 
@@ -115,7 +117,10 @@ class EngineRouter(
 
     fun resting(id: EngineId, role: Role) = synchronized(restUntil) { (restUntil["$id/$role"] ?: 0) > now() }
 
-    suspend fun run(role: Role, richTree: Boolean = true, build: (EngineCaps) -> EngineRequest?): RoutedResult {
+    suspend fun run(role: Role, richTree: Boolean = true, build: (EngineCaps) -> EngineRequest?): RoutedResult = runStream(role, richTree, null, build)
+
+    /** onDelta 가 있으면 글을 흘려 받는다. 이미 조각을 넘긴 뒤 실패하면 줄이 겹치지 않게 다시 하지 않는다. */
+    suspend fun runStream(role: Role, richTree: Boolean, onDelta: ((String) -> Unit)?, build: (EngineCaps) -> EngineRequest?): RoutedResult {
         val tried = mutableListOf<String>()
         for (id in EngineOrder.of(role, choiceOf(role), richTree)) {
             val e = engineOf(id, role) ?: continue
@@ -132,10 +137,13 @@ class EngineRouter(
             }
             val req = build(e.caps) ?: run { tried += "${id.label}: 이 화면엔 맞지 않음"; null } ?: continue
             // 시간 초과·일시 오류는 한 번 더 해 보고 그래도 안 되면 30초 쉬게 한다(한 번의 지연으로 다음 작업까지 줄줄이 막히던 것, 실기기 채점에서 확인)
+            var delivered = false
             for (attempt in 1..2) {
                 val t0 = now()
                 val retry = try {
-                    val text = withTimeout(req.timeoutMs) { e.generate(req) }
+                    val text = withTimeout(req.timeoutMs) {
+                        if (onDelta == null) e.generate(req) else e.generateStream(req) { d -> delivered = true; onDelta(d) }
+                    }
                     if (text.isBlank()) throw EngineException(BlockReason.ERROR, "빈 응답")
                     return RoutedResult(text, id, now() - t0, tried)
                 } catch (ex: TimeoutCancellationException) {
@@ -150,7 +158,7 @@ class EngineRouter(
                     tried += "${id.label}: ${ex.message ?: ex.javaClass.simpleName}"
                     true
                 }
-                if (!retry) break
+                if (!retry || delivered) { if (delivered) rest(id, role, 30_000); break }
                 if (attempt == 2) rest(id, role, 30_000)
             }
         }

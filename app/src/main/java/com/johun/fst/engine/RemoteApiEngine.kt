@@ -27,6 +27,11 @@ class RemoteApiEngine(private val profile: () -> Profile?) : ReasoningEngine {
     @Volatile var lastPromptTokens: Int = -1
         private set
 
+    override suspend fun generateStream(req: EngineRequest, onDelta: (String) -> Unit): String {
+        val p = profile() ?: throw EngineException(BlockReason.ERROR, "제공자 프로필 없음")
+        return stream(p, req, onDelta)
+    }
+
     override suspend fun generate(req: EngineRequest): String {
         val p = profile() ?: throw EngineException(BlockReason.ERROR, "제공자 프로필 없음")
         val (text, tokens) = callWithUsage(p, req)
@@ -143,6 +148,43 @@ class RemoteApiEngine(private val profile: () -> Profile?) : ReasoningEngine {
             } finally {
                 c.disconnect()
             }
+        }
+
+        /** SSE 한 줄("data: {...}")에서 본문 조각. 추론 글(reasoning)은 넘기지 않는다. 끝("[DONE]")·빈 줄은 null */
+        fun sseDelta(line: String): String? {
+            if (!line.startsWith("data:")) return null
+            val d = line.removePrefix("data:").trim()
+            if (d.isEmpty() || d == "[DONE]") return null
+            return runCatching { JSONObject(d).getJSONArray("choices").getJSONObject(0).optJSONObject("delta")?.optString("content") }
+                .getOrNull()?.takeIf { it.isNotEmpty() && it != "null" }
+        }
+
+        /** stream:true 로 요청해 본문 조각을 나오는 대로 넘긴다. 서버가 흘려 주지 않고 한 번에 주면 그대로 처리 */
+        suspend fun stream(p: Profile, req: EngineRequest, onDelta: (String) -> Unit): String = withContext(Dispatchers.IO) {
+            val c = (URL(p.baseUrl.trimEnd('/') + "/chat/completions").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"; doOutput = true; connectTimeout = 4000; readTimeout = req.timeoutMs.toInt()
+                requestHeaders(p, json = true).forEach { (k, v) -> setRequestProperty(k, v) }
+                setRequestProperty("Accept", "text/event-stream")
+            }
+            coroutineContext.job.invokeOnCompletion { c.disconnect() }
+            try {
+                c.outputStream.use { it.write(body(p, req).put("stream", true).toString().toByteArray()) }
+                val code = c.responseCode
+                if (code == 429) throw EngineException(BlockReason.BUSY, "원격 혼잡(429)")
+                if (code !in 200..299) throw EngineException(BlockReason.ERROR, "HTTP $code " + (c.errorStream?.bufferedReader()?.readText()?.take(200) ?: ""))
+                if (c.contentType?.contains("event-stream") != true) {
+                    val text = parseResponse(c.inputStream.bufferedReader().use { it.readText() })
+                    onDelta(text); return@withContext text
+                }
+                val sb = StringBuilder()
+                c.inputStream.bufferedReader().useLines { lines -> lines.forEach { l -> sseDelta(l)?.let { d -> sb.append(d); onDelta(d) } } }
+                if (sb.isEmpty()) throw EngineException(BlockReason.ERROR, "빈 응답(스트림)")
+                sb.toString()
+            } catch (e: java.net.SocketTimeoutException) {
+                throw EngineException(BlockReason.TIMEOUT, "응답 시간 초과")
+            } catch (e: java.io.IOException) {
+                throw EngineException(BlockReason.ERROR, "연결 실패: ${e.message}")
+            } finally { c.disconnect() }
         }
 
         /** 설정 > 연결 테스트: 응답 속도, 이미지 지원, 도구 호출 성공 여부. */
