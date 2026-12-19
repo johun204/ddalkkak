@@ -56,7 +56,8 @@ object Eval {
                 val steps = log?.steps?.filter { it.engine.isNotEmpty() }.orEmpty()
                 // 판정은 화면의 모든 글자로(제목처럼 누를 수 없는 글자도)
                 val texts = end?.elements?.map { it.label }.orEmpty() + end?.title.orEmpty() + com.johun.fst.screen.ScreenReader.allText(FstAccessibilityService.instance?.rootInActiveWindow)
-                val r = Result(c.id, end != null && pass(c, end.pkg, texts), rep.status, steps.size,
+                // 통과 = 스스로 '완료'라고 끝냈고 + 끝 화면이 맞음. (예전엔 엔진이 죽어 '막힘'으로 끝나도 앱만 열려 있으면 통과로 셌음: 12-18 채점 11개 중 6개)
+                val r = Result(c.id, rep.status == "완료" && end != null && pass(c, end.pkg, texts), rep.status, steps.size,
                     log?.modelCalls ?: 0, ms, steps.sumOf { it.tokens.coerceAtLeast(0) }, rep.result.take(80))
                 results += r
                 Log.i(TAG, "${if (r.pass) "통과" else "실패"} ${c.id} · ${r.status} · 단계 ${r.steps}(모델 ${r.modelCalls}) · ${r.ms / 1000.0}초 · 토큰 ${r.tokens} · ${r.note}")
