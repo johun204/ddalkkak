@@ -396,12 +396,31 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         }
     }
 
-    private suspend fun listenOnce(silenceMs: Long): Voice.Heard? = listenLock.withLock {
+    /**
+     * 한 번 듣기. early 가 있으면 부분 인식 글자가 바로 실행할 만한 말이 되고 0.3초 더 이어지지 않을 때 끝까지 기다리지 않고 받는다
+     * (Skydive 처럼 말을 다 끝내기 전에 시작 — 한국어는 동사가 끝에 와서 "…눌러"면 문장이 끝난 것).
+     * 말이 시작되면 화면을 미리 읽어 둔다.
+     */
+    private suspend fun listenOnce(silenceMs: Long, early: ((String) -> Boolean)? = null): Voice.Heard? = listenLock.withLock {
         svc?.overlay?.listening(true) // 듣는 동안 화면 테두리 빛
         listening.value = true
-        try { voice.listen(silenceMs) { svc?.overlay?.subtitle(it) }.also { svc?.overlay?.subtitle(it.text) } }
-        finally { svc?.overlay?.listening(false); listening.value = false }
+        var pending: Job? = null
+        var first = true
+        try {
+            voice.listen(silenceMs) { part ->
+                svc?.overlay?.subtitle(part)
+                if (first && early != null) { first = false; prefetchScreen() }
+                pending?.cancel()
+                if (early != null && early(part)) pending = scope.launch { delay(300); voice.acceptPartial(part) }
+            }.also { svc?.overlay?.subtitle(it.text) }
+        } finally { pending?.cancel(); svc?.overlay?.listening(false); listening.value = false }
     }
+
+    /** 말하는 동안 미리 읽은 화면(1.5초 안이면 다시 읽지 않음) */
+    @Volatile private var prefetched: Pair<ScreenState, Long>? = null
+    private fun prefetchScreen() { scope.launch { svc?.let { prefetched = it.readScreen(withShot = false) to System.currentTimeMillis() } } }
+    private suspend fun freshScreen(s: FstAccessibilityService): ScreenState =
+        prefetched?.takeIf { System.currentTimeMillis() - it.second < 1500 }?.first?.also { prefetched = null } ?: s.readScreen(withShot = false)
 
     /** 작업 중·확인 대기 중에는 계속 듣는다(말하는 동안은 듣지 않음). */
     private fun startVoiceLoop() {
@@ -452,7 +471,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
             var quiet = 0
             while (live) {
                 if (current != null || voice.speaking || awaitingFollow) { delay(150); continue } // 작업 중엔 작업용 듣기가 받는다
-                val h = listenOnce(7000)
+                val h = listenOnce(7000, early = if (pending == null) LiveMatcher::completeEnough else null)
                 if (!live) break
                 val t = h?.text?.trim().orEmpty()
                 if (t.isEmpty()) { if (pending == null && ++quiet >= 3) break; continue }
@@ -480,7 +499,9 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
             QuickCommand.Cmd.Yes, QuickCommand.Cmd.No, QuickCommand.Cmd.Continue -> return // 물은 게 없으면 무시
             else -> {}
         }
-        val screen = s.readScreen(withShot = false)
+        val screen = freshScreen(s)
+        // 누르지 않고 가리키기: "검색 어디 있어?"
+        LiveMatcher.where(t, screen.elements)?.let { el -> point(s, el, "여기예요: ${el.label.take(20)}"); liveHistory += "말: $t → 가리킴 '${el.label.take(15)}'"; return }
         // 화면 글자로 바로 찾기(모델 없음): "로그인 눌러", "두 번째 거 눌러"
         LiveMatcher.match(t, screen.elements, screen.h)?.let { (a, el) ->
             runQuick(a, screen, el)?.let { return }
@@ -508,6 +529,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         plan.task?.let { liveHistory += "말: $t → 작업 '$it'"; liveTask(it); return }
         var first = true
         for (a in LiveStep.runnable(plan.actions)) {
+            if (a.type == "point") { screen.element(a.mark)?.let { point(s, it, a.text ?: "여기예요") }; first = false; continue }
             val known = if (first) screen else null
             val err = runQuick(a, known, known?.element(a.mark))
             first = false
@@ -517,6 +539,12 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         liveHistory += "말: $t → " + (plan.actions.joinToString(", ") { it.describe() }.ifBlank { "동작 없음" }) + (if (plan.say.isNotBlank()) " / 답: ${plan.say}" else "")
         while (liveHistory.size > 8) liveHistory.removeFirst()
         if (plan.say.isNotBlank()) reply(plan.say)
+    }
+
+    /** 대신 하지 않고 안내: 그 요소를 3초 가리키고 설명을 자막으로 */
+    private fun point(s: FstAccessibilityService, el: UiElement, note: String) {
+        s.overlay.pointing(el.box.cx, el.box.cy, 3000)
+        s.overlay.subtitle(note.take(60))
     }
 
     /** 시험용(adb): 말한 것처럼 라이브 모드 한 번 처리. 걸린 시간을 logcat FST_LIVE 로 */

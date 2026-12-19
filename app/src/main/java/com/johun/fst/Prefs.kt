@@ -85,10 +85,19 @@ class Prefs(ctx: Context) {
         get() = sp.getInt("autoDeleteDays", 30)
         set(v) = sp.edit().putInt("autoDeleteDays", v).apply()
 
-    /** 누르기 전 가리키기 시간(ms). 0 이면 끔. */
-    var pointDelayMs: Int
-        get() = sp.getInt("pointDelay", 600)
-        set(v) = sp.edit().putInt("pointDelay", v).apply()
+    /**
+     * 동작 속도(Skydive 의 Deliberate/Balanced/Fast 처럼 모델 속도와 따로): 0 신중 · 1 보통 · 2 빠름.
+     * 누르기 전 가리키기 시간과 동작 뒤 화면이 자리 잡길 기다리는 시간을 정한다.
+     */
+    var actionSpeed: Int
+        get() = sp.getInt("actionSpeed", 1)
+        set(v) = sp.edit().putInt("actionSpeed", v.coerceIn(0, 2)).apply()
+
+    /** 누르기 전 가리키기 시간(ms) — 동작 속도에서 정해짐 */
+    val pointDelayMs: Int get() = when (actionSpeed) { 0 -> 600; 1 -> 300; else -> 0 }
+
+    /** 동작 뒤 이 시간 동안 화면 변화가 없으면 자리 잡은 것으로 봄 */
+    val settleQuietMs: Long get() = when (actionSpeed) { 0 -> 400L; 1 -> 250L; else -> 150L }
 
     /** 작업 중 작은 창(PiP). 꺼도 꼭 필요할 때(폰 기본 Gemini — FST 창이 보여야 Nano 가 동작, 사용자가 'PiP로 이어가기')는 켠다 */
     var pipEnabled: Boolean

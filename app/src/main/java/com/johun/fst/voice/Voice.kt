@@ -98,6 +98,9 @@ class Voice(private val ctx: Context) {
 
     /** 지금 듣는 중이면 끊는다. recognizer.cancel() 은 콜백을 안 불러 듣기가 끝나지 않으므로 직접 '못 들음'으로 끝낸다 */
     @Volatile private var listening: CompletableDeferred<Heard>? = null
+    /** 부분 인식 글자를 최종으로 받고 듣기를 끝낸다(말이 끝나기 전에 시작) */
+    fun acceptPartial(text: String) { listening?.complete(Heard(text, 0)); recognizer?.cancel() }
+
     fun cancelListening() { recognizer?.cancel(); listening?.complete(Heard(null, 0, SpeechRecognizer.ERROR_CLIENT)) }
 
     fun destroy() {

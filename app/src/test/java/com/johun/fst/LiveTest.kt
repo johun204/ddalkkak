@@ -49,6 +49,22 @@ class LiveTest {
         assertNull(LiveMatcher.match("열 번째 거 눌러", screen, H))
     }
 
+    @Test fun guideAndEarly() {
+        assertEquals(1, LiveMatcher.where("검색 어디 있어?", screen)!!.mark)
+        assertEquals(2, LiveMatcher.where("로그인 버튼 찾아 줘", screen)!!.mark)
+        assertNull(LiveMatcher.where("영상 모음 어디 있어", screen)) // 둘 다 → 애매
+        assertNull(LiveMatcher.where("로그인 눌러", screen))
+        // 말이 끝나기 전에 시작: 동사로 끝난 부분 인식만
+        assertTrue(LiveMatcher.completeEnough("로그인 눌러"))
+        assertTrue(LiveMatcher.completeEnough("뒤로"))
+        assertTrue(LiveMatcher.completeEnough("멈춰"))
+        assertTrue(!LiveMatcher.completeEnough("로그인"))
+        assertTrue(!LiveMatcher.completeEnough("두 번째"))
+        assertTrue(!LiveMatcher.completeEnough("네")) // 네이버… 로 이어질 수 있음
+        assertTrue(!LiveMatcher.completeEnough("카카오톡 열어")) // 앱 열기·입력은 끝까지
+        assertEquals("point", LiveStep.parse("""{"actions":[{"action":"point","mark":2,"text":"여기서 로그인"}],"say":""}""")!!.actions.single().type)
+    }
+
     @Test fun stepParse() {
         val p = LiveStep.parse("""{"actions":[{"action":"tap","mark":3,"confirm":"none"},{"action":"type","text":"안녕","submit":true,"confirm":"send"}],"say":"","task":null}""")!!
         assertEquals(2, p.actions.size); assertNull(p.task); assertEquals("send", p.actions[1].confirm)

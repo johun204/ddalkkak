@@ -43,6 +43,7 @@ data class Action(
         "open_app" -> "앱 열기 ${app.orEmpty()}"
         "notifications" -> "알림창"
         "wait" -> "기다리기"
+        "point" -> "가리키기 ${where()}"
         "ask" -> "질문: ${text.orEmpty()}"
         "done" -> "완료(${status.orEmpty()})"
         else -> type
@@ -57,7 +58,7 @@ data class Action(
         val CONFIRM_KINDS = setOf("none", "send", "money", "delete", "other")
         val TYPES = setOf(
             "tap", "long_press", "swipe", "scroll", "drag", "pinch", "type", "back", "home",
-            "recents", "open_app", "notifications", "wait", "ask", "done",
+            "recents", "open_app", "notifications", "wait", "ask", "done", "point",
         )
     }
 }

@@ -61,6 +61,34 @@ object LiveMatcher {
         return Action(type, mark = el.mark, reason = "말: $utter") to el
     }
 
+    private val WHERE = Regex("^(.+?)\\s*(은|는|이|가)?\\s*(어디\\s*있어|어딨어|어디야|어디에\\s*있어|어디\\s*있지|찾아\\s*줘|찾아줘|보여\\s*줘)\\??$")
+
+    /** "검색 어디 있어?", "로그인 버튼 찾아 줘" → 누르지 않고 가리킬 요소(Skydive 처럼 직접 하지 않고 안내) */
+    fun where(utter: String, els: List<UiElement>): UiElement? {
+        val m = WHERE.matchEntire(utter.trim().trimEnd('.', '!', '?')) ?: return null
+        var target = m.groupValues[1].trim()
+        FILLER.forEach { f -> if (target.endsWith(" $f")) target = target.removeSuffix(f).trim() }
+        val q = norm(target)
+        if (q.length < 2) return null
+        val hits = els.filter { !it.covered && norm(it.label).let { l -> l.isNotEmpty() && (l == q || l.contains(q)) } }
+        return hits.firstOrNull { norm(it.label) == q } ?: hits.singleOrNull()
+    }
+
+    /**
+     * 말이 끝나기 전에 시작해도 되는지(한국어는 동사가 끝에 와서 "…눌러"가 들리면 문장이 끝난 것).
+     * 부분 인식 글자가 바로 실행할 수 있는 말이면 true. 입력 명령은 글이 더 이어질 수 있어 제외.
+     */
+    fun completeEnough(partial: String): Boolean {
+        val s = partial.trim()
+        if (s.length < 2) return false
+        // "…열어"는 "…열어서 …"로 이어지는 일이 많아 끝까지 듣는다
+        VERB.matchEntire(s.trimEnd('.', '!', '?'))?.let { return it.groupValues[4] != "열어" }
+        val q = QuickCommand.parse(s) ?: return false
+        // "네"(→ 네이버…)·"아니"·"계속"은 말이 이어질 수 있어 끝까지 듣는다
+        if (q == QuickCommand.Cmd.Yes || q == QuickCommand.Cmd.No || q == QuickCommand.Cmd.Continue) return false
+        return q !is QuickCommand.Cmd.Do || q.action.type !in setOf("type", "open_app")
+    }
+
     fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
 }
 
@@ -73,7 +101,8 @@ object LiveStep {
 입력: 최근 주고받은 것, 현재 화면(앱, 요소 목록 `[번호] 종류 "글자" (x,y)`), 사용자의 말.
 출력: 다른 말 없이 JSON 하나.
 {"actions":[{"action":"tap","mark":3,"confirm":"none"}],"say":"","task":null}
-- actions: 지금 화면에서 할 동작 0~3개. 종류: tap, long_press, type(text, mark=입력칸, submit=true 면 엔터), scroll(direction=up|down|left|right), back, home, open_app(app), wait. 두 번째 동작부터는 화면이 바뀌므로 mark 를 쓰지 말 것(type·scroll·back 만).
+- 사용자가 '어디 있어', '어떻게 해' 처럼 묻기만 하면 대신 하지 말고 point(mark, text=짧은 설명)로 가리킨다.
+- actions: 지금 화면에서 할 동작 0~3개. 종류: point, tap, long_press, type(text, mark=입력칸, submit=true 면 엔터), scroll(direction=up|down|left|right), back, home, open_app(app), wait. 두 번째 동작부터는 화면이 바뀌므로 mark 를 쓰지 말 것(type·scroll·back 만).
 - confirm: 그 동작이 보내기·결제·삭제처럼 되돌리기 어려우면 send|money|delete|other, 아니면 none.
 - say: 꼭 필요할 때만 아주 짧게(질문에 대한 답, 무엇을 할지 애매할 때 되묻기). 동작만 하면 빈 글.
 - task: 여러 화면을 거쳐야 끝나는 일(예: "엄마한테 카톡으로 곧 간다고 보내기")이면 그 목표 한 줄, 아니면 null. task 가 있으면 actions 는 비운다.
@@ -91,7 +120,7 @@ object LiveStep {
         val acts = j.optJSONArray("actions")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let { o -> ActionParser.parseAction(o.toString()) } } }
             ?: listOfNotNull(ActionParser.parseAction(text)) // 동작 하나만 낸 경우
         val task = j.optString("task").takeIf { !j.isNull("task") && it.isNotBlank() && it != "null" }
-        return Plan(acts.filter { it.type != "done" && it.type != "ask" }.take(3), j.optString("say").trim(), task)
+        return Plan(acts.filter { it.type != "done" && it.type != "ask" }.take(3), j.optString("say").trim().takeIf { it != "null" }.orEmpty(), task)
     }
 
     /** 두 번째 동작부터 번호(mark)를 쓰면 바뀐 화면의 다른 요소를 누를 수 있어 거기서 멈춘다 */

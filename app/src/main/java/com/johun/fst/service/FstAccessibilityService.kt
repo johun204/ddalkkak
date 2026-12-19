@@ -161,7 +161,7 @@ class FstAccessibilityService : AccessibilityService() {
      * 동작 뒤 화면이 자리 잡을 때까지: 다른 앱의 접근성 이벤트가 quietMs 동안 없으면 끝(최소 minMs, 최대 maxMs).
      * 고정 1.5초 대기를 대신한다. 영상처럼 계속 바뀌는 화면은 maxMs 에서 끝난다.
      */
-    suspend fun settle(minMs: Long = 250, quietMs: Long = 300, maxMs: Long = 2000): Long {
+    suspend fun settle(minMs: Long = 200, quietMs: Long = App.get(this).prefs.settleQuietMs, maxMs: Long = 2000): Long {
         val t0 = SystemClock.elapsedRealtime()
         delay(minMs)
         while (true) {

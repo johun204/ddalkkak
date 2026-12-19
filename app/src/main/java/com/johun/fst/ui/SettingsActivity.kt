@@ -157,7 +157,7 @@ private fun Home(app: App, open: (Page) -> Unit, openApps: (Int) -> Unit) {
         item { NavRow("항상 확인할 낱말", "보낼지·결제할지 같은 승인은 AI 가 판단해요. 여기 적은 낱말은 늘 물어봐요 · ${app.prefs.keywords.size}개") { open(Page.KEYWORDS) } }
         item { SectionTitle("사용 편의") }
         item { NavRow("빠르게 다시 실행", if (app.prefs.replayRoutes) "성공했던 작업은 AI 없이 · ${app.routes.all().size}개 저장됨" else "끔") { open(Page.GENERAL) } }
-        item { NavRow("누르기 전 표시", if (app.prefs.pointDelayMs < 50) "끔" else "누를 곳을 ${app.prefs.pointDelayMs / 1000.0}초 보여 준 뒤 눌러요") { open(Page.GENERAL) } }
+        item { NavRow("동작 속도", listOf("신중", "보통", "빠름")[app.prefs.actionSpeed] + " · 누르기 전 표시 ${app.prefs.pointDelayMs / 1000.0}초") { open(Page.GENERAL) } }
         item { NavRow("대화 기록 보관", if (app.prefs.autoDelete) "${app.prefs.autoDeleteDays}일 뒤 자동 삭제" else "지우지 않음") { open(Page.GENERAL) } }
         item { NavRow("기억", "'기억해'라고 한 것과 자주 가는 경로 · ${app.memory.all().size}개") { open(Page.MEMORY) } }
         item { NavRow("권한 점검", "접근성·알림·마이크·배터리") { open(Page.PERMS) } }
@@ -591,7 +591,7 @@ private fun Keywords(app: App) {
 
 @Composable
 private fun General(app: App) {
-    var delay by remember { mutableFloatStateOf(app.prefs.pointDelayMs.toFloat()) }
+    var speed by remember { mutableStateOf(app.prefs.actionSpeed) }
     var auto by remember { mutableStateOf(app.prefs.autoDelete) }
     var days by remember { mutableStateOf(app.prefs.autoDeleteDays.toString()) }
     var replay by remember { mutableStateOf(app.prefs.replayRoutes) }
@@ -622,9 +622,11 @@ private fun General(app: App) {
         Row(verticalAlignment = Alignment.CenterVertically) { Switch(lean, { lean = it; app.prefs.leanImages = it }); Text(" 이미지 아끼기", fontWeight = FontWeight.Bold) }
         Text("화면 글자 정보가 충분하면 스크린샷을 보내지 않아요(빠르고 데이터·토큰 절약). 아이콘뿐인 화면이나 막혔을 때는 보내요.", fontSize = 12.sp)
         HorizontalDivider(Modifier.padding(vertical = 12.dp))
-        Text("누르기 전 가리키기: ${if (delay < 50) "끔" else "${delay.toInt()}ms"}", fontWeight = FontWeight.Bold)
-        Text("누를 위치를 표시하고 이 시간 뒤 터치해요. 그 사이 화면을 만지거나 '멈춰'라고 하면 멈춰요.", fontSize = 12.sp)
-        Slider(delay, { delay = (it / 100).toInt() * 100f; app.prefs.pointDelayMs = delay.toInt() }, valueRange = 0f..2000f)
+        Text("동작 속도", fontWeight = FontWeight.Bold)
+        Text("AI 모델 속도와 따로, 누르고 넘기는 빠르기예요. 신중: 누를 곳을 0.6초 보여 준 뒤 누르고 화면이 충분히 자리 잡길 기다려요. 빠름: 바로 누르고 바로 다음으로. 누르기 전 표시 중에 화면을 만지거나 '멈춰'라고 하면 멈춰요.", fontSize = 12.sp)
+        Row { listOf("신중", "보통", "빠름").forEachIndexed { i, label ->
+            FilterChip(speed == i, { speed = i; app.prefs.actionSpeed = i }, { Text(label) }, Modifier.padding(end = 8.dp))
+        } }
         HorizontalDivider(Modifier.padding(vertical = 12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) { Switch(auto, { auto = it; app.prefs.autoDelete = it }); Text(" 세션 자동 삭제(조작 기록·스크린샷 포함)") }
         OutlinedTextField(days, { days = it.filter(Char::isDigit); days.toIntOrNull()?.let { d -> app.prefs.autoDeleteDays = d.coerceAtLeast(1) } }, label = { Text("보관 일수") }, enabled = auto)
