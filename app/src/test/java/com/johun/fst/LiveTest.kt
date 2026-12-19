@@ -66,7 +66,7 @@ class LiveTest {
     }
 
     @Test fun appTipsFile() {
-        val f = listOf("src/main/assets/app_tips.json", "app/src/main/assets/app_tips.json").map(::java.io.File).first { it.exists() }
+        val f = listOf("src/main/assets/app_tips.json", "app/src/main/assets/app_tips.json").map { java.io.File(it) }.first { it.exists() }
         val j = org.json.JSONObject(f.readText())
         assertTrue(j.getString("com.android.settings").contains("검색"))
         assertTrue(j.length() >= 10)
