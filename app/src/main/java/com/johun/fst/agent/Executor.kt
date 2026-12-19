@@ -1,7 +1,5 @@
 package com.johun.fst.agent
 
-import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
-import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME
 import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
 import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS
 import com.johun.fst.screen.Box
@@ -27,7 +25,7 @@ class Executor(private val svc: FstAccessibilityService) {
                     // 읽은 뒤 화면이 바뀌었으면 누르지 않는다(lusor 의 StaleRefError 생각): 그 요소가 사라졌거나 자리를 옮겼으면 거부
                     if (node != null && el != null && moved(node, el)) return STALE
                     val p = el?.let { Elements.visiblePoint(it.box, s.pip) } ?: return "누를 대상이 없어요"
-                    if (s.pip?.contains(p.first, p.second) == true) return "FST 창 자리라 누르지 않았어요"
+                    if (s.pip?.contains(p.first, p.second) == true) return "Full Self Touch 창 자리라 누르지 않았어요"
                     clearCover(p.first, p.second, s.pkg)?.let { return it }
                     val ok = if (long) svc.longPress(p.first, p.second) else svc.tap(p.first, p.second)
                     if (ok) null else "제스처가 취소됐어요"
@@ -61,8 +59,8 @@ class Executor(private val svc: FstAccessibilityService) {
             }
             // 손가락 방향 → 내용 방향으로 바꿔 민다(손가락 위로 = 아래 내용 = 쇼츠 다음 영상)
             "swipe" -> swipeDir(s, FINGER_TO_CONTENT[a.direction ?: "up"] ?: "down", null)
-            "back" -> if (svc.global(GLOBAL_ACTION_BACK)) null else "뒤로 실패"
-            "home" -> if (svc.global(GLOBAL_ACTION_HOME)) null else "홈 실패"
+            "back" -> if (svc.back()) null else "뒤로 실패"
+            "home" -> if (svc.home()) null else "홈 실패"
             "recents" -> if (svc.global(GLOBAL_ACTION_RECENTS)) null else "최근 앱 실패"
             "notifications" -> if (svc.global(GLOBAL_ACTION_NOTIFICATIONS)) null else "알림창 실패"
             "open_app" -> {
@@ -97,9 +95,9 @@ class Executor(private val svc: FstAccessibilityService) {
         val container = s.elements.filter { it.scrollable && it.box.covers(el.box) }.minByOrNull { it.box.area }
         val forward = pip.cy > s.h / 2 // PiP 가 아래면 내용을 위로 올린다
         val n = container?.let { s.nodes[it.mark] }
-        if (n != null && svc.scrollNode(n, forward)) return "대상이 FST 창에 가려져 스크롤했어요. 다시 확인하세요"
+        if (n != null && svc.scrollNode(n, forward)) return "대상이 Full Self Touch 창에 가려져 스크롤했어요. 다시 확인하세요"
         swipeDir(s, if (forward) "down" else "up", container?.box)
-        return "대상이 FST 창에 가려져 화면을 옮겼어요. 다시 확인하세요"
+        return "대상이 Full Self Touch 창에 가려져 화면을 옮겼어요. 다시 확인하세요"
     }
 
     /**

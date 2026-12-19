@@ -150,36 +150,42 @@ class MainActivity : ComponentActivity() {
 fun fstColors(): ColorScheme {
     val ctx = LocalContext.current
     val dark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    return if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+    // 배경화면 색(보라 등)을 따르지 않고 고정 초록
+    return if (dark) darkColorScheme(primary = Color(0xFF81C784), secondary = Color(0xFFAED581), tertiary = Color(0xFFFFB74D),
+        background = Color(0xFF121412), surface = Color(0xFF121412), surfaceVariant = Color(0xFF2A2E2A), surfaceContainerLowest = Color(0xFF0D0F0D),
+        surfaceContainerLow = Color(0xFF1A1C1A), surfaceContainer = Color(0xFF1E211E), surfaceContainerHigh = Color(0xFF252825), surfaceContainerHighest = Color(0xFF2E322E))
+    else lightColorScheme(primary = Color(0xFF2E7D32), secondary = Color(0xFF558B2F), tertiary = Color(0xFFE65100),
+        background = Color(0xFFF8F9F7), surface = Color(0xFFF8F9F7), surfaceVariant = Color(0xFFE4E8E3), surfaceContainerLowest = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFF2F4F1), surfaceContainer = Color(0xFFECEFEB), surfaceContainerHigh = Color(0xFFE6EAE5), surfaceContainerHighest = Color(0xFFE0E4DF))
 }
 
-private val Purple = Color(0xFF7C4DFF)
-private val Glow = listOf(Color(0xFF7C4DFF), Color(0xFF448AFF), Color(0xFF18FFFF), Color(0xFFFF4081))
+private val Green = Color(0xFF2E7D32)
+private val Glow = listOf(Color(0xFF43A047), Color(0xFF9CCC65), Color(0xFFFFD54F), Color(0xFF66BB6A))
 
-/** 작은 창: 화면 조작 표시와 같은 보라색. 듣는 중이면 테두리 빛이 돈다. */
+/** 작은 창: 화면 조작 표시와 같은 초록색. 듣는 중이면 테두리 빛이 돈다. */
 @Composable
 fun PipView(c: Controller) {
     val t by c.task.collectAsState()
     val hearing by c.listening.collectAsState()
     val turn by rememberInfiniteTransition(label = "glow").animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "turn")
     val shape = RoundedCornerShape(14.dp)
-    Box(Modifier.fillMaxSize().background(Color(0xFF1A1033)).padding(3.dp)
-        .border(if (hearing) 3.dp else 2.dp, if (hearing) rotatingSweep(turn) else Brush.linearGradient(listOf(Purple, Purple)), shape)
-        .clip(shape).background(Color(0xE6311B92)).padding(horizontal = 10.dp, vertical = 8.dp)) {
+    Box(Modifier.fillMaxSize().background(Color(0xFF0F1F14)).padding(3.dp)
+        .border(if (hearing) 3.dp else 2.dp, if (hearing) rotatingSweep(turn) else Brush.linearGradient(listOf(Green, Green)), shape)
+        .clip(shape).background(Color(0xE61B3A24)).padding(horizontal = 10.dp, vertical = 8.dp)) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(if (t != null) Color(0xFF18FFFF) else if (hearing) Color(0xFFFF4081) else Color(0xFF9E9E9E)))
-                Text("  FST", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(if (t != null) Color(0xFF9CCC65) else if (hearing) Color(0xFFE65100) else Color(0xFF9E9E9E)))
+                Text("  Full Self Touch", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 Spacer(Modifier.weight(1f))
-                t?.let { Text("${it.step}단계", color = Color(0xFFD1C4E9), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                t?.let { Text("${it.step}단계", color = Color(0xFFC8E6C9), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
             }
             when {
                 t != null -> {
                     Text(t!!.goal, color = Color.White, fontSize = 12.sp, maxLines = 2, lineHeight = 15.sp)
-                    Text(t!!.last.ifBlank { "화면 보는 중…" }, color = Color(0xFFB39DDB), fontSize = 10.sp, maxLines = 1)
+                    Text(t!!.last.ifBlank { "화면 보는 중…" }, color = Color(0xFFA5D6A7), fontSize = 10.sp, maxLines = 1)
                 }
                 hearing -> Text("듣고 있어요…", color = Color.White, fontSize = 13.sp)
-                else -> Text("대기 중", color = Color(0xFFB39DDB), fontSize = 12.sp)
+                else -> Text("대기 중", color = Color(0xFFA5D6A7), fontSize = 12.sp)
             }
         }
     }
@@ -205,7 +211,7 @@ fun Home(app: App) {
     var open by remember { mutableStateOf<Long?>(null) }
     val fmt = remember { SimpleDateFormat("M/d HH:mm", Locale.KOREA) }
     Scaffold(topBar = {
-        TopAppBar(title = { Text("FST") }, actions = {
+        TopAppBar(title = { Text("Full Self Touch") }, actions = {
             IconButton(onClick = { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) }) { Icon(Icons.Default.Settings, "설정") }
         })
     }) { pad ->
@@ -226,7 +232,7 @@ fun Home(app: App) {
             }
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Button(onClick = { AgentService.start(ctx, mic = true); c.startLive() }, shape = RoundedCornerShape(36.dp),
-                    colors = ButtonDefaults.buttonColors(if (liveOn) Color(0xFFFF4081) else Purple),
+                    colors = ButtonDefaults.buttonColors(if (liveOn) Color(0xFFE65100) else Green),
                     modifier = Modifier.height(72.dp).widthIn(min = 220.dp)) {
                     Text(if (liveOn) (if (hearing) "듣는 중 · 끝내기" else "■  끝내기") else "🎙  말하기", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }

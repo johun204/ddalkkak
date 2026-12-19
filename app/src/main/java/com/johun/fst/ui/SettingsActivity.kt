@@ -129,7 +129,7 @@ private fun Home(app: App, open: (Page) -> Unit) {
             OutlinedTextField(code, { code = it; if (it.isNotEmpty()) app.prefs.unlockCode = it }, label = { Text(if (hadCode && code.isEmpty()) "저장돼 있음 · 바꾸려면 새로 입력" else "잠금 PIN 또는 비밀번호") },
                 singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
         }
-        Nav("측면 버튼으로 부르기", "디지털 어시스턴트 앱을 FST 로 고르면 측면 버튼 길게로 바로 들어요") {
+        Nav("측면 버튼으로 부르기", "디지털 어시스턴트 앱을 Full Self Touch 로 고르면 측면 버튼 길게로 바로 들어요") {
             runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
         }
 

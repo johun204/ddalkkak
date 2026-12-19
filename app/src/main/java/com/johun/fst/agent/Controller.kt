@@ -352,7 +352,7 @@ class Controller(private val app: App) {
             if (err == CANCELLED) return Result("확인 필요", "취소했어요")
             if (done.isEmpty() && err == null) {
                 question?.let { q ->
-                    val a = ask("FST 가 묻습니다", q, listOf("답하기", "멈춤"), input = true)
+                    val a = ask("Full Self Touch 가 묻습니다", q, listOf("답하기", "멈춤"), input = true)
                     if (a.index != 0) return Result("부분 완료", "멈췄어요")
                     t.history += "${t.step}. 질문 \"$q\" → 답: ${a.text.orEmpty()}"
                     continue
@@ -541,7 +541,7 @@ class Controller(private val app: App) {
                     while (app.getSystemService(KeyguardManager::class.java).isKeyguardLocked) delay(500)
                     locked = false
                 }
-                uiForeground -> { s.overlay.banner("FST 화면이 열려 있어 잠시 멈춤"); delay(500) }
+                uiForeground -> { s.overlay.banner("Full Self Touch 화면이 열려 있어 잠시 멈춤"); delay(500) }
                 t.userTouched -> {
                     t.userTouched = false
                     // 손을 뗄 때까지 잠깐 기다린 뒤 화면을 다시 본다. 같은 화면이면 이어가고, 바뀌었으면 '멈출까요?'(5초 뒤 계속)

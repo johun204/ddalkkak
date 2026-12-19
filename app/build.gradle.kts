@@ -19,8 +19,8 @@ android {
         applicationId = "com.johun.fst"
         minSdk = 33
         targetSdk = 36
-        versionCode = 37
-        versionName = "2.6.0"
+        versionCode = 38
+        versionName = "2.6.1"
     }
 
     signingConfigs {

@@ -36,7 +36,7 @@ class App : Application() {
         nano = GeminiNanoEngine { startedActivities > 0 }
         remote = RemoteApiEngine { prefs.server() }
         controller = Controller(this)
-        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CH_RUN, "FST 작업 중", NotificationManager.IMPORTANCE_LOW))
+        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CH_RUN, "Full Self Touch 작업 중", NotificationManager.IMPORTANCE_LOW))
         // v2.6 에서 없앤 기능의 남은 파일(폰 안 모델 1.5GB, 예전 대화 세션·기억·경로)
         listOf("models", "sessions").forEach { File(filesDir, it).deleteRecursively() }
         listOf("memory.json", "routes.json").forEach { File(filesDir, it).delete() }

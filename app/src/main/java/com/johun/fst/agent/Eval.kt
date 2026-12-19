@@ -1,6 +1,5 @@
 package com.johun.fst.agent
 
-import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME
 import android.util.Log
 import com.johun.fst.App
 import com.johun.fst.screen.ScreenReader
@@ -38,7 +37,7 @@ object Eval {
             var ok = 0
             for (c in list) {
                 val svc = FstAccessibilityService.instance ?: return Log.i(TAG, "접근성 서비스 꺼짐 — 중단").let { }
-                svc.global(GLOBAL_ACTION_HOME)
+                svc.home()
                 delay(1500)
                 val t0 = System.currentTimeMillis()
                 val r = withTimeoutOrNull(150_000) { app.controller.runGoal(c.goal) } ?: run { app.controller.stopNow(); delay(1000); Result("막힘", "시간 초과") }

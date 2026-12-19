@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_desc">FST(Full Self Touch)가 채팅·음성 명령에 따라 화면을 읽고 대신 누릅니다. 화면 내용은 설정한 AI 제공자(또는 폰 안 모델)로만 보내집니다.</string>
+    <string name="a11y_desc">Full Self Touch 가 채팅·음성 명령에 따라 화면을 읽고 대신 누릅니다. 화면 내용은 설정한 AI 제공자(또는 폰 안 모델)로만 보내집니다.</string>
 </resources>

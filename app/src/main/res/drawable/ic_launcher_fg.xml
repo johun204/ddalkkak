@@ -8,6 +8,6 @@
     <!-- 터치 물결 -->
     <path android:pathData="M45,52 A7,7 0 1,0 59,52 A7,7 0 1,0 45,52 Z" android:strokeColor="#8CFFFFFF" android:strokeWidth="2.5" />
     <!-- 마우스 커서 -->
-    <path android:fillColor="#FFFFD54F" android:strokeColor="#FF311B92" android:strokeWidth="3" android:strokeLineJoin="round"
+    <path android:fillColor="#FFFFD54F" android:strokeColor="#FF1B5E20" android:strokeWidth="3" android:strokeLineJoin="round"
         android:pathData="M52,52 L52,79 L58.8,72.7 L63.6,82.8 L68.4,80.4 L63.6,70.7 L72.8,70.7 Z" />
 </vector>

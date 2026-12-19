@@ -77,7 +77,7 @@ class Overlay(private val ctx: Context) {
     fun showOperating() = ui {
         if (border == null) {
             border = View(ctx).apply {
-                background = GradientDrawable().apply { setStroke(dp(4), Color.parseColor("#7C4DFF")); cornerRadius = dp(28).toFloat() }
+                background = GradientDrawable().apply { setStroke(dp(4), Color.parseColor("#43A047")); cornerRadius = dp(28).toFloat() }
             }
             wm.addView(border, lp(LP.MATCH_PARENT, LP.MATCH_PARENT, passThrough or LP.FLAG_KEEP_SCREEN_ON))
         }
@@ -92,7 +92,7 @@ class Overlay(private val ctx: Context) {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(14), dp(8), dp(14), dp(8))
-                background = GradientDrawable().apply { setColor(Color.parseColor("#E6311B92")); cornerRadius = dp(18).toFloat() }
+                background = GradientDrawable().apply { setColor(Color.parseColor("#E61B3A24")); cornerRadius = dp(18).toFloat() }
                 addView(tv); addView(stop)
                 // 배너(테두리 상단) 탭 = 즉시 중단. 단 FST 자신의 제스처가 배너에 맞은 것이면 무시
                 setOnClickListener { if (!ownActionRecent()) onStopTap() }
@@ -273,8 +273,8 @@ class Overlay(private val ctx: Context) {
         var pointAt: Triple<Int, Int, Long>? = null // x, y, 끝나는 시각
         private var pointStart = 0L
         private val taps = ArrayDeque<Triple<Int, Int, Long>>()
-        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 5f; color = Color.parseColor("#7C4DFF") }
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#557C4DFF") }
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 5f; color = Color.parseColor("#43A047") }
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#5543A047") }
 
         fun tap(x: Int, y: Int) { taps += Triple(x, y, SystemClock.uptimeMillis() + 600); invalidate() }
         fun point(x: Int, y: Int, ms: Long) { pointStart = SystemClock.uptimeMillis(); pointAt = Triple(x, y, pointStart + ms); invalidate() }
@@ -301,8 +301,8 @@ class Overlay(private val ctx: Context) {
 
 /** 화면 가장자리를 도는 무지개 빛 테두리(듣는 중 표시) */
 private class EdgeGlowView(ctx: Context, private val density: Float) : View(ctx) {
-    private val colors = intArrayOf(Color.parseColor("#7C4DFF"), Color.parseColor("#448AFF"), Color.parseColor("#18FFFF"),
-        Color.parseColor("#FF4081"), Color.parseColor("#7C4DFF"))
+    private val colors = intArrayOf(Color.parseColor("#43A047"), Color.parseColor("#9CCC65"), Color.parseColor("#FFD54F"),
+        Color.parseColor("#66BB6A"), Color.parseColor("#43A047"))
     private val outer = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 14 * density; alpha = 90
         maskFilter = android.graphics.BlurMaskFilter(10 * density, android.graphics.BlurMaskFilter.Blur.NORMAL) }
     private val inner = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4 * density }

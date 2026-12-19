@@ -127,6 +127,20 @@ class FstAccessibilityService : AccessibilityService() {
 
     fun global(a: Int): Boolean { overlay.markOwnAction(2000); return performGlobalAction(a) }
 
+    /*
+     * 홈·뒤로: 삼성 SystemUI 가 등록한 시스템 동작이 끊기면(오래 켜 둔 폰, logcat "canceled PendingIntent for global action")
+     * performGlobalAction 이 false 를 준다(실기기 12-20). 그때 홈은 런처를 직접 열고, 뒤로는 왼쪽 가장자리에서 미는 제스처로.
+     */
+    fun home(): Boolean = global(GLOBAL_ACTION_HOME) || runCatching {
+        startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
+    }.getOrDefault(false)
+
+    suspend fun back(): Boolean {
+        if (global(GLOBAL_ACTION_BACK)) return true
+        val (w, h) = screenSize()
+        return swipe(1, h / 2, w * 2 / 5, h / 2, 250)
+    }
+
     fun setText(n: AccessibilityNodeInfo, text: String): Boolean {
         overlay.markOwnAction(1200)
         n.refresh()
