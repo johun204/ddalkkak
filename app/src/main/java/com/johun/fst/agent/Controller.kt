@@ -504,7 +504,10 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         LiveMatcher.where(t, screen.elements)?.let { el -> point(s, el, "여기예요: ${el.label.take(20)}"); liveHistory += "말: $t → 가리킴 '${el.label.take(15)}'"; return }
         // 화면 글자로 바로 찾기(모델 없음): "로그인 눌러", "두 번째 거 눌러"
         LiveMatcher.match(t, screen.elements, screen.h)?.let { (a, el) ->
-            runQuick(a, screen, el)?.let { return }
+            val err = runQuick(a, screen, el)
+            // 읽은 사이 화면이 바뀌었으면 한 번 다시 읽어 다시 찾는다
+            if (err == Executor.STALE) s.readScreen(withShot = false).let { now -> LiveMatcher.match(t, now.elements, now.h)?.let { (a2, el2) -> runQuick(a2, now, el2) } }
+            if (err != null && err != Executor.STALE) return
             liveHistory += "말: $t → ${a.describe()} '${el.label.take(15)}'"
             return
         }
@@ -521,7 +524,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         val res = try {
             app.router.run(com.johun.fst.engine.Role.SCREEN_STEP, com.johun.fst.screen.Elements.isRich(screen.elements)) { _ ->
                 com.johun.fst.engine.EngineRequest(LiveStep.SYSTEM, listOf(com.johun.fst.engine.ChatMsg("user",
-                    LiveStep.user(liveHistory.toList(), appName(screen.pkg), screen.title, com.johun.fst.screen.Elements.compact(screen.elements, screen.w, screen.h), t))),
+                    LiveStep.user(liveHistory.toList(), appName(screen.pkg), screen.title, com.johun.fst.screen.Elements.compact(screen.elements, screen.w, screen.h), t, AppTips.of(app, screen.pkg)))),
                     emptyList(), maxOutputTokens = 400, timeoutMs = 9_000)
             }
         } finally { busy.value = false }

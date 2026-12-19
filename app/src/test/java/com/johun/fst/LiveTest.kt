@@ -65,6 +65,13 @@ class LiveTest {
         assertEquals("point", LiveStep.parse("""{"actions":[{"action":"point","mark":2,"text":"여기서 로그인"}],"say":""}""")!!.actions.single().type)
     }
 
+    @Test fun appTipsFile() {
+        val f = listOf("src/main/assets/app_tips.json", "app/src/main/assets/app_tips.json").map(::java.io.File).first { it.exists() }
+        val j = org.json.JSONObject(f.readText())
+        assertTrue(j.getString("com.android.settings").contains("검색"))
+        assertTrue(j.length() >= 10)
+    }
+
     @Test fun stepParse() {
         val p = LiveStep.parse("""{"actions":[{"action":"tap","mark":3,"confirm":"none"},{"action":"type","text":"안녕","submit":true,"confirm":"send"}],"say":"","task":null}""")!!
         assertEquals(2, p.actions.size); assertNull(p.task); assertEquals("send", p.actions[1].confirm)

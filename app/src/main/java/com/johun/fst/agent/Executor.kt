@@ -24,6 +24,8 @@ class Executor(private val svc: FstAccessibilityService) {
                 if (el != null && el.covered) {
                     if (node != null && svc.clickNode(node, long)) null else uncover(s, el)
                 } else {
+                    // 읽은 뒤 화면이 바뀌었으면 누르지 않는다(lusor 의 StaleRefError 생각): 그 요소가 사라졌거나 자리를 옮겼으면 거부
+                    if (node != null && el != null && moved(node, el)) return STALE
                     val p = el?.let { Elements.visiblePoint(it.box, s.pip) } ?: point ?: return "누를 대상이 없어요"
                     if (s.pip?.contains(p.first, p.second) == true) return "FST 창 자리라 누르지 않았어요"
                     clearCover(p.first, p.second, s.pkg)?.let { return it }
@@ -145,7 +147,15 @@ class Executor(private val svc: FstAccessibilityService) {
         return if (ok) null else "스와이프 실패"
     }
 
+    /** 노드를 다시 읽어 사라졌거나(갱신 실패·안 보임) 24px 넘게 옮겼으면 true */
+    private fun moved(n: android.view.accessibility.AccessibilityNodeInfo, el: UiElement): Boolean {
+        if (!n.refresh() || !n.isVisibleToUser) return true
+        val r = android.graphics.Rect().also(n::getBoundsInScreen)
+        return kotlin.math.abs(r.centerX() - el.box.cx) > 24 || kotlin.math.abs(r.centerY() - el.box.cy) > 24
+    }
+
     companion object {
+        const val STALE = "화면이 바뀌어 누르지 않았어요. 다시 보세요"
         /** "조금 더": 보통 스크롤(영역의 1/2)보다 짧게 */
         const val SMALL = 0.28f
         const val END_SWIPES = 6

@@ -424,6 +424,7 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             if (task.facts.isNotBlank()) append("알려진 사실: ${task.facts}\n")
             if (task.constraints.isNotBlank()) append("제약: ${task.constraints}\n")
             if (routes.isNotBlank()) append("참고 경로(전에 성공):\n$routes\n")
+            AppTips.of(app, s.pkg).takeIf { it.isNotEmpty() }?.let { append("[앱 요령] $it\n") }
             if (task.amendments.isNotEmpty()) append("[사용자 수정 지시 — 가장 최근 것이 우선]\n" + task.amendments.joinToString("\n") { "- $it" } + "\n")
             append("[지난 단계]\n").append(if (hist.isEmpty()) "(없음)" else hist.joinToString("\n")).append('\n')
             append("[현재 화면] 단계 ${task.step} · ${where(s)} (${s.pkg ?: "?"})\n")
