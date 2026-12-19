@@ -146,7 +146,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         if (app.prefs.aiMode != com.johun.fst.Prefs.MODE_GEMINI || app.startedActivities > 0) return
         app.startActivity(android.content.Intent(app, com.johun.fst.ui.MainActivity::class.java)
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(com.johun.fst.ui.MainActivity.EXTRA_PIP, true))
-        repeat(20) { if (app.startedActivities > 0) return; delay(100) }
+        repeat(20) { if (app.startedActivities > 0) { delay(800); return } ; delay(100) } // 작은 창으로 바뀌어 보일 때까지(바로 부르면 아직 '백그라운드'로 막힘, 실기기)
     }
 
     private fun runMain(t: String) {

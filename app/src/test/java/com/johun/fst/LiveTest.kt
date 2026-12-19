@@ -33,6 +33,12 @@ class LiveTest {
         assertEquals(4, LiveMatcher.match("고양이 영상 눌러", screen, H)!!.first.mark) // 앞부분 일치
     }
 
+    @Test fun firstWord() {
+        val samsung = listOf(el(1, "연결 Wi-Fi • 블루투스 • SIM 관리", 0, 300, 1000, 400), el(2, "연결된 기기 Quick Share • Android Auto", 0, 420, 1000, 520))
+        assertEquals(1, LiveMatcher.match("연결 눌러", samsung, H)!!.first.mark)
+        assertEquals(2, LiveMatcher.match("연결된 기기 눌러", samsung, H)!!.first.mark)
+    }
+
     @Test fun ambiguousGoesToModel() {
         assertNull(LiveMatcher.match("영상 모음 눌러", screen, H)) // 둘 다 부분 일치 → 애매
         assertNull(LiveMatcher.match("저장 눌러", screen, H)) // 없음

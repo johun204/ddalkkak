@@ -44,11 +44,14 @@ object LiveMatcher {
         val scored = visible.mapNotNull { e ->
             val l = norm(e.label)
             if (l.isEmpty()) return@mapNotNull null
+            val raw = e.label.trim()
             val score = when {
-                l == q -> 3
+                l == q -> 6
                 verb == "열어" -> 0 // 앱 이름과 헷갈리지 않게 '열어'는 정확히 같을 때만
-                l.startsWith(q) -> 2
-                q.length >= 2 && l.contains(q) -> 1
+                // 첫 낱말이 똑같음: 삼성 설정 '연결 Wi-Fi • 블루투스…' 는 '연결'이고 '연결된 기기'는 아님(실기기)
+                raw.length > target.length && raw.startsWith(target, true) && !raw[target.length].isLetterOrDigit() -> 5
+                l.startsWith(q) -> 4
+                q.length >= 2 && l.contains(q) -> 2
                 else -> 0
             }
             if (score > 0) e to score else null
@@ -56,7 +59,7 @@ object LiveMatcher {
         val best = scored.maxOfOrNull { it.second } ?: return null
         val top = scored.filter { it.second == best }.map { it.first }
         // 같은 점수가 여럿이면 정확히 같은 글자일 때만 위쪽 것, 부분 일치가 여럿이면 애매 → 모델로
-        if (top.size > 1 && best < 3) return null
+        if (top.size > 1 && best < 6) return null
         val el = top.minBy { it.box.t }
         return Action(type, mark = el.mark, reason = "말: $utter") to el
     }
