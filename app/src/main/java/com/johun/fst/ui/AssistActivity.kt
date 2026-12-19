@@ -12,6 +12,8 @@ import com.johun.fst.service.AgentService
  * 앞에 보이는 활동에서 불러야 마이크 포그라운드 서비스를 올릴 수 있어 투명 활동으로 받고 곧바로 닫는다.
  */
 class AssistActivity : Activity() {
+    companion object { const val EXTRA_TALK = "talk" }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = App.get(this)
@@ -20,7 +22,7 @@ class AssistActivity : Activity() {
             startActivity(android.content.Intent(this, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         } else {
             AgentService.start(this, mic = true)
-            app.controller.startLive()
+            if (intent.getBooleanExtra(EXTRA_TALK, false)) app.controller.talk() else app.controller.startLive()
         }
         finish()
         overridePendingTransition(0, 0)

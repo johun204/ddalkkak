@@ -30,8 +30,8 @@ object Guardrails {
     /**
      * 승인이 필요한지 판단.
      * 1) 앱 코드 규칙(AI 가 못 바꿈): 손대지 않을 앱, 비밀번호 칸, 사용자가 적은 낱말, 권한 창, 확인받을 앱.
-     * 2) 그 밖의 승인 여부는 AI 판정(a.confirm)만으로 정한다(버튼 낱말 규칙은 쓰지 않음, 사용자 결정 2026-12-18).
-     *    판정이 없으면(즉시 명령·판정 빠짐) 승인 없이 진행하고, 화면 에이전트가 조작 기록에 남긴다.
+     * 2) AI 가 판정한 동작(a.confirm 있음)은 AI 판정만으로 정한다(버튼 낱말로 뒤집지 않음, 사용자 결정 2026-12-18).
+     *    AI 를 거치지 않은 동작(라이브 화면 글자 찾기·즉시 명령·판정 빠짐)은 보내기·결제·삭제처럼 보이면 확인받는다(사용자 결정 2026-12-19).
      * 3) 화면에 AI 의 승인 판단을 조종하려는 글이 있으면 AI 의 '불필요'를 믿지 않고 누르기·보내기 전에 확인한다(보안 장치).
      * @param pkg 지금 화면의 앱  @param appPkg open_app 이 열려는 앱  @param screenTexts 화면 글자(조종 문구 검사용)
      */
@@ -52,11 +52,12 @@ object Guardrails {
         }
         val ai = a.confirm
         if (ai != null && ai != "none") return Verdict.Confirm(kindOf(ai), a.confirmWhy.ifBlank { aiReason(ai) })
+        if (ai == null) keywordHit(a, target)?.let { return it }
         if (presses && looksInjected(screenTexts)) return Verdict.Confirm(Kind.INJECTION, "화면에 AI 에게 하는 지시처럼 보이는 글이 있어 직접 확인받아요")
         return Verdict.Ok
     }
 
-    /** 기본 낱말 규칙 — 판단에는 쓰지 않고, AI 가 이것과 다르게 본 경우를 조작 기록에 남기는 데만 쓴다 */
+    /** 기본 낱말 규칙 — AI 판정이 없는 동작의 확인, 그리고 AI 가 이것과 다르게 본 경우를 조작 기록에 남기는 데 쓴다 */
     fun keywordHit(a: Action, target: UiElement?): Verdict.Confirm? {
         if (a.type !in setOf("tap", "long_press")) return null
         val label = target?.label.orEmpty()

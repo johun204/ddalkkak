@@ -312,7 +312,7 @@ action 종류: tap, long_press, swipe, scroll(direction=보고 싶은 내용 쪽
             // AI 판정이 빠졌거나, 예전 낱말 규칙과 다르게 본 경우는 조작 기록에 남겨 나중에 확인할 수 있게
             val judgeNote = when {
                 verdict != Guardrails.Verdict.Ok || action.type !in setOf("tap", "long_press", "type") -> ""
-                action.confirm == null && routed != null -> " · AI 승인 판정 없음(진행함)"
+                action.confirm == null && routed != null -> " · AI 승인 판정 없음(낱말 규칙상 확인 대상 아님 → 진행)"
                 action.confirm == "none" && Guardrails.keywordHit(action, el) != null -> " · 낱말 규칙으론 확인 대상이지만 AI 가 승인 불필요로 판정"
                 else -> ""
             }

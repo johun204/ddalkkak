@@ -37,14 +37,6 @@ class AgentService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { App.get(this).controller.stopNow(); return START_STICKY }
-        if (intent?.action == ACTION_SAY) {
-            // 알림에서 바로 입력한 명령 → 글 명령 입력(메인 에이전트)으로
-            androidx.core.app.RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_TEXT)?.toString()?.trim()
-                ?.takeIf { it.isNotEmpty() }?.let { App.get(this).controller.submit(it) }
-            // 다시 올려야 입력칸의 '보내는 중' 표시가 사라진다
-            runCatching { getSystemService(android.app.NotificationManager::class.java).notify(App.NOTI_RUN, notification()) }
-            return START_STICKY
-        }
         val n = notification()
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && intent?.getBooleanExtra(EXTRA_MIC, false) == true
         val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or (if (mic) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
@@ -55,14 +47,12 @@ class AgentService : Service() {
     private fun notification(): android.app.Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, AgentService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
-        // 직접 답장처럼 알림에서 바로 명령 입력(RemoteInput 은 MUTABLE 이어야 함 — 이 앱의 내보내지 않은 서비스만 대상)
-        val say = PendingIntent.getService(this, 2, Intent(this, AgentService::class.java).setAction(ACTION_SAY),
-            PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val input = androidx.core.app.RemoteInput.Builder(KEY_TEXT).setLabel("예: 유튜브에서 고양이 검색해 줘").build()
-        val sayAction = NotificationCompat.Action.Builder(0, "명령 입력", say).addRemoteInput(input).setAllowGeneratedReplies(false).build()
+        // 알림의 '말하기': 투명 활동으로 열어 마이크를 쓸 수 있게(작업 중이면 멈추지 않고 고쳐 말하기를 듣는다)
+        val talk = PendingIntent.getActivity(this, 2, Intent(this, com.johun.fst.ui.AssistActivity::class.java)
+            .putExtra(com.johun.fst.ui.AssistActivity.EXTRA_TALK, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return NotificationCompat.Builder(this, App.CH_RUN).setSmallIcon(R.drawable.ic_fst)
-            .setContentTitle("FST 작업 중").setContentText("알림에서 바로 명령을 넣거나 멈출 수 있어요")
-            .setContentIntent(open).addAction(sayAction).addAction(0, "멈춤", stop).setOngoing(true).build()
+            .setContentTitle("FST 작업 중").setContentText("'말하기'로 말을 보태거나 '멈춤'으로 멈춰요")
+            .setContentIntent(open).addAction(0, "말하기", talk).addAction(0, "멈춤", stop).setOngoing(true).build()
     }
 
     override fun onDestroy() {
@@ -74,8 +64,6 @@ class AgentService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.johun.fst.STOP"
-        const val ACTION_SAY = "com.johun.fst.SAY"
-        private const val KEY_TEXT = "text"
         const val EXTRA_MIC = "mic"
         /** 앞에 보이는 화면(활동·타일)에서 불러야 마이크 유형으로 올라간다. */
         fun start(c: Context, mic: Boolean) = runCatching { c.startForegroundService(Intent(c, AgentService::class.java).putExtra(EXTRA_MIC, mic)) }

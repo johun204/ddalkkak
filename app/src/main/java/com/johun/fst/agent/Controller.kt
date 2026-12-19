@@ -275,6 +275,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         finally {
             runCatching { wake.release() }
             if (!voiceMode.value) com.johun.fst.service.AgentService.stop(app)
+            else if (!live) scope.launch { endVoice() } // 알림 '말하기'로 작업 중에만 듣던 것 → 작업이 끝나면 듣기·알림도 끝
             current = null
             task.value = null
             s.overlay.hideOperating()
@@ -448,6 +449,18 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
                 runCatching { liveTurn(t, h!!.sttMs) }.onFailure { if (it is CancellationException) throw it; reply("못 했어요: ${it.message}") }
             }
             if (live) { reply("마칠게요", quiet = true); endVoice() }
+        }
+    }
+
+    /**
+     * 알림의 '말하기': 듣고 있으면 그대로, 작업 중이면 멈추지 않고 고쳐 말하기를 듣고(작업 듣기),
+     * 아무것도 안 하고 있으면 라이브 모드를 켠다.
+     */
+    fun talk() {
+        when {
+            live -> svc?.overlay?.banner("듣고 있어요 · 말씀하세요")
+            current != null -> { voiceMode.value = true; startVoiceLoop() }
+            else -> startLive()
         }
     }
 
