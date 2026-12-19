@@ -16,7 +16,7 @@ import kotlinx.coroutines.delay
 class Executor(private val svc: FstAccessibilityService) {
 
     /** 실패하면 이유, 성공하면 null. password 는 모델을 거치지 않은 값(AI 입력). */
-    suspend fun exec(a: Action, s: ScreenState, el: UiElement?, point: Pair<Int, Int>?, password: String? = null): String? {
+    suspend fun exec(a: Action, s: ScreenState, el: UiElement?, password: String? = null): String? {
         val node = el?.let { s.nodes[it.mark] }
         return when (a.type) {
             "tap", "long_press" -> {
@@ -26,7 +26,7 @@ class Executor(private val svc: FstAccessibilityService) {
                 } else {
                     // 읽은 뒤 화면이 바뀌었으면 누르지 않는다(lusor 의 StaleRefError 생각): 그 요소가 사라졌거나 자리를 옮겼으면 거부
                     if (node != null && el != null && moved(node, el)) return STALE
-                    val p = el?.let { Elements.visiblePoint(it.box, s.pip) } ?: point ?: return "누를 대상이 없어요"
+                    val p = el?.let { Elements.visiblePoint(it.box, s.pip) } ?: return "누를 대상이 없어요"
                     if (s.pip?.contains(p.first, p.second) == true) return "FST 창 자리라 누르지 않았어요"
                     clearCover(p.first, p.second, s.pkg)?.let { return it }
                     val ok = if (long) svc.longPress(p.first, p.second) else svc.tap(p.first, p.second)
@@ -59,21 +59,8 @@ class Executor(private val svc: FstAccessibilityService) {
                 if (swipeDir(s, dir, scrollEl?.box) == null) null
                 else scrollEl?.let { s.nodes[it.mark] }?.takeIf { svc.scrollNode(it, forward) }?.let { null } ?: "스크롤하지 못했어요"
             }
-            "swipe" -> {
-                if (a.x != null && a.y != null && a.x2 != null && a.y2 != null) {
-                    val (x1, y1) = Elements.toPixel(a.x, a.y, s.w, s.h); val (x2, y2) = Elements.toPixel(a.x2, a.y2, s.w, s.h)
-                    if (svc.swipe(x1, y1, x2, y2)) null else "스와이프 실패"
-                } else swipeDir(s, a.direction ?: "up", null)
-            }
-            "drag" -> {
-                val (x1, y1) = el?.let { it.box.cx to it.box.cy } ?: point ?: return "끌 대상이 없어요"
-                val (x2, y2) = if (a.x2 != null && a.y2 != null) Elements.toPixel(a.x2, a.y2, s.w, s.h) else return "놓을 위치가 없어요"
-                if (svc.drag(x1, y1, x2, y2)) null else "끌기 실패"
-            }
-            "pinch" -> {
-                val (cx, cy) = el?.let { it.box.cx to it.box.cy } ?: point ?: (s.w / 2 to s.h / 2)
-                if (svc.pinch(cx, cy, a.direction != "in")) null else "핀치 실패"
-            }
+            // 손가락 방향 → 내용 방향으로 바꿔 민다(손가락 위로 = 아래 내용 = 쇼츠 다음 영상)
+            "swipe" -> swipeDir(s, FINGER_TO_CONTENT[a.direction ?: "up"] ?: "down", null)
             "back" -> if (svc.global(GLOBAL_ACTION_BACK)) null else "뒤로 실패"
             "home" -> if (svc.global(GLOBAL_ACTION_HOME)) null else "홈 실패"
             "recents" -> if (svc.global(GLOBAL_ACTION_RECENTS)) null else "최근 앱 실패"
@@ -155,6 +142,7 @@ class Executor(private val svc: FstAccessibilityService) {
     }
 
     companion object {
+        val FINGER_TO_CONTENT = mapOf("up" to "down", "down" to "up", "left" to "right", "right" to "left")
         const val STALE = "화면이 바뀌어 누르지 않았어요. 다시 보세요"
         /** "조금 더": 보통 스크롤(영역의 1/2)보다 짧게 */
         const val SMALL = 0.28f
@@ -167,6 +155,6 @@ class Executor(private val svc: FstAccessibilityService) {
         val words = listOf("닫기", "나중에", "다음에", "건너뛰기", "취소", "오늘 하루 보지 않기", "오늘 그만 보기", "close", "skip", "not now", "later", "✕", "×", "x")
         val el = s.elements.firstOrNull { e -> e.clickable && !e.covered && words.any { w -> e.label.trim().equals(w, true) || e.label.contains(w) && w.length >= 2 } }
             ?: return false
-        return exec(Action("tap", mark = el.mark), s, el, null) == null
+        return exec(Action("tap", mark = el.mark), s, el) == null
     }
 }

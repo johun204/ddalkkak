@@ -26,18 +26,6 @@ class ElementsTest {
         assertFalse(lines.first().contains("가".repeat(41)))
     }
 
-    @Test fun snapSmallestContaining() {
-        val big = el(1, Box(0, 0, 1000, 1000)); val small = el(2, Box(100, 100, 300, 300))
-        assertEquals(2, Elements.snap(listOf(big, small), 150, 150)!!.mark)
-    }
-
-    @Test fun snapNearestWithinRange() {
-        val a = el(1, Box(100, 100, 200, 200))
-        assertEquals(1, Elements.snap(listOf(a), 230, 150)!!.mark)
-        assertNull(Elements.snap(listOf(a), 600, 600))
-        assertNull(Elements.snap(listOf(el(3, Box(0, 0, 10, 10), click = false)), 5, 5))
-    }
-
     @Test fun visiblePointAvoidsPip() {
         val box = Box(0, 1000, 1080, 1400)
         val pip = Box(600, 900, 1080, 1500)

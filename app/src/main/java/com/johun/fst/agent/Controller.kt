@@ -2,11 +2,20 @@ package com.johun.fst.agent
 
 import android.app.KeyguardManager
 import android.graphics.Bitmap
-import com.johun.fst.screen.ScreenState
-import com.johun.fst.screen.UiElement
+import android.util.Log
 import com.johun.fst.App
-import com.johun.fst.Msg
+import com.johun.fst.Entry
+import com.johun.fst.Prefs
+import com.johun.fst.engine.EngineException
+import com.johun.fst.engine.EngineRequest
+import com.johun.fst.engine.call
+import com.johun.fst.screen.Elements
+import com.johun.fst.screen.ScreenState
+import com.johun.fst.screen.SetOfMark
+import com.johun.fst.screen.UiElement
+import com.johun.fst.service.AgentService
 import com.johun.fst.service.FstAccessibilityService
+import com.johun.fst.service.Unlocker
 import com.johun.fst.voice.Voice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -14,563 +23,436 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentLinkedQueue
+
+/** 말 하나를 끝까지 하는 동안의 상태. 사용자가 끼어든 말은 mailbox 로 들어와 다음 단계에 반영된다. */
+class Turn(val goal: String, val startedAt: Long) {
+    val mailbox = ConcurrentLinkedQueue<String>()
+    val amendments = mutableListOf<String>()
+    val events = ConcurrentLinkedQueue<String>()
+    val history = mutableListOf<String>()
+    @Volatile var userTouched = false
+    @Volatile var lastTouch = ""
+    @Volatile var step = 0
+    @Volatile var lastPkg: String? = null
+    @Volatile var lastTitle = ""
+    var modelCalls = 0
+    var firstActionMs: Long? = null
+}
+
+data class Result(val status: String, val text: String, val steps: Int = 0, val modelCalls: Int = 0)
+
+/** 작업 중 사용자 터치: 같은 앱·같은 창 제목이면 화면에 별 변화가 없던 것 → 묻지 않고 이어감. */
+object TouchPolicy {
+    fun resumeWithoutAsking(beforePkg: String?, beforeTitle: String, afterPkg: String?, afterTitle: String) =
+        beforePkg != null && beforePkg == afterPkg && beforeTitle.trim() == afterTitle.trim()
+}
 
 /**
- * 대화·음성·화면 작업·끼어들기·확인을 묶는 중심. 프로세스에 하나(App 이 들고 있음).
- * - "멈춰/그만"·배너 탭은 모델 없이 즉시 중단
- * - 작업 중 말은 메인이 받아 방향 수정(우편함) 또는 바로 답
+ * FST 의 중심. 듣기 → 말 하나 처리(즉시 명령 → 화면 글자 찾기 → 모델 줄 명령 반복) → 실행 → 다시 듣기.
+ * 프로세스에 하나(App 이 들고 있음).
  */
-class Controller(private val app: App) : AgentUi, MainAgent.Host {
+class Controller(private val app: App) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val voice by lazy { Voice(app) }
-    private val main = MainAgent(app, this)
-    private val screenAgent = ScreenAgent(app, this)
 
-    data class TaskUi(val goal: String, val step: Int, val last: String, val engine: String, val note: String?)
-    data class PromptUi(val title: String, val body: String, val buttons: List<String>, val input: Boolean, val password: Boolean, val image: Bitmap? = null)
+    data class TaskUi(val goal: String, val step: Int, val last: String, val engine: String)
+    data class PromptUi(val title: String, val body: String, val buttons: List<String>, val input: Boolean, val password: Boolean, val focus: Boolean = false)
+    data class Answer(val index: Int, val text: String?)
 
     val task = MutableStateFlow<TaskUi?>(null)
     val prompt = MutableStateFlow<PromptUi?>(null)
-    val busy = MutableStateFlow(false)
-    val voiceMode = MutableStateFlow(false)
-    /** 지금 음성을 듣는 중(PiP 테두리 빛) */
     val listening = MutableStateFlow(false)
-    /** 라이브 모드(화면을 보며 말하면 바로바로 실행) 켜짐 */
     val liveOn = MutableStateFlow(false)
-    @Volatile private var live = false
-    private var liveJob: Job? = null
-    /** 라이브 모드 최근 주고받은 것(모델에 짧게 넘김) */
-    private val liveHistory = ArrayDeque<String>()
-    /** 라이브 모드 바로 전 동작(“다시”용)과 그때 대상 글자 */
-    @Volatile private var lastLive: Pair<Action, String?>? = null
-    private val REPEAT = Regex("^(다시|다시 해|다시 해줘|한 ?번 더|또|또 해|again|once more)$", RegexOption.IGNORE_CASE)
-    /** 화면 작업 시작 → 대화 화면을 PiP 로 */
+    /** 화면 작업 시작 → FST 화면을 비켜 준다(Gemini 면 작은 창, 아니면 뒤로) */
     val pipRequest = MutableSharedFlow<Boolean>(extraBufferCapacity = 4)
 
-    /** FST 대화 화면이 전체 화면으로 앞에 있음(PiP 아님) → 화면 작업은 기다린다 */
+    /** FST 화면이 전체 화면으로 앞에 있음(작은 창 아님) → 화면 작업은 기다린다 */
     @Volatile var uiForeground = false
     @Volatile var locked = false
 
-    @Volatile private var current: ScreenTask? = null
-    private var taskJob: Job? = null
-    private var mainJob: Job? = null
-    @Volatile private var pending: CompletableDeferred<AgentUi.Answer>? = null
-    private var pendingResume: Pair<String, String>? = null
-    private var voiceLoop: Job? = null
+    @Volatile private var live = false
+    private var liveJob: Job? = null
+    @Volatile private var turn: Turn? = null
+    private var turnJob: Job? = null
+    @Volatile private var pending: CompletableDeferred<Answer>? = null
+    private var speakJob: Job? = null
     private val listenLock = Mutex()
-    private var lastSttMs: Long? = null
-    private var lastRequestAt = 0L
     /** "번호 보여줘"로 띄운 화면과 만료 시각(20초) */
     @Volatile private var shownMarks: Pair<ScreenState, Long>? = null
-    /** 마지막 즉시 스크롤(방향·시각). 15초 안의 "조금 더"를 같은 방향으로. 다른 명령·멈춤이면 지운다. */
+    /** 마지막 즉시 스크롤(15초 안의 "조금 더"용) */
     @Volatile private var lastScroll: QuickCommand.LastScroll? = null
+    /** 바로 전 동작("다시"용)과 그때 대상 글자 */
+    @Volatile private var lastAct: Pair<Action, String?>? = null
+    @Volatile private var prefetched: Pair<ScreenState, Long>? = null
 
     private val svc get() = FstAccessibilityService.instance
+    private val gemini get() = app.prefs.aiMode == Prefs.MODE_GEMINI
+    private val engine get() = if (gemini) app.nano else app.remote
 
-    // ---------------- 입력 ----------------
+    // ---------------- 듣기 ----------------
 
-    fun submit(text: String, fromVoice: Boolean = false, sttMs: Long? = null) {
-        val t = text.trim()
-        if (t.isEmpty()) return
-        lastRequestAt = System.currentTimeMillis() - (sttMs ?: 0)
-        lastSttMs = sttMs
-        val cmd = QuickCommand.parse(t, lastScroll, System.currentTimeMillis())
-        lastScroll = null // 스크롤이면 실행 뒤 다시 기록
-        val p = pending
-        if (p != null) {
-            val pr = prompt.value
-            if (pr?.password == true) { // 비밀번호는 대화로 받지 않는다(기록에 남지 않게)
-                if (cmd == QuickCommand.Cmd.Stop) stopNow() else reply("비밀번호는 화면에 뜬 가려진 칸에 입력해 주세요")
-                return
+    /** 측면 버튼·타일·앱의 '말하기': 듣기 시작(이미 듣고 있으면 끝, 작업 중이면 멈춤). */
+    fun startLive(stopTask: Boolean = true) {
+        if (turn != null && stopTask) { stopNow(); return }
+        if (live) { endVoice(); return }
+        live = true; liveOn.value = true
+        svc?.overlay?.onStopTap = { stopNow() }
+        svc?.overlay?.showVoiceBanner("말씀하세요 · 끝내려면 '끝'")
+        scope.launch { if (gemini) app.nano.warm() else app.prefs.server()?.let { runCatching { com.johun.fst.engine.RemoteApiEngine.listModels(it) } } }
+        if (uiForeground) pipRequest.tryEmit(true)
+        liveJob = scope.launch {
+            var quiet = 0
+            while (live) {
+                if (voice.speaking) { delay(150); continue }
+                val h = listenOnce(7000, early = if (pending == null && turn == null) LiveMatcher::completeEnough else null)
+                if (!live) break
+                val t = h?.text?.trim().orEmpty()
+                if (t.isEmpty()) { if (pending == null && turn == null && ++quiet >= 3) break; continue }
+                quiet = 0
+                handle(t, h!!.sttMs)
             }
-            app.store.add(Msg("user", t, voice = fromVoice))
-            answerFromText(p, t, cmd, pr)
-            return
+            if (live) endVoice()
         }
-        app.store.add(Msg("user", t, voice = fromVoice))
-        when (cmd) {
-            QuickCommand.Cmd.Stop -> { stopNow(); return }
-            QuickCommand.Cmd.ShowMarks -> { scope.launch { showMarks() }; return }
-            QuickCommand.Cmd.HideMarks -> { svc?.overlay?.hideMarkLabels(); shownMarks = null; reply("번호를 숨겼어요"); return }
-            is QuickCommand.Cmd.TapMark -> {
-                if (current != null) { amend("사용자 지시: ${cmd.mark}번 요소를 ${if (cmd.long) "길게 " else ""}누르기"); reply("작업에 반영할게요"); return }
-                scope.launch { tapMark(cmd.mark, cmd.long) }
-                return
-            }
-            QuickCommand.Cmd.NothingMore -> if (voiceMode.value) { reply("알겠어요."); endVoice(); return }
-            QuickCommand.Cmd.Continue -> pendingResume?.let { (goal, facts) ->
-                pendingResume = null
-                runMain("계속해 줘. 막혔던 작업 \"$goal\" 을 지금 화면부터 이어서 해 줘. (알려진 사실: $facts / 사용자가 직접 조작함)")
-                return
-            }
-            is QuickCommand.Cmd.Do -> {
-                if (current != null) { amend("사용자 즉시 명령: $t"); reply("작업에 반영할게요"); return }
-                scope.launch { runQuick(cmd.action) }
-                return
-            }
-            else -> {}
-        }
-        // 앱과 할 일이 분명한 화면 명령 → 대화 모델을 거치지 않고 바로 화면 작업(첫 호출 하나 절약)
-        if (current == null && QuickCommand.directScreenApp(t)?.let { svc?.resolveApp(it) } != null) {
-            mainJob?.cancel()
-            mainJob = scope.launch {
-                busy.value = true
-                val r = try { operateScreen(t, app.memory.promptBlock(), "") } finally { busy.value = false }
-                reply(if (r.status == "완료") r.result.ifBlank { "했어요" } else "${r.status}: ${r.result}")
-            }
-            return
-        }
-        if (current != null) { // 작업 중 끼어든 말: 방향 수정 또는 상관없는 질문
-            scope.launch {
-                ensureVisibleForNano()
-                val r = runCatching { main.turn(t, sideTurn = true).text }.getOrElse { "답하지 못했어요: ${it.message}" }
-                reply(r)
-            }
-            return
-        }
-        runMain(t)
+    }
+
+    /** 알림의 '말하기': 듣고 있으면 그대로, 아니면 듣기 시작(작업 중이어도 멈추지 않고 고쳐 말하기를 받는다). */
+    fun talk() {
+        if (live) svc?.overlay?.banner("듣고 있어요 · 말씀하세요")
+        else startLive(stopTask = false)
     }
 
     /**
-     * 폰 기본 Gemini 방식: Gemini Nano 는 FST 창(대화 화면·PiP)이 보일 때만 동작(폴드8 실측) →
-     * 보이는 창이 없으면 대화 화면을 PiP 로 띄운다.
-     */
-    private suspend fun ensureVisibleForNano() {
-        if (app.prefs.aiMode != com.johun.fst.Prefs.MODE_GEMINI || app.startedActivities > 0) return
-        app.startActivity(android.content.Intent(app, com.johun.fst.ui.MainActivity::class.java)
-            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(com.johun.fst.ui.MainActivity.EXTRA_PIP, true))
-        repeat(20) { if (app.startedActivities > 0) { delay(800); return } ; delay(100) } // 작은 창으로 바뀌어 보일 때까지(바로 부르면 아직 '백그라운드'로 막힘, 실기기)
-    }
-
-    private fun runMain(t: String) {
-        mainJob?.cancel()
-        mainJob = scope.launch {
-            ensureVisibleForNano()
-            busy.value = true
-            val r = try {
-                main.turn(t, sideTurn = false).also { it.blockedTwice?.let { b -> pendingResume = b } }.text
-            } catch (e: CancellationException) { throw e } catch (e: Exception) { "오류가 났어요: ${e.message}" }
-            finally { busy.value = false }
-            reply(r)
-        }
-    }
-
-    private fun answerFromText(p: CompletableDeferred<AgentUi.Answer>, t: String, cmd: QuickCommand.Cmd?, pr: PromptUi?) {
-        val buttons = pr?.buttons.orEmpty()
-        val idx = buttons.indexOfFirst { t.contains(it.replace(" ", "").take(2)) }
-        when {
-            cmd == QuickCommand.Cmd.Stop -> { p.complete(AgentUi.Answer(buttons.lastIndex, null)); stopNow() }
-            pr?.input == true -> p.complete(AgentUi.Answer(0, t))
-            idx >= 0 -> p.complete(AgentUi.Answer(idx, null))
-            cmd == QuickCommand.Cmd.Yes || cmd == QuickCommand.Cmd.Continue -> p.complete(AgentUi.Answer(0, null))
-            cmd == QuickCommand.Cmd.No -> p.complete(AgentUi.Answer(buttons.lastIndex, null))
-            else -> reply("버튼을 누르거나 '네' / '아니'로 답해 주세요")
-        }
-    }
-
-    fun answerPrompt(index: Int, text: String? = null) { pending?.complete(AgentUi.Answer(index, text)) }
-
-    /** 음성(라이브) 모드에서 말하기 — 멈춤이면 함께 끊는다 */
-    private var speakJob: kotlinx.coroutines.Job? = null
-
-    /** quiet = 라이브 모드에서 소리 내지 않고 자막만(바로 한 동작의 '했어요'는 말하지 않아 다음 말을 바로 받는다) */
-    private fun reply(text: String, quiet: Boolean = false) {
-        app.store.add(Msg("assistant", text))
-        if (voiceMode.value) { svc?.overlay?.subtitle(text.take(80)); if (!quiet) speakJob = scope.launch { voice.speak(text) } }
-    }
-
-    /** "번호 보여줘": 화면 에이전트와 같은 번호를 20초 동안 띄운다(스크린샷에는 안 들어감). */
-    private suspend fun showMarks() {
-        val s = svc ?: return reply("접근성 서비스가 꺼져 있어요")
-        val screen = s.readScreen(withShot = true)
-        val items = screen.elements.filter { !it.covered }.map { it.mark to it.box }
-        if (items.isEmpty()) return reply("누를 수 있는 요소를 찾지 못했어요")
-        shownMarks = screen to System.currentTimeMillis() + MARKS_MS
-        s.overlay.showMarkLabels(items, MARKS_MS)
-        reply("번호 ${items.size}개를 20초 동안 보여 드려요. '2번 눌러'처럼 말해 주세요.")
-    }
-
-    /** "N번 눌러": 모델 호출 없이 바로 누른다. 확인 규칙은 그대로. */
-    private suspend fun tapMark(n: Int, long: Boolean) {
-        val s = svc ?: return reply("접근성 서비스가 꺼져 있어요")
-        val (screen, until) = shownMarks ?: return reply("먼저 '번호 보여줘'라고 말해 주세요")
-        if (System.currentTimeMillis() > until) { shownMarks = null; return reply("번호 표시 시간이 지났어요. 다시 '번호 보여줘'라고 해 주세요") }
-        val el = screen.element(n)?.takeIf { !it.covered } ?: return reply("${n}번 요소가 없어요")
-        s.overlay.hideMarkLabels()
-        shownMarks = null
-        runQuick(Action(if (long) "long_press" else "tap", mark = n), screen, el)
-    }
-
-    /** 즉시 명령: LLM 없이 실행. 확인 규칙은 그대로. */
-    /** 즉시 실행(모델 없이·라이브 모드). 실패·취소면 그 이유(말해 줌), 성공이면 null */
-    private suspend fun runQuick(a: Action, known: ScreenState? = null, knownEl: UiElement? = null): String? {
-        fun fail(m: String): String { reply(m); return m }
-        val s = svc ?: return fail("접근성 서비스가 꺼져 있어요")
-        val screen = known ?: s.readScreen(withShot = false)
-        val el = knownEl ?: screen.element(a.mark) ?: if (a.type == "type") screen.elements.firstOrNull { it.editable && !it.covered } else null
-        val appPkg = if (a.type == "open_app") s.resolveApp(a.app.orEmpty())?.first else null
-        when (val v = Guardrails.check(a, el, screen.pkg, appPkg, app.prefs.rules(), screen.elements.map { it.label })) {
-            is Guardrails.Verdict.Blocked -> return fail(v.reason)
-            Guardrails.Verdict.Password -> return fail("비밀번호 칸이라 바로 입력하지 않아요")
-            is Guardrails.Verdict.Confirm -> {
-                val (body, img) = Previews.confirmCard(a, el, screen, v.reason, "")
-                val send = v.kind == Guardrails.Kind.SEND
-                if (ask(if (send) "보낼까요?" else "진행할까요?", body, listOf(if (send) "보내기" else "진행", "취소"), image = img).index != 0) return fail("취소했어요")
-            }
-            Guardrails.Verdict.Ok -> {}
-        }
-        val t0 = System.currentTimeMillis()
-        val err = Executor(s).exec(a, screen, el, null)
-        if (err == null && a.type == "scroll") lastScroll = QuickCommand.LastScroll(a.direction ?: "down", System.currentTimeMillis())
-        reply(err ?: "${a.describe()} 했어요 (${System.currentTimeMillis() - t0}ms)", quiet = err == null)
-        return err
-    }
-
-    // ---------------- 화면 작업 ----------------
-
-    override fun taskGoal() = current?.goal
-
-    override fun amend(instruction: String): Boolean {
-        val t = current ?: return false
-        t.mailbox.add(instruction)
-        return true
-    }
-
-    override suspend fun operateScreen(goal: String, facts: String, constraints: String): Report = operateScreen(goal, facts, constraints, true)
-
-    /** allowReplay=false 면 저장된 경로를 쓰지 않고 모델로만(자동 채점에서 모델 실력 재기) */
-    suspend fun operateScreen(goal: String, facts: String, constraints: String, allowReplay: Boolean): Report {
-        if (current != null) return Report("막힘", "이미 다른 화면 작업이 진행 중이에요")
-        val s = svc ?: return Report("막힘", "접근성 서비스가 꺼져 있어요")
-        ensureVisibleForNano()
-        val log = app.store.startTask(goal)
-        log.sttMs = lastSttMs
-        val t = ScreenTask(goal, facts, constraints, lastRequestAt.takeIf { it > 0 } ?: System.currentTimeMillis(), log, allowReplay)
-        current = t
-        app.store.add(Msg("assistant", "화면 작업 시작: $goal", taskId = log.id))
-        s.overlay.onStopTap = { stopNow() }
-        s.overlay.onUserTouch = { info -> t.lastTouch = info; t.userTouched = true }
-        // 작업 중에는 화면이 꺼지거나 잠기지 않게(끝나거나 멈추면 finally 에서 해제)
-        @Suppress("DEPRECATION")
-        val wake = app.getSystemService(android.os.PowerManager::class.java)
-            .newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "fst:task")
-            .apply { setReferenceCounted(false); acquire(30 * 60_000L) }
-        // 상단바 알림은 작업 중에만. 음성 모드면 마이크용으로 이미 올라가 있다(다시 부르면 마이크 유형이 빠질 수 있어 건드리지 않음)
-        if (!voiceMode.value) com.johun.fst.service.AgentService.start(app, mic = false)
-        s.overlay.showOperating()
-        progress(t)
-        pipRequest.tryEmit(true)
-        if (voiceMode.value) startVoiceLoop()
-        val job = scope.async { screenAgent.run(t) }
-        taskJob = job
-        val rep = try { job.await() } catch (e: CancellationException) { Report("부분 완료", "사용자가 멈췄어요") }
-        catch (e: Exception) { Report("막힘", "오류: ${e.message}") }
-        finally {
-            runCatching { wake.release() }
-            if (!voiceMode.value) com.johun.fst.service.AgentService.stop(app)
-            else if (!live) scope.launch { endVoice() } // 알림 '말하기'로 작업 중에만 듣던 것 → 작업이 끝나면 듣기·알림도 끝
-            current = null
-            task.value = null
-            s.overlay.hideOperating()
-            s.overlay.dismissPrompt()
-        }
-        app.store.finishTask(log, rep.status, rep.result)
-        return rep
-    }
-
-    /** 모델 없이 즉시 중단(1초 이내). */
-    fun stopNow() {
-        android.util.Log.w("FST", "stopNow 호출", Throwable("호출 위치"))
-        val wasRunning = current != null || mainJob?.isActive == true
-        lastScroll = null
-        pending?.complete(AgentUi.Answer(-1, null))
-        taskJob?.cancel()
-        mainJob?.cancel()
-        voice.stopSpeaking()
-        // 멈춤(화면 버튼·진행 표시·알림·"멈춰")은 음성 듣기도 끝낸다. 예전엔 "멈췄어요" 뒤 "더 할 일 있으세요?"로 다시 듣기 시작했다
-        endVoice()
-        svc?.overlay?.let { it.hideOperating(); it.dismissPrompt() }
-        current = null
-        task.value = null
-        if (wasRunning) reply("멈췄어요.")
-    }
-
-    override suspend fun confirm(title: String, body: String, yes: String) = ask(title, body, listOf(yes, "취소")).index == 0
-
-    override suspend fun ask(title: String, body: String, buttons: List<String>, password: Boolean, input: Boolean, image: Bitmap?): AgentUi.Answer =
-        askTimed(title, body, buttons, password, input, image, 0, 0)
-
-    /** timeoutMs 안에 답이 없으면 defaultIndex 로 답한 것으로 본다(0 이면 끝까지 기다림). */
-    private suspend fun askTimed(title: String, body: String, buttons: List<String>, password: Boolean = false, input: Boolean = false,
-                                 image: Bitmap? = null, timeoutMs: Long, defaultIndex: Int): AgentUi.Answer {
-        val d = CompletableDeferred<AgentUi.Answer>()
-        pending = d
-        prompt.value = PromptUi(title, body, buttons, input, password, image)
-        app.store.add(Msg("assistant", "$title\n$body"))
-        svc?.overlay?.prompt(title, body, buttons, password, input, image) { i, v -> d.complete(AgentUi.Answer(i, v)) }
-        if (voiceMode.value && !password) scope.launch { voice.speak("$title. ${body.take(200)}"); startVoiceLoop() }
-        return try {
-            if (timeoutMs > 0) kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { d.await() } ?: AgentUi.Answer(defaultIndex, null)
-            else d.await()
-        } finally {
-            pending = null
-            prompt.value = null
-            svc?.overlay?.dismissPrompt()
-        }
-    }
-
-    override suspend fun awaitResumable(task: ScreenTask): Boolean {
-        while (true) {
-            // 접근성 서비스가 잠깐 끊긴 경우(다른 접근성 도구·uiautomator 등) 10초까지 다시 붙기를 기다린다
-            val s = svc ?: run {
-                repeat(20) { delay(500); if (svc != null) return@run svc }
-                null
-            } ?: return false
-            when {
-                locked || app.getSystemService(KeyguardManager::class.java).isKeyguardLocked -> {
-                    if (!locked) locked = true
-                    if (app.prefs.unlockEnabled) {
-                        s.overlay.banner("화면 잠금을 푸는 중")
-                        val err = com.johun.fst.service.Unlocker.unlock(s, app.prefs.unlockCode.ifEmpty { null })
-                        if (err == null) { locked = false; task.events += "화면이 잠겨 있어 잠금을 풀고 이어감"; continue }
-                        s.overlay.banner("잠금을 풀지 못했어요: $err · 직접 풀어 주시면 이어갈게요")
-                    } else s.overlay.banner("잠금을 풀어 주시면 이어갈게요")
-                    app.notifyLocked()
-                    while (app.getSystemService(KeyguardManager::class.java).isKeyguardLocked) delay(500)
-                    locked = false
-                    app.clearLockedNotice()
-                }
-                uiForeground -> { s.overlay.banner("FST 화면이 열려 있어 잠시 멈춤 · PiP 로 돌아가면 이어가요"); delay(500) }
-                task.userTouched -> {
-                    task.userTouched = false
-                    // 손을 뗄 때까지 잠깐 기다린 뒤 화면을 다시 본다.
-                    // 같은 앱·같은 화면이면 묻지 않고 이어감. 바뀌었으면 '멈출까요?'를 묻고 5초 안에 답이 없으면 계속.
-                    delay(1500)
-                    if (task.userTouched) continue
-                    val now = s.readScreen(withShot = false)
-                    if (TouchPolicy.resumeWithoutAsking(task.lastPkg, task.lastTitle, now.pkg, now.title)) {
-                        task.events += "사용자 터치(${task.lastTouch}), 화면 그대로 → 이어감"
-                        continue
-                    }
-                    val a = askTimed("화면을 만지셨어요", "멈출까요? 5초 안에 답이 없으면 지금 화면부터 계속해요.", listOf("멈춤", "계속"), timeoutMs = 5_000, defaultIndex = 1)
-                    if (a.index == 0 || a.index < 0) return false
-                    task.events += "사용자 터치(${task.lastTouch}) 뒤 화면 바뀜 → 계속(또는 5초 무응답) — 지금 화면부터 이어감"
-                }
-                else -> return true
-            }
-        }
-    }
-
-    override fun progress(task: ScreenTask) {
-        this.task.value = TaskUi(task.goal, task.step, task.lastAction, task.engineNote, null)
-        svc?.overlay?.banner("${task.goal.take(30)} · ${task.step}단계" + (if (task.engineNote.isNotBlank()) " · ${task.engineNote}" else ""))
-    }
-
-    override fun pointDelayMs() = app.prefs.pointDelayMs
-
-    fun onScreenOff() { if (current != null) locked = true }
-    fun onUnlocked() { locked = false }
-
-    // ---------------- 음성 ----------------
-
-    /**
-     * 한 번 듣기. early 가 있으면 부분 인식 글자가 바로 실행할 만한 말이 되고 0.3초 더 이어지지 않을 때 끝까지 기다리지 않고 받는다
-     * (Skydive 처럼 말을 다 끝내기 전에 시작 — 한국어는 동사가 끝에 와서 "…눌러"면 문장이 끝난 것).
-     * 말이 시작되면 화면을 미리 읽어 둔다.
+     * 한 번 듣기. early 가 있으면 부분 인식 글자가 바로 실행할 만한 말이 되고 0.3초 더 이어지지 않으면 끝까지 기다리지 않는다
+     * (말을 다 끝내기 전에 시작). 말이 시작되면 화면을 미리 읽어 둔다.
      */
     private suspend fun listenOnce(silenceMs: Long, early: ((String) -> Boolean)? = null): Voice.Heard? = listenLock.withLock {
-        svc?.overlay?.listening(true) // 듣는 동안 화면 테두리 빛
+        svc?.overlay?.listening(true)
         listening.value = true
-        var pending: Job? = null
+        var accept: Job? = null
         var first = true
         try {
             voice.listen(silenceMs) { part ->
                 svc?.overlay?.subtitle(part)
-                if (first && early != null) { first = false; prefetchScreen() }
-                pending?.cancel()
-                if (early != null && early(part)) pending = scope.launch { delay(300); voice.acceptPartial(part) }
+                if (first) { first = false; scope.launch { svc?.let { prefetched = it.readScreen(withShot = false) to System.currentTimeMillis() } } }
+                accept?.cancel()
+                if (early != null && early(part)) accept = scope.launch { delay(300); voice.acceptPartial(part) }
             }.also { svc?.overlay?.subtitle(it.text) }
-        } finally { pending?.cancel(); svc?.overlay?.listening(false); listening.value = false }
+        } finally { accept?.cancel(); svc?.overlay?.listening(false); listening.value = false }
     }
 
-    /** 말하는 동안 미리 읽은 화면(1.5초 안이면 다시 읽지 않음) */
-    @Volatile private var prefetched: Pair<ScreenState, Long>? = null
-    private fun prefetchScreen() { scope.launch { svc?.let { prefetched = it.readScreen(withShot = false) to System.currentTimeMillis() } } }
     private suspend fun freshScreen(s: FstAccessibilityService): ScreenState =
         prefetched?.takeIf { System.currentTimeMillis() - it.second < 1500 }?.first?.also { prefetched = null } ?: s.readScreen(withShot = false)
 
-    /** 작업 중·확인 대기 중에는 계속 듣는다(말하는 동안은 듣지 않음). */
-    private fun startVoiceLoop() {
-        if (voiceLoop?.isActive == true) return
-        voiceLoop = scope.launch {
-            while (voiceMode.value && (current != null || pending != null)) {
-                if (voice.speaking) { delay(200); continue }
-                val h = listenOnce(8000)
-                if (!voiceMode.value) break
-                h?.text?.takeIf { it.isNotBlank() }?.let { submit(it, fromVoice = true, sttMs = h.sttMs) }
-            }
-        }
-    }
+    /** 들은 말(또는 시험용 adb 글) 하나 처리. */
+    fun hear(text: String) { scope.launch { handle(text.trim(), 0) } }
 
-    companion object { const val MARKS_MS = 20_000L }
-
-    // ---------------- 라이브 모드 ----------------
-
-    /**
-     * 라이브 모드: 계속 들으면서 말 하나마다 지금 화면에서 바로 실행. 다시 부르거나 "끝"·"멈춰"·20초 조용하면 끝.
-     * 작업 중에 부르면 그 작업을 멈춘다(끼어들기).
-     */
-    fun startLive() {
-        if (current != null) { stopNow(); return }
-        if (live) { endVoice(); return }
-        live = true; liveOn.value = true; voiceMode.value = true
-        liveHistory.clear()
-        app.store.newSession()
-        svc?.overlay?.onStopTap = { stopNow() } // 작업 전에도 배너 '멈춤'이 먹게(예전엔 작업이 시작될 때만 연결됨)
-        svc?.overlay?.showVoiceBanner("말씀하세요 · 끝내려면 '끝'")
-        // 첫 말을 빠르게: 서버는 연결(TLS)을 미리 열고, Gemini 는 미리 깨운다
-        scope.launch {
-            if (app.prefs.aiMode == com.johun.fst.Prefs.MODE_GEMINI) app.nano.warm()
-            else app.prefs.screenProfile()?.let { com.johun.fst.engine.RemoteApiEngine.warm(it) }
-        }
-        if (uiForeground) pipRequest.tryEmit(true) // 앱의 '말하기'로 시작했으면 조작할 화면이 보이게 비켜 준다(PiP 꺼짐이면 뒤로 숨음)
-        liveJob = scope.launch {
-            var quiet = 0
-            while (live) {
-                if (current != null || voice.speaking) { delay(150); continue } // 작업 중엔 작업용 듣기가 받는다
-                val h = listenOnce(7000, early = if (pending == null) LiveMatcher::completeEnough else null)
-                if (!live) break
-                val t = h?.text?.trim().orEmpty()
-                if (t.isEmpty()) { if (pending == null && ++quiet >= 3) break; continue }
-                quiet = 0
-                if (pending != null) { submit(t, fromVoice = true, sttMs = h!!.sttMs); continue } // 확인 카드에 말로 답
-                runCatching { liveTurn(t, h!!.sttMs) }.onFailure { if (it is CancellationException) throw it; reply("못 했어요: ${it.message}") }
-            }
-            if (live) { reply("마칠게요", quiet = true); endVoice() }
-        }
-    }
-
-    /**
-     * 알림의 '말하기': 듣고 있으면 그대로, 작업 중이면 멈추지 않고 고쳐 말하기를 듣고(작업 듣기),
-     * 아무것도 안 하고 있으면 라이브 모드를 켠다.
-     */
-    fun talk() {
-        when {
-            live -> svc?.overlay?.banner("듣고 있어요 · 말씀하세요")
-            current != null -> { voiceMode.value = true; startVoiceLoop() }
-            else -> startLive()
-        }
-    }
-
-    /** 말 하나 처리: 즉시 명령 → 화면 글자로 찾기 → (분명한 앱 작업) 화면 에이전트 → 모델 한 번 */
-    private suspend fun liveTurn(t: String, sttMs: Long) {
-        lastRequestAt = System.currentTimeMillis() - sttMs
-        app.store.add(Msg("user", t, voice = true))
-        val s = svc ?: return reply("접근성 서비스가 꺼져 있어요")
-        s.overlay.banner("“$t”")
-        // 잠금 화면에서 불렀으면(측면 버튼) 잠금부터: '잠겨 있어도 작업'이 켜져 있으면 풀고, 아니면 부탁
-        if (app.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
-            if (!app.prefs.unlockEnabled) return reply("잠금을 풀어 주시면 할게요")
-            com.johun.fst.service.Unlocker.unlock(s, app.prefs.unlockCode.ifEmpty { null })?.let { return reply("잠금을 풀지 못했어요: $it") }
-        }
+    private suspend fun handle(t: String, sttMs: Long) {
+        if (t.isEmpty()) return
+        val start = System.currentTimeMillis() - sttMs
+        pending?.let { p -> answer(p, t); return }
         val cmd = QuickCommand.parse(t, lastScroll, System.currentTimeMillis())
+        turn?.let { running ->
+            if (cmd == QuickCommand.Cmd.Stop) stopNow() else { running.mailbox += t; say("반영할게요", quiet = true) }
+            return
+        }
         lastScroll = null
         when (cmd) {
-            QuickCommand.Cmd.Stop, QuickCommand.Cmd.NothingMore -> { reply("마칠게요", quiet = true); endVoice(); return }
-            QuickCommand.Cmd.ShowMarks -> { showMarks(); return }
-            QuickCommand.Cmd.HideMarks -> { s.overlay.hideMarkLabels(); shownMarks = null; return }
-            is QuickCommand.Cmd.TapMark -> { tapMark(cmd.mark, cmd.long); return }
-            QuickCommand.Cmd.Yes, QuickCommand.Cmd.No, QuickCommand.Cmd.Continue -> return // 물은 게 없으면 무시
+            QuickCommand.Cmd.Stop, QuickCommand.Cmd.NothingMore -> { if (live) endVoice(); return }
+            QuickCommand.Cmd.Yes, QuickCommand.Cmd.No, QuickCommand.Cmd.Continue -> return
             else -> {}
         }
+        val s = svc ?: return say("접근성 서비스가 꺼져 있어요")
+        s.overlay.banner("“$t”")
+        if (!unlockIfNeeded(s)) return
         val screen = freshScreen(s)
-        // "다시"·"한 번 더": 바로 전 동작을 지금 화면에서 다시(번호였으면 같은 글자의 요소로)
-        if (REPEAT.matches(t.trim().trimEnd('.', '!'))) {
-            val (a, label) = lastLive ?: return reply("다시 할 동작이 없어요", quiet = true)
-            val el = label?.let { l -> screen.elements.firstOrNull { it.label == l && !it.covered } }
-            if (a.mark != null && el == null) return reply("아까 누른 '${label.orEmpty().take(15)}'이 지금 화면에 없어요")
-            runQuick(if (el != null) a.copy(mark = el.mark) else a, screen, el)
-            return
+        // 모델 없이 바로 할 수 있는 말
+        val quick: Pair<Action, UiElement?>? = when {
+            cmd == QuickCommand.Cmd.ShowMarks -> { showMarks(s); return }
+            cmd == QuickCommand.Cmd.HideMarks -> { s.overlay.hideMarkLabels(); shownMarks = null; return }
+            cmd is QuickCommand.Cmd.TapMark -> {
+                val (shown, until) = shownMarks?.takeIf { System.currentTimeMillis() < it.second } ?: return say("먼저 '번호 보여줘'라고 말해 주세요")
+                val el = shown.element(cmd.mark) ?: return say("${cmd.mark}번이 없어요")
+                s.overlay.hideMarkLabels(); shownMarks = null
+                return quickAct(t, start, Action(if (cmd.long) "long_press" else "tap", mark = cmd.mark), shown, el)
+            }
+            REPEAT.matches(t.trimEnd('.', '!')) -> {
+                val (a, label) = lastAct ?: return say("다시 할 동작이 없어요")
+                val el = label?.let { l -> screen.elements.firstOrNull { it.label == l && !it.covered } }
+                if (a.mark != null && el == null) return say("아까 누른 '${label.orEmpty().take(15)}'이 지금 화면에 없어요")
+                (if (el != null) a.copy(mark = el.mark) else a) to el
+            }
+            else -> LiveMatcher.where(t, screen.elements)?.let { el -> point(s, el, "여기예요: ${el.label.take(20)}"); return }
+                ?: LiveMatcher.match(t, screen.elements, screen.h)
+                // 확실한 하나가 없으면 후보를 테두리로 보여 주며 고른다
+                ?: LiveMatcher.candidates(t, screen.elements)?.let { (type, list) ->
+                    val el = pickTarget(s, screen, list.first(), list.drop(1)) ?: return
+                    Action(type, mark = el.mark) to el
+                }
+                ?: (cmd as? QuickCommand.Cmd.Do)?.action?.let { it to screen.element(it.mark) }
         }
-        // 누르지 않고 가리키기: "검색 어디 있어?"
-        LiveMatcher.where(t, screen.elements)?.let { el -> point(s, el, "여기예요: ${el.label.take(20)}"); liveHistory += "말: $t → 가리킴 '${el.label.take(15)}'"; return }
-        // 화면 글자로 바로 찾기(모델 없음): "로그인 눌러", "두 번째 거 눌러"
-        LiveMatcher.match(t, screen.elements, screen.h)?.let { (a, el) ->
-            val err = runQuick(a, screen, el)
-            // 읽은 사이 화면이 바뀌었으면 한 번 다시 읽어 다시 찾는다
-            if (err == Executor.STALE) s.readScreen(withShot = false).let { now -> LiveMatcher.match(t, now.elements, now.h)?.let { (a2, el2) -> runQuick(a2, now, el2) } }
-            if (err != null && err != Executor.STALE) return
-            lastLive = a to el.label
-            liveHistory += "말: $t → ${a.describe()} '${el.label.take(15)}'"
-            return
+        if (quick != null) return quickAct(t, start, quick.first, screen, quick.second)
+        turnJob = scope.launch {
+            val r = runGoal(t, start, screen)
+            if (r.status != "완료" || r.text.isNotBlank()) say(if (r.status == "완료") r.text.take(80) else "${r.status}: ${r.text.take(60)}")
         }
-        if (cmd is QuickCommand.Cmd.Do) {
-            val err = runQuick(cmd.action, screen)
-            if (err == null && cmd.action.type == "scroll") lastScroll = QuickCommand.LastScroll(cmd.action.direction ?: "down", System.currentTimeMillis())
-            liveHistory += "말: $t → ${cmd.action.describe()}"
-            return
+    }
+
+    private suspend fun quickAct(said: String, start: Long, a: Action, screen: ScreenState, el: UiElement?) {
+        val s = svc ?: return
+        var err = act(s, a, screen, el, null)
+        if (err == Executor.STALE) { // 읽은 사이 화면이 바뀜 → 다시 읽어 한 번 더 찾기
+            val now = s.readScreen(withShot = false)
+            err = LiveMatcher.match(said, now.elements, now.h)?.let { (a2, el2) -> act(s, a2, now, el2, null) } ?: err
         }
-        if (QuickCommand.directScreenApp(t)?.let { s.resolveApp(it) } != null) { liveTask(t); return }
-        // 모델 한 번(글만): 한 줄에 명령 하나로 받아, 줄이 끝나는 대로 바로 실행(Freefall 처럼 — 답 전체를 기다리지 않음)
-        ensureVisibleForNano()
-        busy.value = true
-        val lines = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
-        val splitter = LiveLines.Splitter { lines.trySend(it) }
-        var firstLineAt = 0L
-        var firstActAt = 0L
-        var said = ""
-        var task: String? = null
-        val did = mutableListOf<String>()
-        val runner = scope.async {
-            var stop = false
-            for (l in lines) {
-                if (firstLineAt == 0L) firstLineAt = System.currentTimeMillis()
-                if (stop || task != null) continue
-                when (val c = LiveLines.parse(l) ?: continue) {
-                    is LiveLines.Cmd.Task -> task = c.goal
-                    is LiveLines.Cmd.Say -> said = (said + " " + c.text).trim()
-                    is LiveLines.Cmd.Act -> {
-                        val a = c.action
-                        if (a.type == "point") { screen.element(a.mark)?.let { point(s, it, a.text ?: "여기예요") }; continue }
-                        if (did.isNotEmpty()) s.settle(maxMs = 1200)
-                        // 번호는 처음 읽은 화면 기준(바뀌었으면 실행기가 거부), 번호 없는 동작은 지금 화면으로
-                        val known = if (did.isEmpty() || a.mark != null) screen else null
-                        val el = known?.element(a.mark)
-                        val err = runQuick(a, known, el)
-                        if (firstActAt == 0L) firstActAt = System.currentTimeMillis()
-                        did += a.describe() + (el?.label?.takeIf { it.isNotBlank() }?.let { " '${it.take(15)}'" } ?: "")
-                        if (err == null) lastLive = a to el?.label else stop = true
+        if (err == null) {
+            lastAct = a to el?.label
+            if (a.type == "scroll") lastScroll = QuickCommand.LastScroll(a.direction ?: "down", System.currentTimeMillis())
+        } else say(err)
+        val ms = System.currentTimeMillis() - start
+        app.store.add(Entry(said = said, result = err ?: "했어요", steps = listOf(a.describe() + (el?.label?.takeIf { it.isNotBlank() }?.let { " '${it.take(20)}'" } ?: "")), ms = ms))
+        Log.i("FST_LIVE", "'$said' 모델 없이 ${ms}ms · ${a.describe()} · ${err ?: "성공"}")
+    }
+
+    // ---------------- 목표 하나(모델 줄 명령 반복) ----------------
+
+    /**
+     * 말 하나를 끝까지: 매 단계 화면을 읽고 모델이 줄 명령(1~3줄)을 쓰면 줄이 끝나는 대로 실행.
+     * done 이면 끝, 아니면 바뀐 화면으로 다시. 한도(25단계)는 계획이 아니라 안전장치 — 다 쓰면 더 할지 묻는다.
+     */
+    suspend fun runGoal(goal: String, start: Long = System.currentTimeMillis(), firstScreen: ScreenState? = null): Result {
+        if (turn != null) return Result("막힘", "이미 다른 일을 하고 있어요")
+        val s0 = svc ?: return Result("막힘", "접근성 서비스가 꺼져 있어요")
+        val t = Turn(goal, start)
+        turn = t
+        s0.overlay.onStopTap = { stopNow() }
+        s0.overlay.onUserTouch = { info -> t.lastTouch = info; t.userTouched = true }
+        @Suppress("DEPRECATION")
+        val wake = app.getSystemService(android.os.PowerManager::class.java)
+            .newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "fst:task")
+            .apply { setReferenceCounted(false); acquire(30 * 60_000L) }
+        if (!live) AgentService.start(app, mic = false)
+        s0.overlay.showOperating()
+        pipRequest.tryEmit(true)
+        val steps = mutableListOf<String>()
+        val r = try { loop(t, firstScreen, steps) }
+        catch (e: CancellationException) { Result("부분 완료", "멈췄어요") }
+        catch (e: Exception) { Result("막힘", "오류: ${e.message}") }
+        finally {
+            runCatching { wake.release() }
+            if (!live) AgentService.stop(app)
+            turn = null
+            task.value = null
+            svc?.overlay?.let { if (live) it.showVoiceBanner("말씀하세요") else it.hideOperating(); it.dismissPrompt() }
+        }
+        val res = r.copy(steps = t.step, modelCalls = t.modelCalls)
+        app.store.add(Entry(said = goal, result = (if (res.status == "완료") "" else "${res.status}: ") + res.text.ifBlank { "했어요" }, steps = steps, ms = t.firstActionMs ?: -1))
+        return res
+    }
+
+    private suspend fun loop(t: Turn, firstScreen: ScreenState?, steps: MutableList<String>): Result {
+        val detector = StuckDetector()
+        var recovered = false
+        var stuckSig: String? = null
+        var cached = firstScreen
+        var limit = MAX_STEPS
+        while (true) {
+            t.step++
+            if (t.step > limit) {
+                if (ask("${limit}단계를 했어요", "아직 끝나지 않았어요. 이어서 더 할까요?", listOf("계속", "멈춤")).index != 0)
+                    return Result("부분 완료", "${limit}단계까지 했지만 끝내지 못했어요")
+                limit += MAX_STEPS
+            }
+            if (!awaitResumable(t)) return Result("부분 완료", "멈췄어요")
+            val s = svc ?: return Result("막힘", "접근성 서비스 연결이 끊겼어요")
+            while (true) t.mailbox.poll()?.let { t.amendments += it } ?: break
+            while (true) t.events.poll()?.let { t.history += "(${it})" } ?: break
+            var screen = cached ?: s.readScreen(withShot = false)
+            cached = null
+            // 이미지는 서버가 볼 수 있고, 화면 글자가 빈약하거나 막혔을 때만(글만이면 Gemini 0.4초·서버 0.5초, 이미지면 3.5~5초 — 실기기 12-19)
+            if (!gemini && engine.vision && (!Elements.isRich(screen.elements) || stuckSig != null)) screen = screen.withShot(s.screenshot().first)
+            t.lastPkg = screen.pkg; t.lastTitle = screen.title
+            val appName = appName(screen.pkg)
+            progress(t, "")
+
+            // 첫 단계: 말이 앱 이름으로 시작하고 지금 그 앱이 아니면 모델 없이 그 앱부터 연다
+            if (t.step == 1) s.goalApp(t.goal)?.takeIf { it.pkg != screen.pkg }?.let { opener ->
+                val a = Action("open_app", app = opener.label)
+                act(s, a, screen, null, t)?.let { return Result("막힘", it) }
+                t.history += "${t.step}. ${a.describe()} → 앱 열림"; steps += a.describe()
+                s.settle(maxMs = 3000)
+                continue
+            }
+
+            // 모델 한 번: 줄이 끝나는 대로 실행
+            val shot = screen.shot
+            val req = EngineRequest(Lines.SYSTEM,
+                Lines.user(t.goal, t.history, t.amendments, Judge.whereText(appName, screen.title, screen.elements.map { it.label }),
+                    AppTips.of(app, screen.pkg), Judge.goalHint(t.goal, appName, screen.elements), Elements.compact(screen.elements, screen.w, screen.h)),
+                shot?.let { SetOfMark.draw(it, screen.elements, screen.pip) })
+            val done = mutableListOf<Action>()
+            var result: String? = null
+            var said = ""
+            var question: String? = null
+            var err: String? = null
+            var lastEl: UiElement? = null
+            val lines = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            val splitter = Lines.Splitter { lines.trySend(it) }
+            val runner = scope.launch {
+                for (l in lines) {
+                    if (err != null || result != null || question != null) continue
+                    when (val c = Lines.parse(l) ?: continue) {
+                        is Lines.Cmd.Done -> result = c.result
+                        is Lines.Cmd.Say -> said = (said + " " + c.text).trim()
+                        is Lines.Cmd.Ask -> question = c.question
+                        is Lines.Cmd.Find -> {
+                            // 모델이 확실하지 않은 대상: 테두리로 보여 주고 맞는지 물어 고른 뒤 누른다
+                            val el = screen.element(c.mark)?.let { pickTarget(s, screen, it, emptyList()) }
+                            if (el == null) err = CANCELLED else {
+                                val a = Action("tap", mark = el.mark, confirm = "none")
+                                err = act(s, a, screen, el, t)
+                                if (err == null) { done += a; lastEl = el; lastAct = a to el.label }
+                                steps += a.describe() + " '${el.label.take(20)}' (고름)"
+                            }
+                        }
+                        is Lines.Cmd.Act -> {
+                            val a = c.action
+                            if (a.type == "point") { screen.element(a.mark)?.let { point(s, it, a.text ?: "여기예요") }; continue }
+                            if (done.isNotEmpty()) s.settle(maxMs = 1200)
+                            // 번호는 처음 읽은 화면 기준(바뀌었으면 실행기가 거부), 번호 없는 동작은 지금 화면으로
+                            val known = if (done.isEmpty() || a.mark != null) screen else s.readScreen(withShot = false)
+                            val el = known.element(a.mark)
+                            err = act(s, a, known, el, t)
+                            if (err == null) { done += a; lastEl = el; lastAct = a to el?.label }
+                            steps += a.describe() + (el?.label?.takeIf { it.isNotBlank() }?.let { " '${it.take(20)}'" } ?: "") + (err?.let { " → $it" } ?: "")
+                        }
                     }
                 }
             }
-        }
-        val res = try {
-            app.router.runStream(com.johun.fst.engine.Role.SCREEN_STEP, com.johun.fst.screen.Elements.isRich(screen.elements), { splitter.add(it) }) { _ ->
-                com.johun.fst.engine.EngineRequest(LiveLines.SYSTEM, listOf(com.johun.fst.engine.ChatMsg("user",
-                    LiveStep.user(liveHistory.toList(), appName(screen.pkg), screen.title, com.johun.fst.screen.Elements.compact(screen.elements, screen.w, screen.h), t, AppTips.of(app, screen.pkg)))),
-                    emptyList(), maxOutputTokens = 200, timeoutMs = 9_000, jsonOnly = false, noThink = true)
+            val t0 = System.currentTimeMillis()
+            try {
+                ensureVisibleForGemini()
+                t.modelCalls++
+                engine.call(req) { splitter.add(it) }
+            } catch (e: EngineException) {
+                if (!e.background) { lines.close(); runner.join(); return Result("막힘", e.message ?: "AI 오류") }
+                // Gemini: 창이 안 보여 거부 → 작은 창을 띄우고 한 번 더
+                ensureVisibleForGemini(force = true); engine.call(req) { splitter.add(it) }
+            } finally { splitter.finish(); lines.close() }
+            runner.join()
+            progress(t, "${engine.label} ${System.currentTimeMillis() - t0}ms")
+            Log.i("FST_LIVE", "'${t.goal}' ${t.step}단계 · 말끝→모델 끝 ${System.currentTimeMillis() - t.startedAt}ms · ${engine.label} · 동작 ${done.size}개 · ${err ?: "성공"}")
+            if (err == CANCELLED) return Result("확인 필요", "취소했어요")
+            if (done.isEmpty() && err == null) {
+                question?.let { q ->
+                    val a = ask("FST 가 묻습니다", q, listOf("답하기", "멈춤"), input = true)
+                    if (a.index != 0) return Result("부분 완료", "멈췄어요")
+                    t.history += "${t.step}. 질문 \"$q\" → 답: ${a.text.orEmpty()}"
+                    continue
+                }
+                if (result != null || said.isNotBlank()) return Result("완료", said.ifBlank { result.orEmpty() })
+                if (detector.parseFailed()) return Result("막힘", "AI 답을 3번 연속 알아듣지 못했어요")
+                t.history += "${t.step}. (답을 줄 명령으로 알아듣지 못함 — 한 줄에 명령 하나로)"
+                continue
             }
-        } finally { splitter.finish(); lines.close(); busy.value = false }
-        runner.await()
-        android.util.Log.i("FST_LIVE", "말 끝→첫 줄 ${if (firstLineAt > 0) firstLineAt - lastRequestAt else -1}ms · 첫 동작 ${if (firstActAt > 0) firstActAt - lastRequestAt else -1}ms · 모델 전체 ${res.ms}ms · ${res.engine.label} · 요소 ${screen.elements.size}개")
-        // 예전 형식(JSON)으로 답한 모델이면 그대로 처리
-        if (did.isEmpty() && said.isEmpty() && task == null) {
-            val plan = LiveStep.parse(res.text) ?: return reply("잘 못 알아들었어요. 다시 말해 주세요")
-            plan.task?.let { task = it }
-            if (task == null) for (a in LiveStep.runnable(plan.actions)) { if (runQuick(a, if (did.isEmpty()) screen else null) != null) break; did += a.describe() }
-            said = plan.say
+            detector.parsed()
+            // 끝났다고 했으면 바로 끝(화면을 다시 읽지 않아 빠름)
+            if (result != null && err == null) return Result("완료", said.ifBlank { result.orEmpty() })
+
+            s.settle(maxMs = if (done.lastOrNull()?.type == "open_app") 3000 else 2000)
+            val after = s.readScreen(withShot = false)
+            val changed = !after.sameAs(screen)
+            cached = after
+            val outcome = err ?: if (changed) Judge.changeText(Judge.whereText(appName, screen.title, screen.elements.map { it.label }),
+                Judge.whereText(appName(after.pkg), after.title, after.elements.map { it.label }), screen.elements.map { it.label }, after.elements.map { it.label }) else "화면 그대로"
+            t.history += "${t.step}. ${done.joinToString(", ") { it.describe() + (if (it.mark != null) " '${screen.element(it.mark)?.label?.take(15).orEmpty()}'" else "") }} → $outcome"
+            val last = done.lastOrNull() ?: Action("wait")
+            Judge.autoDone(t.goal, last, err == null && changed && after.elements.size >= 4, after.title, appName(after.pkg), lastEl?.label.orEmpty())?.let {
+                return Result("완료", it)
+            }
+            val sig = Judge.sig(last, lastEl)
+            if (stuckSig != null && sig == stuckSig) return Result("막힘", "같은 곳에서 막혔어요(${last.describe()})")
+            detector.record(screen.sig, sig, changed)?.let { why ->
+                if (recovered) return Result("막힘", why)
+                recovered = true; stuckSig = sig
+                val closed = Executor(s).closePopup(after)
+                t.history += "※ 막힘: $why. ${if (closed) "팝업을 닫았어요. " else ""}다른 방법(스크롤, 뒤로, 검색)을 쓰세요."
+                if (closed) cached = null
+                detector.reset()
+            }
         }
-        task?.let { liveHistory += "말: $t → 작업 '$it'"; liveTask(it); return }
-        liveHistory += "말: $t → " + did.joinToString(", ").ifBlank { "동작 없음" } + (if (said.isNotBlank()) " / 답: $said" else "")
-        while (liveHistory.size > 8) liveHistory.removeFirst()
-        if (said.isNotBlank()) reply(said)
+    }
+
+    /**
+     * 동작 하나 실행: 승인 판단(앱 코드 규칙 + AI 판정 / AI 를 거치지 않았으면 낱말 규칙) → 누르기 전 가리키기 → 실행.
+     * 실패면 이유(취소면 [CANCELLED]), 성공이면 null.
+     */
+    private suspend fun act(s: FstAccessibilityService, a: Action, screen: ScreenState, el0: UiElement?, t: Turn?): String? {
+        val el = el0 ?: if (a.type == "type") screen.elements.firstOrNull { it.editable && !it.covered } else null
+        val appPkg = if (a.type == "open_app") (s.resolveApp(a.app.orEmpty())?.first ?: return "'${a.app}' 앱을 찾지 못했어요") else null
+        val texts = if (a.type in setOf("tap", "long_press", "type")) screen.elements.map { it.label } + com.johun.fst.screen.ScreenReader.allText(s.rootInActiveWindow) else emptyList()
+        when (val v = Guardrails.check(a, el, screen.pkg, appPkg, app.prefs.rules(), texts)) {
+            is Guardrails.Verdict.Blocked -> return v.reason
+            Guardrails.Verdict.Password -> {
+                // 비밀번호는 모델에도 FST 에도 넘기지 않는다: 직접 입력받고 이어감
+                return if (ask("비밀번호 칸이에요", "직접 입력하고 '계속'을 눌러 주세요.", listOf("계속", "멈춤")).index == 0) null else CANCELLED
+            }
+            is Guardrails.Verdict.Confirm -> {
+                val shot = screen.shot ?: s.screenshot().first
+                val (body, img) = Previews.confirmCard(a, el, screen.withShot(shot), v.reason, if (v.kind == Guardrails.Kind.SEND) draftOf(screen) else "")
+                val send = v.kind == Guardrails.Kind.SEND
+                if (ask(if (send) "보낼까요?" else "진행할까요?", body, listOf(if (send) "보내기" else "진행", "취소"), image = img).index != 0) return CANCELLED
+            }
+            Guardrails.Verdict.Ok -> {}
+        }
+        // 누르기 전 가리키기(동작 속도 설정). 그 사이 화면을 만지면 취소
+        val delayMs = app.prefs.pointDelayMs
+        val p = el?.let { Elements.visiblePoint(it.box, screen.pip) }
+        if (delayMs > 0 && p != null && a.type in setOf("tap", "long_press")) {
+            s.overlay.pointing(p.first, p.second, delayMs.toLong())
+            val p0 = System.currentTimeMillis()
+            while (System.currentTimeMillis() - p0 < delayMs) { delay(40); if (t?.userTouched == true) break }
+            s.overlay.clearPointing()
+            if (t?.userTouched == true) return "화면을 만져서 누르지 않았어요"
+        }
+        val err = Executor(s).exec(a, screen, el)
+        if (err == null && t != null && t.firstActionMs == null) t.firstActionMs = System.currentTimeMillis() - t.startedAt
+        return err
+    }
+
+    /**
+     * 후보 고르기: 노란 테두리로 보여 주고 "이거 맞아요?". "맞아"면 그 요소, "다른 거"면 다음 후보,
+     * "위·아래·왼쪽·오른쪽"이면 그쪽 가장 가까운 요소로 옮겨 다시 묻는다. 멈추면 null.
+     */
+    private suspend fun pickTarget(s: FstAccessibilityService, screen: ScreenState, first: UiElement, others: List<UiElement>): UiElement? {
+        var cur = first
+        val queue = ArrayDeque(others)
+        val seen = mutableSetOf(first.mark)
+        try {
+            repeat(20) {
+                s.overlay.focus(cur.box)
+                val name = cur.label.ifBlank { "이름 없는 항목" }.take(30)
+                val a = ask("이거 맞아요?", "'$name' — 맞으면 '맞아', 아니면 '다른 거'나 '위·아래·왼쪽·오른쪽'", listOf("맞아", "다른 거", "멈춤"), focus = true)
+                when {
+                    a.index == 0 -> return cur
+                    a.index >= DIR_BASE -> Focus.neighbor(cur, screen.elements, DIRS[a.index - DIR_BASE])?.let { cur = it; seen += it.mark } ?: say("그쪽엔 더 없어요")
+                    a.index == 1 -> {
+                        while (queue.isNotEmpty() && queue.first().mark in seen) queue.removeFirst()
+                        val next = queue.removeFirstOrNull() ?: Focus.neighbor(cur, screen.elements, "down")?.takeIf { it.mark !in seen }
+                        if (next == null) say("다른 후보가 없어요. 위·아래·왼쪽·오른쪽으로 말해 주세요") else { cur = next; seen += next.mark }
+                    }
+                    else -> return null
+                }
+            }
+            return null
+        } finally { s.overlay.focus(null) }
     }
 
     /** 대신 하지 않고 안내: 그 요소를 3초 가리키고 설명을 자막으로 */
@@ -579,30 +461,150 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         s.overlay.subtitle(note.take(60))
     }
 
-    /** 시험용(adb): 말한 것처럼 라이브 모드 한 번 처리. 걸린 시간을 logcat FST_LIVE 로 */
-    fun liveTestTurn(t: String) = scope.launch {
-        val t0 = System.currentTimeMillis()
-        runCatching { liveTurn(t, 0) }.onFailure { android.util.Log.i("FST_LIVE", "오류 ${it.message}") }
-        android.util.Log.i("FST_LIVE", "'$t' ${System.currentTimeMillis() - t0}ms · 최근: ${liveHistory.lastOrNull().orEmpty()}")
+    /** "번호 보여줘": 화면 요소 번호를 20초 동안 띄운다. */
+    private suspend fun showMarks(s: FstAccessibilityService) {
+        val screen = s.readScreen(withShot = false)
+        val items = screen.elements.filter { !it.covered }.map { it.mark to it.box }
+        if (items.isEmpty()) return say("누를 수 있는 요소를 찾지 못했어요")
+        shownMarks = screen to System.currentTimeMillis() + MARKS_MS
+        s.overlay.showMarkLabels(items, MARKS_MS)
     }
 
-    /** 여러 화면을 거치는 일은 화면 에이전트로. 끝나면 짧게 알려 주고 다시 듣는다 */
-    private suspend fun liveTask(goal: String) {
-        val r = operateScreen(goal, app.memory.promptBlock(), "")
-        reply(if (r.status == "완료") r.result.ifBlank { "했어요" }.take(60) else "${r.status}: ${r.result.take(60)}")
+    /** 잠금 화면에서 불렀으면: '잠겨 있어도 작업'이 켜져 있으면 풀고, 아니면 부탁. 풀렸으면 true */
+    private suspend fun unlockIfNeeded(s: FstAccessibilityService): Boolean {
+        if (!app.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return true
+        if (!app.prefs.unlockEnabled) { say("잠금을 풀어 주시면 할게요"); return false }
+        Unlocker.unlock(s, app.prefs.unlockCode.ifEmpty { null })?.let { say("잠금을 풀지 못했어요: $it"); return false }
+        return true
     }
 
-    private fun appName(pkg: String?) = pkg?.let { p -> runCatching { app.packageManager.getApplicationLabel(app.packageManager.getApplicationInfo(p, 0)).toString() }.getOrDefault(p) } ?: "?"
+    /** Gemini 는 FST 창이 보일 때만 동작(폴드8 실측) → 안 보이면 작은 창을 띄우고 뜰 때까지 기다린다. */
+    private suspend fun ensureVisibleForGemini(force: Boolean = false) {
+        if (!gemini || (!force && app.startedActivities > 0)) return
+        app.startActivity(android.content.Intent(app, com.johun.fst.ui.MainActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(com.johun.fst.ui.MainActivity.EXTRA_PIP, true))
+        repeat(20) { if (app.startedActivities > 0) { delay(800); return }; delay(100) }
+    }
+
+    // ---------------- 묻기·멈추기 ----------------
+
+    /** 화면 위 카드로 묻고(말로도 답할 수 있음) 기다린다. timeoutMs 안에 답이 없으면 defaultIndex. */
+    private suspend fun ask(title: String, body: String, buttons: List<String>, password: Boolean = false, input: Boolean = false,
+                            image: Bitmap? = null, timeoutMs: Long = 0, defaultIndex: Int = 0, focus: Boolean = false): Answer {
+        val d = CompletableDeferred<Answer>()
+        pending = d
+        prompt.value = PromptUi(title, body, buttons, input, password, focus)
+        svc?.overlay?.prompt(title, body, buttons, password, input, image) { i, v -> d.complete(Answer(i, v)) }
+        if (live && !password) scope.launch { voice.speak("$title. ${body.take(120)}") }
+        return try {
+            if (timeoutMs > 0) withTimeoutOrNull(timeoutMs) { d.await() } ?: Answer(defaultIndex, null) else d.await()
+        } finally {
+            pending = null
+            prompt.value = null
+            svc?.overlay?.dismissPrompt()
+        }
+    }
+
+    /** 말로 한 답: 버튼 이름이 들어 있으면 그 버튼, "네·보내"는 첫 버튼, "아니·멈춰"는 마지막 버튼. */
+    private fun answer(p: CompletableDeferred<Answer>, t: String) {
+        val pr = prompt.value
+        if (pr?.password == true) return
+        val buttons = pr?.buttons.orEmpty()
+        val cmd = QuickCommand.parse(t)
+        val idx = buttons.indexOfFirst { t.contains(it.replace(" ", "").take(2)) }
+        val dir = if (pr?.focus == true) Focus.direction(t) else null
+        when {
+            cmd == QuickCommand.Cmd.Stop -> { p.complete(Answer(buttons.lastIndex, null)); stopNow() }
+            dir != null -> p.complete(Answer(DIR_BASE + DIRS.indexOf(dir), null))
+            pr?.focus == true && Regex("^(아니|아냐|다른|다음|그거 말고)").containsMatchIn(t) -> p.complete(Answer(1, null))
+            pr?.focus == true && Regex("^(맞아|응|네|그거|어|예|ㅇㅇ|좋아|그래)").containsMatchIn(t) -> p.complete(Answer(0, null))
+            pr?.input == true -> p.complete(Answer(0, t))
+            idx >= 0 -> p.complete(Answer(idx, null))
+            cmd == QuickCommand.Cmd.Yes || cmd == QuickCommand.Cmd.Continue -> p.complete(Answer(0, null))
+            cmd == QuickCommand.Cmd.No -> p.complete(Answer(buttons.lastIndex, null))
+        }
+    }
+
+    fun answerPrompt(index: Int, text: String? = null) { pending?.complete(Answer(index, text)) }
+
+    /** 잠금·FST 전체 화면·사용자 터치면 기다린다. false 면 멈춤. */
+    private suspend fun awaitResumable(t: Turn): Boolean {
+        while (true) {
+            val s = svc ?: run { repeat(20) { delay(500); if (svc != null) return@run svc }; null } ?: return false
+            when {
+                locked || app.getSystemService(KeyguardManager::class.java).isKeyguardLocked -> {
+                    locked = true
+                    if (app.prefs.unlockEnabled && Unlocker.unlock(s, app.prefs.unlockCode.ifEmpty { null }) == null) {
+                        locked = false; t.events += "화면이 잠겨 있어 잠금을 풀고 이어감"; continue
+                    }
+                    s.overlay.banner("잠금을 풀어 주시면 이어갈게요")
+                    while (app.getSystemService(KeyguardManager::class.java).isKeyguardLocked) delay(500)
+                    locked = false
+                }
+                uiForeground -> { s.overlay.banner("FST 화면이 열려 있어 잠시 멈춤"); delay(500) }
+                t.userTouched -> {
+                    t.userTouched = false
+                    // 손을 뗄 때까지 잠깐 기다린 뒤 화면을 다시 본다. 같은 화면이면 이어가고, 바뀌었으면 '멈출까요?'(5초 뒤 계속)
+                    delay(1500)
+                    if (t.userTouched) continue
+                    val now = s.readScreen(withShot = false)
+                    if (TouchPolicy.resumeWithoutAsking(t.lastPkg, t.lastTitle, now.pkg, now.title)) { t.events += "사용자 터치, 화면 그대로 → 이어감"; continue }
+                    val a = ask("화면을 만지셨어요", "멈출까요? 5초 안에 답이 없으면 지금 화면부터 계속해요.", listOf("멈춤", "계속"), timeoutMs = 5_000, defaultIndex = 1)
+                    if (a.index <= 0) return false
+                    t.events += "사용자가 화면을 바꿈 → 지금 화면부터 이어감"
+                }
+                else -> return true
+            }
+        }
+    }
+
+    /** 모델 없이 즉시 중단. 듣기·말하기도 끝낸다. */
+    fun stopNow() {
+        pending?.complete(Answer(-1, null))
+        turnJob?.cancel()
+        lastScroll = null
+        endVoice()
+        svc?.overlay?.let { it.hideOperating(); it.dismissPrompt() }
+        turn = null
+        task.value = null
+    }
 
     fun endVoice() {
         live = false; liveOn.value = false
-        voiceMode.value = false
-        voiceLoop?.cancel()
         speakJob?.cancel()
         voice.cancelListening()
         voice.stopSpeaking()
         svc?.overlay?.subtitle(null)
         svc?.overlay?.listening(false)
-        if (current == null) { svc?.overlay?.hideOperating(); com.johun.fst.service.AgentService.stop(app) }
+        if (turn == null) { svc?.overlay?.hideOperating(); AgentService.stop(app) }
+    }
+
+    /** 자막으로 보여 주고, 듣는 중이면 소리로도(quiet 면 자막만 — 동작만 한 '했어요'는 말하지 않아 다음 말을 바로 받는다). */
+    private fun say(text: String, quiet: Boolean = false) {
+        svc?.overlay?.subtitle(text.take(80))
+        if (live && !quiet) speakJob = scope.launch { voice.speak(text) }
+    }
+
+    private fun progress(t: Turn, note: String) {
+        task.value = TaskUi(t.goal, t.step, t.history.lastOrNull().orEmpty(), note)
+        svc?.overlay?.banner("${t.goal.take(30)} · ${t.step}단계" + (if (note.isNotBlank()) " · $note" else ""))
+    }
+
+    fun onScreenOff() { if (turn != null) locked = true }
+    fun onUnlocked() { locked = false }
+
+    private fun appName(pkg: String?) = pkg?.let { p -> runCatching { app.packageManager.getApplicationLabel(app.packageManager.getApplicationInfo(p, 0)).toString() }.getOrDefault(p) } ?: "?"
+
+    /** 보내기 직전 초안: 화면 입력칸 글자 */
+    private fun draftOf(s: ScreenState) = s.nodes.filterKeys { m -> s.element(m)?.editable == true }.values
+        .mapNotNull { it.text?.toString()?.takeIf { t -> t.isNotBlank() } }.joinToString("\n").take(500)
+
+    companion object {
+        const val MAX_STEPS = 25
+        const val MARKS_MS = 20_000L
+        const val CANCELLED = "취소했어요"
+        private const val DIR_BASE = 100
+        private val DIRS = listOf("up", "down", "left", "right")
+        private val REPEAT = Regex("^(다시|다시 해|다시 해줘|한 ?번 더|또|또 해|again|once more)$", RegexOption.IGNORE_CASE)
     }
 }

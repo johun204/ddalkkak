@@ -124,7 +124,6 @@ class Overlay(private val ctx: Context) {
 
     /** 음성 모드에서 배너만(목표 없이) 보여 줄 때. */
     fun showVoiceBanner(text: String) { showOperating(); banner(text); ui { border?.visibility = View.GONE } }
-    fun showBorder() = ui { border?.visibility = View.VISIBLE }
 
     /** 음성을 듣는 동안 화면 테두리를 따라 도는 빛(빅스비·제미나이의 듣는 중 표시처럼). 터치는 그대로 통과. */
     fun listening(on: Boolean) = ui {
@@ -148,7 +147,8 @@ class Overlay(private val ctx: Context) {
         subtitle?.text = text
     }
 
-    fun analyzing(box: Box?) = ui { marks?.analysis = box; marks?.invalidate() }
+    /** 후보 요소에 노란 테두리(없애려면 null) */
+    fun focus(box: Box?) = ui { marks?.focus = box; marks?.invalidate() }
     fun tapMark(x: Int, y: Int) = ui { marks?.tap(x, y) }
     fun pointing(x: Int, y: Int, ms: Long) = ui { marks?.point(x, y, ms) }
     fun clearPointing() = ui { marks?.pointAt = null; marks?.invalidate() }
@@ -267,20 +267,21 @@ class Overlay(private val ctx: Context) {
 
     /** 분석 영역, 탭 위치(잠깐), 누르기 전 가리키기(원 + 남은 시간 호). */
     private class MarksView(ctx: Context) : View(ctx) {
-        var analysis: Box? = null
+        /** "이거 맞아요?"로 묻는 후보 요소 테두리 */
+        var focus: Box? = null
+        private val focusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 10f; color = Color.parseColor("#FFD600") }
         var pointAt: Triple<Int, Int, Long>? = null // x, y, 끝나는 시각
         private var pointStart = 0L
         private val taps = ArrayDeque<Triple<Int, Int, Long>>()
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 5f; color = Color.parseColor("#7C4DFF") }
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#557C4DFF") }
-        private val area = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 3f; color = Color.parseColor("#AA00E5FF"); pathEffect = android.graphics.DashPathEffect(floatArrayOf(18f, 12f), 0f) }
 
         fun tap(x: Int, y: Int) { taps += Triple(x, y, SystemClock.uptimeMillis() + 600); invalidate() }
         fun point(x: Int, y: Int, ms: Long) { pointStart = SystemClock.uptimeMillis(); pointAt = Triple(x, y, pointStart + ms); invalidate() }
 
         override fun onDraw(c: Canvas) {
             val now = SystemClock.uptimeMillis()
-            analysis?.let { c.drawRect(it.l.toFloat(), it.t.toFloat(), it.r.toFloat(), it.b.toFloat(), area) }
+            focus?.let { val loc = IntArray(2).also(::getLocationOnScreen); c.drawRoundRect(it.l - 8f - loc[0], it.t - 8f - loc[1], it.r + 8f - loc[0], it.b + 8f - loc[1], 18f, 18f, focusPaint) }
             while (taps.isNotEmpty() && taps.first().third < now) taps.removeFirst()
             taps.forEach { (x, y, end) ->
                 val k = (end - now) / 600f

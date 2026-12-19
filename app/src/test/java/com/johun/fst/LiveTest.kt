@@ -1,7 +1,6 @@
 package com.johun.fst
 
 import com.johun.fst.agent.LiveMatcher
-import com.johun.fst.agent.LiveStep
 import com.johun.fst.screen.Box
 import com.johun.fst.screen.UiElement
 import org.junit.Assert.assertEquals
@@ -68,7 +67,6 @@ class LiveTest {
         assertTrue(!LiveMatcher.completeEnough("두 번째"))
         assertTrue(!LiveMatcher.completeEnough("네")) // 네이버… 로 이어질 수 있음
         assertTrue(!LiveMatcher.completeEnough("카카오톡 열어")) // 앱 열기·입력은 끝까지
-        assertEquals("point", LiveStep.parse("""{"actions":[{"action":"point","mark":2,"text":"여기서 로그인"}],"say":""}""")!!.actions.single().type)
     }
 
     @Test fun appTipsFile() {
@@ -79,7 +77,7 @@ class LiveTest {
     }
 
     @Test fun lines() {
-        fun act(l: String) = (com.johun.fst.agent.LiveLines.parse(l) as com.johun.fst.agent.LiveLines.Cmd.Act).action
+        fun act(l: String) = (com.johun.fst.agent.Lines.parse(l) as com.johun.fst.agent.Lines.Cmd.Act).action
         assertEquals(3, act("tap 3").mark)
         assertEquals(3, act("- tap [3]").mark)
         assertEquals("long_press", act("hold 5").type)
@@ -90,13 +88,18 @@ class LiveTest {
         assertEquals("down", act("scroll down").direction)
         assertEquals("카카오톡", act("open 카카오톡").app)
         assertEquals("point", act("point 4 여기서 로그인").type)
-        assertEquals("3시예요", (com.johun.fst.agent.LiveLines.parse("say 3시예요") as com.johun.fst.agent.LiveLines.Cmd.Say).text)
-        assertEquals("엄마에게 카톡 보내기", (com.johun.fst.agent.LiveLines.parse("task 엄마에게 카톡 보내기") as com.johun.fst.agent.LiveLines.Cmd.Task).goal)
-        assertNull(com.johun.fst.agent.LiveLines.parse("네, 알겠습니다"))
-        assertNull(com.johun.fst.agent.LiveLines.parse("tap 로그인"))
+        assertEquals("3시예요", (com.johun.fst.agent.Lines.parse("say 3시예요") as com.johun.fst.agent.Lines.Cmd.Say).text)
+        assertEquals("엄마에게 보냈어요", (com.johun.fst.agent.Lines.parse("done 엄마에게 보냈어요") as com.johun.fst.agent.Lines.Cmd.Done).result)
+        assertEquals("누구에게요?", (com.johun.fst.agent.Lines.parse("ask 누구에게요?") as com.johun.fst.agent.Lines.Cmd.Ask).question)
+        assertEquals(7, (com.johun.fst.agent.Lines.parse("find 7") as com.johun.fst.agent.Lines.Cmd.Find).mark)
+        // 손가락 방향 스와이프(쇼츠 다음 영상)와 내용 방향 스크롤은 따로
+        assertEquals("swipe", act("swipe up").type); assertEquals("up", act("swipe up").direction)
+        assertEquals("scroll", act("scroll down").type)
+        assertNull(com.johun.fst.agent.Lines.parse("네, 알겠습니다"))
+        assertNull(com.johun.fst.agent.Lines.parse("tap 로그인"))
         // 흘러드는 조각을 줄로
         val got = mutableListOf<String>()
-        val sp = com.johun.fst.agent.LiveLines.Splitter { got += it }
+        val sp = com.johun.fst.agent.Lines.Splitter { got += it }
         listOf("ta", "p 3\nscr", "oll do", "wn\n", "say 됐어요").forEach(sp::add)
         assertEquals(listOf("tap 3", "scroll down"), got)
         sp.finish(); assertEquals("say 됐어요", got.last())
@@ -106,17 +109,4 @@ class LiveTest {
         assertNull(com.johun.fst.engine.RemoteApiEngine.sseDelta("""data: {"choices":[{"delta":{"reasoning_content":"생각"}}]}"""))
     }
 
-    @Test fun stepParse() {
-        val p = LiveStep.parse("""{"actions":[{"action":"tap","mark":3,"confirm":"none"},{"action":"type","text":"안녕","submit":true,"confirm":"send"}],"say":"","task":null}""")!!
-        assertEquals(2, p.actions.size); assertNull(p.task); assertEquals("send", p.actions[1].confirm)
-        assertEquals(2, LiveStep.runnable(p.actions).size)
-        // 두 번째부터 번호를 쓰면 거기서 멈춤(바뀐 화면의 엉뚱한 요소 방지)
-        val q = LiveStep.parse("""{"actions":[{"action":"tap","mark":3},{"action":"tap","mark":5}]}""")!!
-        assertEquals(1, LiveStep.runnable(q.actions).size)
-        val t = LiveStep.parse("""{"actions":[],"say":"","task":"엄마에게 카톡으로 곧 간다고 보내기"}""")!!
-        assertEquals("엄마에게 카톡으로 곧 간다고 보내기", t.task)
-        assertNull(LiveStep.parse("""{"actions":[],"task":null}""")!!.task)
-        assertTrue(LiveStep.parse("""{"action":"back"}""")!!.actions.single().type == "back") // 동작 하나만 낸 경우
-        assertEquals("3시예요", LiveStep.parse("""{"actions":[],"say":"3시예요","task":null}""")!!.say)
-    }
 }

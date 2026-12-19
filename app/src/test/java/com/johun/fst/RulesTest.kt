@@ -5,12 +5,9 @@ import com.johun.fst.agent.Guardrails
 import com.johun.fst.agent.QuickCommand
 import com.johun.fst.agent.QuickCommand.Cmd
 import com.johun.fst.agent.StuckDetector
-import com.johun.fst.engine.LocalVlmEngine
-import com.johun.fst.engine.ChatMsg
 import com.johun.fst.screen.Box
 import com.johun.fst.screen.UiElement
 import com.johun.fst.service.AppResolver
-import com.johun.fst.service.NotifListener
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -51,18 +48,8 @@ class RulesTest {
         assertEquals(V, Guardrails.check(Action("type", text = "안녕"), btn("메시지 보내기", edit = true), "x", null, rules))
     }
 
-    @Test fun parseConfirm() {
-        fun c(j: String) = com.johun.fst.agent.ActionParser.parseAction(j)!!
-        assertEquals("send", c("""{"action":"tap","mark":1,"confirm":"send","confirm_reason":"엄마에게 전송"}""").confirm)
-        assertEquals("엄마에게 전송", c("""{"action":"tap","mark":1,"confirm":"send","confirm_reason":"엄마에게 전송"}""").confirmWhy)
-        assertEquals("none", c("""{"action":"tap","mark":1,"confirm":"None"}""").confirm)
-        assertEquals("other", c("""{"action":"tap","mark":1,"confirm":"irreversible"}""").confirm) // 모르는 값은 안전하게 승인 필요
-        assertEquals("other", c("""{"action":"tap","mark":1,"risky":true}""").confirm) // 예전 형식
-        assertNull(c("""{"action":"tap","mark":1}""").confirm) // 판정 없음 → 낱말 규칙
-    }
-
     @Test fun titleHint() {
-        val f = com.johun.fst.agent.ScreenAgent.Companion::titleMatchesGoal
+        val f = com.johun.fst.agent.Judge::titleMatchesGoal
         assertTrue(f("블루투스", "설정에서 블루투스 화면 열기", "설정"))
         assertFalse(f("설정", "설정에서 블루투스 화면 열기", "추천 설정")) // 앞 낱말(앱 이름)은 제외
         assertFalse(f("설정", "설정에서 블루투스 화면 열기", "설정")) // 앱 첫 화면
@@ -71,7 +58,7 @@ class RulesTest {
     }
 
     @Test fun autoDone() {
-        fun f(g: String, a: Action, ok: Boolean, t: String, app: String, tapped: String = "") = com.johun.fst.agent.ScreenAgent.autoDone(g, a, ok, t, app, tapped)
+        fun f(g: String, a: Action, ok: Boolean, t: String, app: String, tapped: String = "") = com.johun.fst.agent.Judge.autoDone(g, a, ok, t, app, tapped)
         val search = Action("type", text = "고양이", submit = true)
         assertEquals("'고양이' 검색 결과 화면을 열었어요", f("유튜브에서 고양이 검색해 줘", search, true, "", "YouTube"))
         assertNull(f("유튜브에서 고양이 검색해 줘", search, false, "", "YouTube")) // 화면이 안 바뀜
@@ -98,12 +85,6 @@ class RulesTest {
         assertFalse(Guardrails.looksInjected(listOf("Galaxy AI는 사진을 편집해요", "결제 내역 확인", "보내기", "확인")))
         // 스크롤·뒤로처럼 누르지 않는 동작은 상관없음
         assertEquals(Guardrails.Verdict.Ok, Guardrails.check(Action("scroll", confirm = "none"), null, "x", null, rules, bait))
-    }
-
-    @Test fun secrets() {
-        assertTrue(Guardrails.looksSecret("내 비밀번호는 abcd"))
-        assertTrue(Guardrails.looksSecret("카드 1234-5678-9012"))
-        assertFalse(Guardrails.looksSecret("커피는 라떼를 좋아해"))
     }
 
     @Test fun quickCommands() {
@@ -229,12 +210,6 @@ class RulesTest {
         p.parsed(); assertFalse(p.parseFailed())
     }
 
-    @Test fun chatMl() {
-        val s = LocalVlmEngine.chatMl("sys", listOf(ChatMsg("user", "a"), ChatMsg("assistant", "b"), ChatMsg("user", "c")), "<__media__>")
-        assertEquals("<|im_start|>system\nsys<|im_end|>\n<|im_start|>user\na<|im_end|>\n<|im_start|>assistant\nb<|im_end|>\n" +
-            "<|im_start|>user\n<__media__>\nc<|im_end|>\n<|im_start|>assistant\n", s)
-    }
-
     @Test fun appResolve() {
         val apps = listOf(AppResolver.AppInfo("com.kakao.talk", "카카오톡"), AppResolver.AppInfo("com.google.android.youtube", "YouTube"),
             AppResolver.AppInfo("com.android.settings", "설정"))
@@ -242,23 +217,6 @@ class RulesTest {
         assertEquals("com.google.android.youtube", AppResolver.pick(apps, "유튜브")!!.pkg)
         assertEquals("com.android.settings", AppResolver.pick(apps, "설정 앱")!!.pkg)
         assertNull(AppResolver.pick(apps, "배민"))
-    }
-
-    @Test fun otpFilter() {
-        assertTrue(NotifListener.isOtp("[Web발신]", "인증번호 [482913]를 입력해 주세요"))
-        assertFalse(NotifListener.isOtp("엄마", "저녁 7시에 와"))
-    }
-
-    @Test fun memoryBudgetAndSecrets() {
-        val f = File.createTempFile("mem", ".json").apply { writeText("[]") }
-        val m = com.johun.fst.Memory(f, budget = 200)
-        assertEquals(null, m.remember("커피는 라떼"))
-        assertTrue(m.remember("비밀번호 1234") != null)
-        repeat(10) { m.addRoute("배민", "주문 내역 $it", listOf("하단 탭 3번째", "주문내역")) }
-        assertTrue(m.all().sumOf { it.text.length + 4 } <= 200)
-        assertTrue(m.facts().any { it.text == "커피는 라떼" }) // 경로부터 지운다
-        assertEquals(1, com.johun.fst.Memory(f, 200).facts().size) // 파일에 저장됨
-        assertTrue(m.forget("라떼")); assertTrue(m.facts().isEmpty())
     }
 
     @Test fun touchPolicy() {

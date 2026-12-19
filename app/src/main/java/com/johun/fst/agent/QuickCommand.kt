@@ -35,17 +35,6 @@ object QuickCommand {
     private val NOTHING = Regex("^(없어|없어요|없습니다|됐어|됐어요|괜찮아|끝|그게 다야|아니 없어)[!.요 ]*$")
     private val MORE = Regex("^(조금 더|조금만 더|좀 더|살짝 더|더 내려|a little more|a bit more|little more|bit more)(?: ?(내려|올려|스크롤))?[!.요줘 ]*$", RegexOption.IGNORE_CASE)
 
-    /**
-     * lastScroll/nowMs 는 "조금 더" 판단용. 직전 즉시 스크롤이 없거나 15초가 지났으면 "조금 더"는 null(메인으로).
-     */
-    private val DIRECT = Regex("^([^ ]{1,12}?)(?: ?앱)?에서 (.{1,40}?) ?(검색해|검색|찾아|틀어|재생해|재생|열어|보여|들어가|켜|꺼)(?: ?(?:줘|주세요|줄래))?$")
-
-    /**
-     * "유튜브에서 고양이 검색해 줘"처럼 앱과 할 일이 분명한 화면 명령이면 그 앱 이름(대화 모델을 거치지 않고 바로 화면 작업으로).
-     * 보내기·결제처럼 되돌리기 어려운 말은 대상이 아님(동사 목록에 없음). 앱이 설치돼 있는지는 부르는 쪽에서 확인.
-     */
-    fun directScreenApp(raw: String): String? = DIRECT.matchEntire(raw.trim().trimEnd('.', '!').replace(Regex("\\s+"), " "))?.groupValues?.get(1)
-
     fun parse(raw: String, lastScroll: LastScroll? = null, nowMs: Long = 0): Cmd? {
         val s = raw.trim().trimEnd('.', '!', '?')
         if (s.isEmpty()) return null
@@ -62,7 +51,35 @@ object QuickCommand {
             val l = lastScroll ?: return null
             return if (nowMs - l.atMs in 0..MORE_WINDOW_MS) Cmd.Do(Action("scroll", direction = l.direction, amount = "small")) else null
         }
-        return (english(s) ?: action(s))?.let { Cmd.Do(it) }
+        return (homeBackSwipe(s) ?: english(s) ?: action(s))?.let { Cmd.Do(it) }
+    }
+
+    // 띄어쓰기를 뺀 말로 본다("홈 화면으로 나가 줘" = "홈화면으로나가줘"). 꼬리: 가/나가/돌아가/이동 + 줘/주세요/해…
+    private const val TAIL = "(가|가기|나가|나가기|돌아가|돌아가기|이동|이동해|가봐|가자)?(줘|주세요|줄래|해|해줘|봐|요)?"
+    private val HOME = Regex("^(홈|홈화면|바탕화면|메인화면|첫화면|홈버튼)(으로|에|을|를)?(눌러|눌러줘)?$TAIL$")
+    private val BACK = Regex("^(뒤로|뒤로가기|이전화면|이전화면으로|이전으로|전화면으로|앞화면으로|뒤로가기버튼)(을|를)?(눌러|눌러줘)?$TAIL$|^(돌아가|나가)(줘|주세요|기)?$")
+    // 손가락 방향: "위로 스와이프/쓸어 올려/밀어 올려/넘겨" = 손가락이 위로 = 쇼츠·릴스 다음 영상
+    private val SWIPE = Regex("^(위|아래|왼쪽|오른쪽)(으로|로)?(스와이프|쓸어|밀어)(올려|내려|넘겨)?$TAIL$")
+    private val NEXT = Regex("^(다음|다음영상|다음거|다음꺼|다음쇼츠|다음릴스|넘겨|넘기기|다음으로넘겨)(영상|거|꺼)?(으로|로)?(넘겨)?$TAIL$")
+    private val PREV = Regex("^(이전영상|이전거|이전꺼|전영상|아까영상)(으로|로)?$TAIL$")
+
+    /**
+     * 홈·뒤로·스와이프는 모델 없이(Gemini 가 "홈 화면으로 나가 줘"·"뒤로 가 줘"를 잘 못 하던 것, 사용자 12-19).
+     * 스와이프는 손가락 방향 그대로 둔다(실행기가 내용 방향으로 바꿈).
+     */
+    fun homeBackSwipe(s: String): Action? {
+        val c = s.replace(Regex("\\s+"), "").trimEnd('.', '!', '?').lowercase()
+        if (HOME.matches(c)) return Action("home")
+        if (BACK.matches(c)) return Action("back")
+        SWIPE.matchEntire(c)?.let { m ->
+            val dir = when (m.groupValues[1]) { "위" -> "up"; "아래" -> "down"; "왼쪽" -> "left"; else -> "right" }
+            return Action("swipe", direction = dir)
+        }
+        if (Regex("^(쓸어|밀어)올려$TAIL$").matches(c)) return Action("swipe", direction = "up")
+        if (Regex("^(쓸어|밀어)내려$TAIL$").matches(c)) return Action("swipe", direction = "down")
+        if (NEXT.matches(c)) return Action("swipe", direction = "up")
+        if (PREV.matches(c)) return Action("swipe", direction = "down")
+        return null
     }
 
     private fun english(s: String): Action? {
@@ -72,6 +89,10 @@ object QuickCommand {
             "home", "go home" -> return Action("home")
             "recent apps", "recents", "show recent apps" -> return Action("recents")
             "notifications", "open notifications", "show notifications" -> return Action("notifications")
+            "swipe up", "next video" -> return Action("swipe", direction = "up")
+            "swipe down", "previous video" -> return Action("swipe", direction = "down")
+            "swipe left" -> return Action("swipe", direction = "left")
+            "swipe right" -> return Action("swipe", direction = "right")
             "scroll", "scroll down" -> return Action("scroll", direction = "down")
             "scroll up" -> return Action("scroll", direction = "up")
             "scroll left" -> return Action("scroll", direction = "left")

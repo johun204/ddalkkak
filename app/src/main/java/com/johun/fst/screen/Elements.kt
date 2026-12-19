@@ -1,6 +1,5 @@
 package com.johun.fst.screen
 
-import kotlin.math.hypot
 
 /** 화면 좌표 사각형(픽셀). android.graphics.Rect 대신 써서 JVM 단위 테스트가 가능하게 한다. */
 data class Box(val l: Int, val t: Int, val r: Int, val b: Int) {
@@ -71,20 +70,6 @@ object Elements {
         els.sortedBy { if (it.covered) 2 else if (it.label.isBlank() && !it.editable) 1 else 0 }
 
     /** 정규화 좌표(0..1)를 픽셀로. */
-    fun toPixel(nx: Float, ny: Float, w: Int, h: Int) =
-        Pair((nx.coerceIn(0f, 1f) * w).toInt().coerceAtMost(w - 1), (ny.coerceIn(0f, 1f) * h).toInt().coerceAtMost(h - 1))
-
-    /**
-     * 좌표 결과를 가장 알맞은 클릭 가능 요소에 맞춘다.
-     * 그 점을 포함하는 가장 작은 요소 → 없으면 maxDist 안에서 중심이 가장 가까운 요소 → 없으면 null(그대로 제스처 탭).
-     */
-    fun snap(els: List<UiElement>, x: Int, y: Int, maxDist: Int = 100): UiElement? {
-        val tappable = els.filter { it.clickable || it.editable }
-        tappable.filter { it.box.contains(x, y) }.minByOrNull { it.box.area }?.let { return it }
-        return tappable.map { it to hypot((it.box.cx - x).toDouble(), (it.box.cy - y).toDouble()) }
-            .filter { it.second <= maxDist }.minByOrNull { it.second }?.first
-    }
-
     /** 요소 목록이 화면을 충분히 설명하는지(아니면 이미지가 필요한 화면). */
     fun isRich(els: List<UiElement>) = els.size >= 3 && els.count { it.label.isNotBlank() } * 2 >= els.size
 

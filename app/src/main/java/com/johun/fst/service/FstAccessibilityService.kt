@@ -125,22 +125,6 @@ class FstAccessibilityService : AccessibilityService() {
     suspend fun longPress(x: Int, y: Int) = run { overlay.tapMark(x, y); gesture(GestureDescription.Builder().addStroke(stroke(pt(x, y), 0, 900)).build(), 900) }
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long = 350) = gesture(GestureDescription.Builder().addStroke(stroke(line(x1, y1, x2, y2), 0, ms)).build(), ms)
 
-    /** 끌기: 길게 눌러 잡은 뒤 옮긴다. */
-    suspend fun drag(x1: Int, y1: Int, x2: Int, y2: Int): Boolean {
-        val hold = stroke(pt(x1, y1), 0, 700, true)
-        if (!gesture(GestureDescription.Builder().addStroke(hold).build(), 700)) return false
-        return gesture(GestureDescription.Builder().addStroke(hold.continueStroke(line(x1, y1, x2, y2), 0, 600, false)).build(), 600)
-    }
-
-    /** 핀치 줌: out = 벌리기(확대). */
-    suspend fun pinch(cx: Int, cy: Int, out: Boolean): Boolean {
-        val near = 60; val far = 360
-        val (a, b) = if (out) near to far else far to near
-        return gesture(GestureDescription.Builder()
-            .addStroke(stroke(line(cx - a, cy - a, cx - b, cy - b), 0, 450))
-            .addStroke(stroke(line(cx + a, cy + a, cx + b, cy + b), 0, 450)).build(), 450)
-    }
-
     fun global(a: Int): Boolean { overlay.markOwnAction(2000); return performGlobalAction(a) }
 
     fun setText(n: AccessibilityNodeInfo, text: String): Boolean {

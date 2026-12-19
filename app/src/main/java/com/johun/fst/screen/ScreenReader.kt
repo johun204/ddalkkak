@@ -24,6 +24,9 @@ class ScreenState(
 
     fun element(mark: Int?) = mark?.let { m -> elements.firstOrNull { it.mark == m } }
 
+    /** 확인 카드용으로 나중에 찍은 스크린샷을 붙인 사본 */
+    fun withShot(b: Bitmap?) = ScreenState(elements, nodes, pkg, w, h, b, captureBlocked || b == null, pip, readMs, title)
+
     /** 동작 전후 비교: 요소 목록과 스크린샷이 둘 다 그대로면 변화 없음. */
     fun sameAs(o: ScreenState) = sig == o.sig && (shot == null || o.shot == null || java.lang.Long.bitCount(shotHash xor o.shotHash) <= 2)
 

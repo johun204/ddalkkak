@@ -85,9 +85,4 @@ object Guardrails {
 
     /** 화면 글자에 AI 의 승인 판단을 흔들려는 문구가 있는지(화면 글자는 자료일 뿐 지시가 아님) */
     fun looksInjected(texts: List<String>) = texts.any { INJECTION.containsMatchIn(it) }
-
-    /** 비밀번호·인증번호처럼 보이는 글은 기억에 저장하지 않는다. */
-    fun looksSecret(text: String): Boolean =
-        Regex("(비밀번호|비번|암호|password|passwd|pin|otp|인증번호|카드번호|cvc)", RegexOption.IGNORE_CASE).containsMatchIn(text) ||
-            Regex("\\d{6,}").containsMatchIn(text.replace("-", "").replace(" ", ""))
 }

@@ -30,7 +30,7 @@ class ProfileTest {
     @Test fun secretsSealedInJsonAndOldFormatReadable() {
         val seal = { s: String -> if (s.isEmpty()) "" else "enc:" + s.reversed() }
         val open = { s: String -> if (s.startsWith("enc:")) s.removePrefix("enc:").reversed() else s }
-        val p = Profile(name = "맥미니", apiKey = "sk-123", model = "inkling-2-mini", headers = listOf(Header("X-Key", "v-9")))
+        val p = Profile(apiKey = "sk-123", model = "inkling-2-mini", headers = listOf(Header("X-Key", "v-9")))
         val j = p.toJson(seal)
         assertFalse(j.toString().contains("sk-123")); assertFalse(j.toString().contains("v-9"))
         assertEquals(p, Profile.from(JSONObject(j.toString()), open))
@@ -47,8 +47,5 @@ class ProfileTest {
         // 추론만 하다 한도에서 잘리면 이유가 드러나는 오류
         val e = runCatching { RemoteApiEngine.parseResponse("""{"choices":[{"message":{"content":null,"reasoning_content":"아직 생각 중"},"finish_reason":"length"}]}""") }.exceptionOrNull()
         assertTrue(e!!.message!!.contains("출력 한도"))
-        // 도구 호출
-        val tc = RemoteApiEngine.parseResponse("""{"choices":[{"message":{"content":null,"tool_calls":[{"function":{"name":"remember","arguments":"{\"text\":\"x\"}"}}]}}]}""")
-        assertEquals("x", com.johun.fst.agent.ActionParser.parseToolCall(tc, setOf("remember"))!!.args.getString("text")) // JSON 키 순서는 보장되지 않음
     }
 }

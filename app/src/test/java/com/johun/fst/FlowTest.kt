@@ -1,0 +1,136 @@
+package com.johun.fst
+
+import com.johun.fst.agent.Action
+import com.johun.fst.agent.Eval
+import com.johun.fst.agent.Executor
+import com.johun.fst.agent.Focus
+import com.johun.fst.agent.Judge
+import com.johun.fst.agent.LiveMatcher
+import com.johun.fst.agent.QuickCommand
+import com.johun.fst.agent.QuickCommand.Cmd
+import com.johun.fst.engine.Engine
+import com.johun.fst.engine.EngineException
+import com.johun.fst.engine.EngineRequest
+import com.johun.fst.engine.call
+import com.johun.fst.screen.Box
+import com.johun.fst.screen.UiElement
+import com.johun.fst.service.AppResolver
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/** v2.6 한 고리 구조: 홈·뒤로·스와이프, 후보 고르기, 엔진 재시도, 앱이 하는 판단 */
+class FlowTest {
+    private fun el(mark: Int, label: String, l: Int, t: Int, r: Int, b: Int) =
+        UiElement(mark, Box(l, t, r, b), label, "", "android.widget.Button", true, false, false, false)
+
+    private fun act(s: String) = (QuickCommand.parse(s) as? Cmd.Do)?.action
+
+    @Test fun homeAndBackInEverydayWords() {
+        // Gemini 가 잘 못 하던 말(사용자 12-19) → 모델 없이 바로
+        listOf("홈", "홈으로", "홈 화면으로 나가 줘", "홈화면으로 가줘", "바탕화면으로 가", "홈 버튼 눌러", "메인 화면으로 이동해 줘").forEach { assertEquals(it, "home", act(it)?.type) }
+        listOf("뒤로", "뒤로 가 줘", "뒤로가기 해줘", "이전 화면으로", "이전으로 돌아가", "돌아가", "나가 줘").forEach { assertEquals(it, "back", act(it)?.type) }
+        assertNull(act("홈쇼핑 열어 줘")?.takeIf { it.type == "home" })
+        assertNull(act("뒤로 가서 설정 열어 줘")?.takeIf { it.type == "back" }) // 이어지는 말은 모델로
+    }
+
+    @Test fun swipeIsFingerDirection() {
+        // "위로 스와이프" = 손가락 위로 = 쇼츠·릴스 다음 영상 = 내용은 아래(예전엔 반대로 움직임, 사용자 12-19)
+        listOf("위로 스와이프", "위로 스와이프 해 줘", "쓸어 올려", "다음 영상", "다음 거", "넘겨", "swipe up", "next video").forEach {
+            val a = act(it); assertEquals(it, "swipe", a?.type); assertEquals(it, "up", a?.direction)
+        }
+        listOf("아래로 스와이프", "이전 영상").forEach { assertEquals(it, "down", act(it)?.direction) }
+        assertEquals("left", act("왼쪽으로 스와이프")?.direction)
+        assertEquals("down", Executor.FINGER_TO_CONTENT["up"]) // 실행기는 손가락 위 → 아래 내용을 본다
+        assertEquals("up", Executor.FINGER_TO_CONTENT["down"])
+        // 스크롤은 그대로 내용 방향
+        assertEquals("scroll", act("위로 스크롤")?.type); assertEquals("up", act("위로 스크롤")?.direction)
+    }
+
+    private val grid = listOf(
+        el(1, "알람", 0, 0, 300, 200), el(2, "세계 시각", 300, 0, 600, 200), el(3, "타이머", 600, 0, 900, 200),
+        el(4, "알람 추가", 0, 400, 300, 600), el(5, "편집", 600, 400, 900, 600),
+    )
+
+    @Test fun focusMovesByDirection() {
+        assertEquals("up", Focus.direction("위")); assertEquals("down", Focus.direction("그 아래 거"))
+        assertEquals("left", Focus.direction("왼쪽")); assertEquals("right", Focus.direction("오른쪽에 있는 거"))
+        assertNull(Focus.direction("맞아"))
+        assertEquals(2, Focus.neighbor(grid[0], grid, "right")!!.mark) // 알람 → 바로 오른쪽 세계 시각(더 먼 타이머 아님)
+        assertEquals(4, Focus.neighbor(grid[0], grid, "down")!!.mark)
+        assertEquals(5, Focus.neighbor(grid[2], grid, "down")!!.mark) // 같은 칸 아래 우선
+        assertNull(Focus.neighbor(grid[0], grid, "up")) // 위엔 없음
+    }
+
+    @Test fun candidatesWhenNotSure() {
+        // 확실한 하나가 없으면(알람·알람 추가 둘 다 '알람'으로 시작) 그럴듯한 순서로 후보를 내 묻는다
+        assertNull(LiveMatcher.match("알람 눌러", grid.drop(3) + el(6, "알람 설정", 0, 700, 300, 800), 2000))
+        val (type, list) = LiveMatcher.candidates("알람 눌러", grid)!!
+        assertEquals("tap", type); assertEquals(listOf(1, 4), list.map { it.mark })
+        assertNull(LiveMatcher.candidates("저장 눌러", grid)) // 후보 없음 → 모델로
+    }
+
+    private class FakeEngine(val fails: Int, val deltaFirst: Boolean = false) : Engine {
+        var calls = 0
+        override val label = "가짜"
+        override val vision = false
+        override suspend fun stream(req: EngineRequest, onDelta: (String) -> Unit): String {
+            calls++
+            if (calls <= fails) { if (deltaFirst) onDelta("tap 1\n"); throw EngineException("잠깐 끊김") }
+            onDelta("done"); return "done"
+        }
+    }
+
+    @Test fun engineRetriesOnce() = runTest {
+        val e = FakeEngine(fails = 1)
+        assertEquals("done", e.call(EngineRequest("s", "u")))
+        assertEquals(2, e.calls)
+        val twice = FakeEngine(fails = 2)
+        assertTrue(runCatching { twice.call(EngineRequest("s", "u")) }.isFailure); assertEquals(2, twice.calls)
+        // 이미 줄을 넘긴 뒤 실패하면 다시 하지 않는다(같은 줄이 두 번 실행되지 않게)
+        val half = FakeEngine(fails = 1, deltaFirst = true)
+        assertTrue(runCatching { half.call(EngineRequest("s", "u")) }.isFailure); assertEquals(1, half.calls)
+    }
+
+    @Test fun judge() {
+        assertEquals("화면 바뀜 (설정: 연결)", Judge.changeText("설정: 설정", "설정: 연결", emptyList(), emptyList()))
+        assertEquals("화면 바뀜 (새로 보임: 블루투스)", Judge.changeText("설정", "설정", listOf("Wi-Fi"), listOf("Wi-Fi", "블루투스")))
+        assertEquals("설정: 연결", Judge.whereText("설정", "연결", emptyList()))
+        assertEquals("설정: Wi-Fi", Judge.whereText("설정", "", listOf("상위 메뉴로 이동", "Wi-Fi")))
+        // 목표 낱말 도움은 맞는 요소가 있을 때만(없을 때 '스크롤하세요'로 오도하지 않게)
+        val settings = listOf(el(1, "디스플레이", 0, 0, 100, 100), el(2, "배터리", 0, 100, 100, 200))
+        assertEquals("목표 낱말과 같은 요소: [2] '배터리'", Judge.goalHint("배터리 얼마나 남았는지 보여줘", "설정", settings))
+        assertEquals("", Judge.goalHint("화면 밝기 바꾸는 곳으로 가 줘", "설정", settings))
+        assertEquals(Judge.sig(Action("tap", mark = 3), settings[0]), Judge.sig(Action("tap", mark = 9), settings[0])) // 번호가 달라도 같은 버튼이면 같은 동작
+    }
+
+    @Test fun goalApp() {
+        val apps = listOf(AppResolver.AppInfo("com.google.android.youtube", "YouTube"), AppResolver.AppInfo("com.android.vending", "Play 스토어"),
+            AppResolver.AppInfo("com.android.settings", "설정"), AppResolver.AppInfo("com.sec.android.app.myfiles", "내 파일"))
+        fun g(s: String) = AppResolver.goalApp(apps, s)?.pkg
+        assertEquals("com.google.android.youtube", g("유튜브에서 고양이 검색 결과 보기"))
+        assertEquals("com.android.vending", g("Play 스토어에서 토스 검색"))
+        assertEquals("com.android.settings", g("설정 앱에서 휴대전화 정보 열기"))
+        assertEquals("com.sec.android.app.myfiles", g("내 파일 앱에서 다운로드 폴더 열기"))
+        assertNull(g("알림창 내리기")); assertNull(g("엄마에게 전화하기"))
+    }
+
+    @Test fun evalTasksAndPass() {
+        val f = listOf("src/main/assets/eval_tasks.json", "app/src/main/assets/eval_tasks.json").map { File(it) }.first { it.exists() }
+        val cases = Eval.cases(f.readText())
+        assertTrue(cases.size >= 20); assertEquals(cases.size, cases.map { it.id }.toSet().size)
+        val calc = cases.first { it.id == "calc" }
+        assertTrue(Eval.pass(calc, "완료", "com.sec.android.app.popupcalculator", listOf("12+34", "46")))
+        assertFalse(Eval.pass(calc, "막힘", "com.sec.android.app.popupcalculator", listOf("46"))) // 스스로 끝내지 못했으면 실패(예전 부풀림)
+        assertFalse(Eval.pass(calc, "완료", "com.android.settings", listOf("46")))
+    }
+
+    @Test fun unlockKeyDigits() {
+        fun d(s: String) = com.johun.fst.service.Unlocker.keyDigit(s)
+        assertEquals('2', d("2")); assertEquals('2', d("2 ABC")); assertNull(d("12:30")); assertNull(d("확인"))
+    }
+}
