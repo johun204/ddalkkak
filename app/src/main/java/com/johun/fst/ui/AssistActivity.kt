@@ -20,7 +20,7 @@ class AssistActivity : Activity() {
             startActivity(android.content.Intent(this, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         } else {
             AgentService.start(this, mic = true)
-            app.controller.startVoice()
+            app.controller.startLive()
         }
         finish()
         overridePendingTransition(0, 0)

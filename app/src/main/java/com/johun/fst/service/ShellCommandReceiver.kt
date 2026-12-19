@@ -28,8 +28,9 @@ class ShellCommandReceiver : BroadcastReceiver() {
             // 시험용: 실제 손가락 대신 '사용자 터치 감지'를 일으킨다(adb input 은 주입 터치라 걸러지므로)
             i.getBooleanExtra("faketouch", false) -> FstAccessibilityService.instance?.overlay?.onUserTouch?.invoke("adb 시험")
             i.hasExtra("vlm") -> vlmProbe(app, i.getIntExtra("vlm", 0))
-            i.getBooleanExtra("voice", false) -> ctl.startVoice()
+            i.getBooleanExtra("voice", false) -> ctl.startLive()
             i.hasExtra("answer") -> ctl.answerPrompt(i.getIntExtra("answer", 0))
+            i.hasExtra("live") -> ctl.liveTestTurn(i.getStringExtra("live").orEmpty())
             else -> i.getStringExtra("text")?.let { ctl.submit(it) }
         }
     }

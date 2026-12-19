@@ -1,0 +1,65 @@
+package com.johun.fst
+
+import com.johun.fst.agent.LiveMatcher
+import com.johun.fst.agent.LiveStep
+import com.johun.fst.screen.Box
+import com.johun.fst.screen.UiElement
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LiveTest {
+    private fun el(mark: Int, label: String, l: Int, t: Int, r: Int, b: Int, edit: Boolean = false) =
+        UiElement(mark, Box(l, t, r, b), label, "", "android.widget.Button", true, edit, false, false)
+
+    private val H = 2000
+    private val screen = listOf(
+        el(1, "검색", 900, 100, 980, 180),
+        el(2, "로그인", 100, 300, 500, 380),
+        el(3, "회원가입", 520, 300, 900, 380),
+        el(4, "고양이 영상 모음", 0, 500, 1000, 700),
+        el(5, "강아지 영상 모음", 0, 720, 1000, 920),
+        el(6, "새 글 쓰기", 0, 940, 1000, 1100),
+        el(7, "설정 보기", 0, 1120, 1000, 1280),
+    )
+
+    @Test fun byLabel() {
+        assertEquals(2, LiveMatcher.match("로그인 눌러", screen, H)!!.first.mark)
+        assertEquals(2, LiveMatcher.match("로그인 버튼 눌러 줘", screen, H)!!.first.mark)
+        assertEquals(3, LiveMatcher.match("회원가입 클릭", screen, H)!!.first.mark)
+        assertEquals(6, LiveMatcher.match("새 글 쓰기 선택", screen, H)!!.first.mark) // 띄어쓰기 무시
+        assertEquals("long_press", LiveMatcher.match("검색 길게 눌러", screen, H)!!.first.type)
+        assertEquals(4, LiveMatcher.match("고양이 영상 눌러", screen, H)!!.first.mark) // 앞부분 일치
+    }
+
+    @Test fun ambiguousGoesToModel() {
+        assertNull(LiveMatcher.match("영상 모음 눌러", screen, H)) // 둘 다 부분 일치 → 애매
+        assertNull(LiveMatcher.match("저장 눌러", screen, H)) // 없음
+        assertNull(LiveMatcher.match("오늘 날씨 어때", screen, H)) // 동사 아님
+        assertNull(LiveMatcher.match("설정 열어", screen, H)) // '열어'는 정확히 같을 때만 → 앱 열기로
+        assertEquals(7, LiveMatcher.match("설정 보기 열어", screen, H)!!.first.mark)
+    }
+
+    @Test fun ordinal() {
+        assertEquals(4, LiveMatcher.match("첫 번째 거 눌러", screen, H)!!.first.mark) // 목록 줄 중 첫째(위쪽 작은 버튼 제외)
+        assertEquals(5, LiveMatcher.match("두 번째 영상 눌러", screen, H)!!.first.mark)
+        assertEquals(4, LiveMatcher.match("맨 위 거 눌러", screen, H)!!.first.mark)
+        assertEquals(7, LiveMatcher.match("마지막 항목 눌러", screen, H)!!.first.mark)
+        assertNull(LiveMatcher.match("열 번째 거 눌러", screen, H))
+    }
+
+    @Test fun stepParse() {
+        val p = LiveStep.parse("""{"actions":[{"action":"tap","mark":3,"confirm":"none"},{"action":"type","text":"안녕","submit":true,"confirm":"send"}],"say":"","task":null}""")!!
+        assertEquals(2, p.actions.size); assertNull(p.task); assertEquals("send", p.actions[1].confirm)
+        assertEquals(2, LiveStep.runnable(p.actions).size)
+        // 두 번째부터 번호를 쓰면 거기서 멈춤(바뀐 화면의 엉뚱한 요소 방지)
+        val q = LiveStep.parse("""{"actions":[{"action":"tap","mark":3},{"action":"tap","mark":5}]}""")!!
+        assertEquals(1, LiveStep.runnable(q.actions).size)
+        val t = LiveStep.parse("""{"actions":[],"say":"","task":"엄마에게 카톡으로 곧 간다고 보내기"}""")!!
+        assertEquals("엄마에게 카톡으로 곧 간다고 보내기", t.task)
+        assertNull(LiveStep.parse("""{"actions":[],"task":null}""")!!.task)
+        assertTrue(LiveStep.parse("""{"action":"back"}""")!!.actions.single().type == "back") // 동작 하나만 낸 경우
+        assertEquals("3시예요", LiveStep.parse("""{"actions":[],"say":"3시예요","task":null}""")!!.say)
+    }
+}

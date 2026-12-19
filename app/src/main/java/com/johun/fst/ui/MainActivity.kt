@@ -265,8 +265,6 @@ fun ChatPane(app: App, enterPip: () -> Unit, showMenu: Boolean, onMenu: () -> Un
     val busy by c.busy.collectAsState()
     val voice by c.voiceMode.collectAsState()
     val a11y by FstAccessibilityService.connected.collectAsState()
-    var input by remember { mutableStateOf("") }
-    var saved by remember { mutableStateOf(app.prefs.savedCommands) }
     var logOf by remember { mutableStateOf<TaskLog?>(null) }
     val ctx = LocalContext.current
     val listState = rememberLazyListState()
@@ -322,26 +320,25 @@ fun ChatPane(app: App, enterPip: () -> Unit, showMenu: Boolean, onMenu: () -> Un
                         p.image?.let { Image(it.asImageBitmap(), "누를 대상", Modifier.heightIn(max = 140.dp).padding(vertical = 4.dp)) }
                         if (p.body.isNotBlank()) Text(p.body, fontSize = 13.sp)
                         if (p.password) Text("비밀번호는 화면 아래에 뜬 가려진 칸에 입력해 주세요", fontSize = 12.sp)
-                        else FlowRow { p.buttons.forEachIndexed { i, b -> TextButton(onClick = { c.answerPrompt(i, if (p.input) input.also { input = "" } else null) }) { Text(b) } } }
+                        else if (p.input) Text("말로 답하거나 화면 위 카드에 입력해 주세요", fontSize = 12.sp)
+                        else FlowRow { p.buttons.forEachIndexed { i, b -> TextButton(onClick = { c.answerPrompt(i, null) }) { Text(b) } } }
                     }
                 }
             }
-            LazyRow(Modifier.padding(horizontal = 8.dp)) {
-                items(saved) { s ->
-                    AssistChip(onClick = { c.submit(s.text) }, label = { Text(s.label) }, modifier = Modifier.padding(end = 6.dp),
-                        trailingIcon = { Icon(Icons.Default.Delete, "지우기", Modifier.size(16.dp).clickable { saved = saved - s; app.prefs.savedCommands = saved }) })
-                }
-                item {
-                    AssistChip(onClick = {
-                        if (input.isNotBlank()) { saved = saved + SavedCommand(input.take(12), input); app.prefs.savedCommands = saved }
-                    }, label = { Text("+ 지금 글 저장") })
-                }
-            }
-            Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text(if (voice) "음성 모드" else "무엇을 할까요?") }, maxLines = 4)
-                TextButton(onClick = { AgentService.start(ctx, mic = true); c.startVoice() }) { Text("음성") }
-                IconButton(onClick = { if (prompt?.input == true) { c.answerPrompt(0, input) } else c.submit(input); input = "" }) {
-                    Icon(Icons.AutoMirrored.Filled.Send, "보내기")
+            // 채팅 입력 대신 라이브 모드: 누르고 화면을 보며 말하면 바로바로 실행
+            val liveOn by c.liveOn.collectAsState()
+            val hearing by c.listening.collectAsState()
+            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(when {
+                    liveOn && hearing -> "듣고 있어요 · 화면을 보며 말하세요"
+                    liveOn -> "처리하는 중…"
+                    else -> "누르고 말하세요 · 측면 버튼·빠른 설정 타일로도 불러요"
+                }, fontSize = 13.sp, color = MaterialTheme.colorScheme.outline)
+                Spacer(Modifier.height(10.dp))
+                Button(onClick = { AgentService.start(ctx, mic = true); c.startLive() }, shape = RoundedCornerShape(36.dp),
+                    colors = ButtonDefaults.buttonColors(if (liveOn) Color(0xFFFF4081) else Color(0xFF7C4DFF)),
+                    modifier = Modifier.height(72.dp).widthIn(min = 220.dp)) {
+                    Text(if (liveOn) "■  끝내기" else "🎙  말하기", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
             }
         }
