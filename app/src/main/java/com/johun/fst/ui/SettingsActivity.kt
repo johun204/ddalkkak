@@ -131,7 +131,7 @@ private fun Home(app: App, open: (Page) -> Unit, openApps: (Int) -> Unit) {
                 if (done == 2) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer)) {
                 Column(Modifier.padding(16.dp)) {
                     Text(if (done == 2) "준비 완료 ✓" else "시작하기 · ${done}/2", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Text(if (done == 2) "채팅이나 음성으로 시켜 보세요." else "아래 두 가지만 하면 바로 쓸 수 있어요.", fontSize = 13.sp)
+                    Text(if (done == 2) "측면 버튼·타일·앱의 '말하기'로 부르고 화면을 보며 말하세요." else "아래 두 가지만 하면 바로 쓸 수 있어요.", fontSize = 13.sp)
                     SetupRow("1. 화면 조작 허용", "FST 가 화면을 읽고 누를 수 있게 접근성을 켜요", a11y, "켜기") {
                         ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     }

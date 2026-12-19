@@ -64,7 +64,6 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
     @Volatile private var pending: CompletableDeferred<AgentUi.Answer>? = null
     private var pendingResume: Pair<String, String>? = null
     private var voiceLoop: Job? = null
-    @Volatile private var awaitingFollow = false
     private val listenLock = Mutex()
     private var lastSttMs: Long? = null
     private var lastRequestAt = 0L
@@ -124,7 +123,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
             mainJob = scope.launch {
                 busy.value = true
                 val r = try { operateScreen(t, app.memory.promptBlock(), "") } finally { busy.value = false }
-                reply(if (r.status == "완료") r.result.ifBlank { "했어요" } else "${r.status}: ${r.result}", followUp = true)
+                reply(if (r.status == "완료") r.result.ifBlank { "했어요" } else "${r.status}: ${r.result}")
             }
             return
         }
@@ -159,7 +158,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
                 main.turn(t, sideTurn = false).also { it.blockedTwice?.let { b -> pendingResume = b } }.text
             } catch (e: CancellationException) { throw e } catch (e: Exception) { "오류가 났어요: ${e.message}" }
             finally { busy.value = false }
-            reply(r, followUp = true)
+            reply(r)
         }
     }
 
@@ -178,17 +177,13 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
 
     fun answerPrompt(index: Int, text: String? = null) { pending?.complete(AgentUi.Answer(index, text)) }
 
-    /** 음성 모드에서 말하기·"더 할 일 있으세요?" 듣기 — 멈춤이면 함께 끊는다 */
+    /** 음성(라이브) 모드에서 말하기 — 멈춤이면 함께 끊는다 */
     private var speakJob: kotlinx.coroutines.Job? = null
 
     /** quiet = 라이브 모드에서 소리 내지 않고 자막만(바로 한 동작의 '했어요'는 말하지 않아 다음 말을 바로 받는다) */
-    private fun reply(text: String, followUp: Boolean = false, quiet: Boolean = false) {
+    private fun reply(text: String, quiet: Boolean = false) {
         app.store.add(Msg("assistant", text))
-        if (live) { svc?.overlay?.subtitle(text.take(80)); if (!quiet) speakJob = scope.launch { voice.speak(text) }; return }
-        if (voiceMode.value) speakJob = scope.launch {
-            svc?.overlay?.subtitle(text.take(80))
-            if (followUp && current == null && pending == null) followUp(text) else voice.speak(text)
-        }
+        if (voiceMode.value) { svc?.overlay?.subtitle(text.take(80)); if (!quiet) speakJob = scope.launch { voice.speak(text) } }
     }
 
     /** "번호 보여줘": 화면 에이전트와 같은 번호를 20초 동안 띄운다(스크린샷에는 안 들어감). */
@@ -234,7 +229,7 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         val t0 = System.currentTimeMillis()
         val err = Executor(s).exec(a, screen, el, null)
         if (err == null && a.type == "scroll") lastScroll = QuickCommand.LastScroll(a.direction ?: "down", System.currentTimeMillis())
-        reply(err ?: "${a.describe()} 했어요 (${System.currentTimeMillis() - t0}ms)", followUp = true, quiet = err == null)
+        reply(err ?: "${a.describe()} 했어요 (${System.currentTimeMillis() - t0}ms)", quiet = err == null)
         return err
     }
 
@@ -384,21 +379,6 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
 
     // ---------------- 음성 ----------------
 
-    /** 빠른 설정 타일·마이크 버튼. 음성으로 시작한 대화만 음성 모드. */
-    fun startVoice() {
-        if (current != null) { stopNow(); return } // 작업 중 타일 = 끼어들기(중단)
-        app.store.newSession()
-        voiceMode.value = true
-        scope.launch {
-            svc?.overlay?.showVoiceBanner("듣고 있어요…")
-            val h = listenOnce(8000)
-            if (!voiceMode.value) return@launch // 듣는 사이 멈춤
-            if (h?.text.isNullOrBlank()) { endVoice(); return@launch }
-            svc?.overlay?.banner("“${h!!.text}”")
-            submit(h.text!!, fromVoice = true, sttMs = h.sttMs)
-        }
-    }
-
     /**
      * 한 번 듣기. early 가 있으면 부분 인식 글자가 바로 실행할 만한 말이 되고 0.3초 더 이어지지 않을 때 끝까지 기다리지 않고 받는다
      * (Skydive 처럼 말을 다 끝내기 전에 시작 — 한국어는 동사가 끝에 와서 "…눌러"면 문장이 끝난 것).
@@ -430,29 +410,12 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         if (voiceLoop?.isActive == true) return
         voiceLoop = scope.launch {
             while (voiceMode.value && (current != null || pending != null)) {
-                if (voice.speaking || awaitingFollow) { delay(200); continue }
+                if (voice.speaking) { delay(200); continue }
                 val h = listenOnce(8000)
                 if (!voiceMode.value) break
                 h?.text?.takeIf { it.isNotBlank() }?.let { submit(it, fromVoice = true, sttMs = h.sttMs) }
             }
         }
-    }
-
-    /** 작업 완료 후 "더 할 일 있으세요?" → TTS 끝난 뒤 5초 무응답이거나 "없어"면 마이크·배너 종료. */
-    private suspend fun followUp(answer: String) {
-        awaitingFollow = true
-        try {
-            voice.speak(answer)
-            voice.speak("더 할 일 있으세요?")
-            svc?.overlay?.showVoiceBanner("더 할 일 있으세요? (5초)")
-            val h = listenOnce(5000)
-            val text = h?.text
-            if (!voiceMode.value) return
-            if (text.isNullOrBlank() || QuickCommand.parse(text) == QuickCommand.Cmd.NothingMore) {
-                if (!text.isNullOrBlank()) app.store.add(Msg("user", text, voice = true))
-                endVoice()
-            } else submit(text, fromVoice = true, sttMs = h.sttMs)
-        } finally { awaitingFollow = false }
     }
 
     companion object { const val MARKS_MS = 20_000L }
@@ -469,11 +432,13 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         live = true; liveOn.value = true; voiceMode.value = true
         liveHistory.clear()
         app.store.newSession()
+        svc?.overlay?.onStopTap = { stopNow() } // 작업 전에도 배너 '멈춤'이 먹게(예전엔 작업이 시작될 때만 연결됨)
         svc?.overlay?.showVoiceBanner("말씀하세요 · 끝내려면 '끝'")
+        if (uiForeground) pipRequest.tryEmit(true) // 앱의 '말하기'로 시작했으면 조작할 화면이 보이게 비켜 준다(PiP 꺼짐이면 뒤로 숨음)
         liveJob = scope.launch {
             var quiet = 0
             while (live) {
-                if (current != null || voice.speaking || awaitingFollow) { delay(150); continue } // 작업 중엔 작업용 듣기가 받는다
+                if (current != null || voice.speaking) { delay(150); continue } // 작업 중엔 작업용 듣기가 받는다
                 val h = listenOnce(7000, early = if (pending == null) LiveMatcher::completeEnough else null)
                 if (!live) break
                 val t = h?.text?.trim().orEmpty()
@@ -492,6 +457,11 @@ class Controller(private val app: App) : AgentUi, MainAgent.Host {
         app.store.add(Msg("user", t, voice = true))
         val s = svc ?: return reply("접근성 서비스가 꺼져 있어요")
         s.overlay.banner("“$t”")
+        // 잠금 화면에서 불렀으면(측면 버튼) 잠금부터: '잠겨 있어도 작업'이 켜져 있으면 풀고, 아니면 부탁
+        if (app.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+            if (!app.prefs.unlockEnabled) return reply("잠금을 풀어 주시면 할게요")
+            com.johun.fst.service.Unlocker.unlock(s, app.prefs.unlockCode.ifEmpty { null })?.let { return reply("잠금을 풀지 못했어요: $it") }
+        }
         val cmd = QuickCommand.parse(t, lastScroll, System.currentTimeMillis())
         lastScroll = null
         when (cmd) {

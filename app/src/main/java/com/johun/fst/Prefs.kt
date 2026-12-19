@@ -34,8 +34,6 @@ data class Profile(
     }
 }
 
-/** 저장된 자주 쓰는 명령. */
-data class SavedCommand(val label: String, val text: String)
 
 class Prefs(ctx: Context) {
     companion object {
@@ -132,10 +130,6 @@ class Prefs(ctx: Context) {
         runCatching { EngineChoice.valueOf(sp.getString("engine_${role.name}", "")!!) }.getOrDefault(EngineChoice.AUTO)
 
     fun setEngineChoice(role: Role, c: EngineChoice) = sp.edit().putString("engine_${role.name}", c.name).apply()
-
-    var savedCommands: List<SavedCommand>
-        get() = JSONArray(sp.getString("saved", "[]")).let { a -> (0 until a.length()).map { a.getJSONObject(it).let { o -> SavedCommand(o.getString("label"), o.getString("text")) } } }
-        set(v) = sp.edit().putString("saved", JSONArray(v.map { JSONObject().put("label", it.label).put("text", it.text) }).toString()).apply()
 
     /** 접근성이 한 번이라도 켜졌었는지(업데이트 후 꺼짐 감지). */
     var a11yWasOn: Boolean

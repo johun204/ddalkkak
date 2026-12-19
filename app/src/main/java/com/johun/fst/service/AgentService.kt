@@ -38,7 +38,7 @@ class AgentService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { App.get(this).controller.stopNow(); return START_STICKY }
         if (intent?.action == ACTION_SAY) {
-            // 알림에서 바로 입력한 명령 → 채팅과 같은 입력으로
+            // 알림에서 바로 입력한 명령 → 글 명령 입력(메인 에이전트)으로
             androidx.core.app.RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_TEXT)?.toString()?.trim()
                 ?.takeIf { it.isNotEmpty() }?.let { App.get(this).controller.submit(it) }
             // 다시 올려야 입력칸의 '보내는 중' 표시가 사라진다
@@ -61,7 +61,7 @@ class AgentService : Service() {
         val input = androidx.core.app.RemoteInput.Builder(KEY_TEXT).setLabel("예: 유튜브에서 고양이 검색해 줘").build()
         val sayAction = NotificationCompat.Action.Builder(0, "명령 입력", say).addRemoteInput(input).setAllowGeneratedReplies(false).build()
         return NotificationCompat.Builder(this, App.CH_RUN).setSmallIcon(R.drawable.ic_fst)
-            .setContentTitle("FST 대기 중").setContentText("알림에서 바로 입력하거나 타일·채팅으로 부르세요")
+            .setContentTitle("FST 작업 중").setContentText("알림에서 바로 명령을 넣거나 멈출 수 있어요")
             .setContentIntent(open).addAction(sayAction).addAction(0, "멈춤", stop).setOngoing(true).build()
     }
 

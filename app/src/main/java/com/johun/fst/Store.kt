@@ -35,7 +35,7 @@ data class Session(
     val messages: MutableList<Msg> = mutableListOf(), val tasks: MutableList<TaskLog> = mutableListOf(),
 )
 
-/** 세션(대화 + 조작 기록)을 앱 내부 파일로 저장한다. 채팅·음성 모두 기록. */
+/** 세션(대화 + 조작 기록)을 앱 내부 파일로 저장한다. 말한 것·한 일 모두 기록. */
 class Store(private val ctx: Context) {
     private val dir = File(ctx.filesDir, "sessions").apply { mkdirs() }
     private val _list = MutableStateFlow<List<Session>>(emptyList())
