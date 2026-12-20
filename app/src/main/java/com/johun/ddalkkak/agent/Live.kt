@@ -243,6 +243,18 @@ object Judge {
      * "X 눌러" 처럼 한 낱말을 누르라는 말인데 모델이 고른 요소 글자가 X 와 전혀 다르면 true(짐작 → 사용자에게 묻기).
      * 여러 낱말 목표("설정에서 블루투스 눌러")는 중간 단계 누르기가 정상이라 건드리지 않는다.
      */
+    /**
+     * 켜고 끄는 스위치인데 말에 그 이름이 없으면 true(묻고 누른다). 주변 말("여기서 빼도 돼")을 듣고 Gemini 가
+     * Wi-Fi 스위치를 네 번 누른 일(실기기 12-20) 대비 — 상태를 바꾸는 건 말한 것일 때만.
+     */
+    fun unsureSwitch(goal: String, el: UiElement): Boolean {
+        if (el.checked == null) return false
+        val l = LiveMatcher.norm(el.label)
+        if (l.isEmpty()) return true
+        val g = LiveMatcher.norm(goal)
+        return !g.contains(l) && goal.split(' ').map { LiveMatcher.norm(it) }.none { it.length >= 2 && l.contains(it) }
+    }
+
     fun unsureTap(goal: String, label: String): Boolean {
         val words = TAP_GOAL.matchEntire(goal.trim())?.groupValues?.get(1)?.split(' ')?.map { LiveMatcher.norm(it) }
             ?.filter { it.isNotEmpty() && it !in GENERIC } ?: return false

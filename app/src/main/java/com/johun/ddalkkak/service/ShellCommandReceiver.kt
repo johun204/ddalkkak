@@ -29,6 +29,13 @@ class ShellCommandReceiver : BroadcastReceiver() {
             i.hasExtra("model") -> app.prefs.server()?.let { p -> Log.i(TAG, "model ${p.model} → ${i.getStringExtra("model")}"); app.prefs.setServer(p.copy(model = i.getStringExtra("model")!!)) }
             i.getBooleanExtra("faketouch", false) -> FstAccessibilityService.instance?.overlay?.onUserTouch?.invoke("adb 시험")
             i.getBooleanExtra("voice", false) -> ctl.startLive()
+            // 음성 인식 시험: 앱 외부 파일 폴더의 소리 파일을 스피커로 튼다(듣는 중에 틀면 사람이 말한 것처럼)
+            i.hasExtra("play") -> runCatching {
+                android.media.MediaPlayer().apply {
+                    setDataSource(java.io.File(app.getExternalFilesDir(null), i.getStringExtra("play")!!).path)
+                    setOnCompletionListener { it.release() }; prepare(); start()
+                }
+            }.onFailure { Log.w(TAG, "play 실패 $it") }
             // 테두리만 잠깐 보여 준다(조작 없음): frame=work 조작 중, frame=listen 듣는 중
             i.hasExtra("frame") -> FstAccessibilityService.instance?.overlay?.let { o ->
                 val listen = i.getStringExtra("frame") == "listen"

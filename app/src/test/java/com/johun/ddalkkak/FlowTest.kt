@@ -169,4 +169,12 @@ class FlowTest {
         val b = com.johun.ddalkkak.voice.Voice.biasList(listOf("로그인", " 로그인 ", "", "아주 긴 글자가 스무 자를 넘는 설명 문장입니다", "  회원\n가입 "), listOf("맞아"), listOf("유튜브", "로그인"), max = 4)
         assertEquals(listOf("로그인", "회원 가입", "맞아", "유튜브"), b) // 화면 먼저, 공백 정리, 긴 글·빈 글·중복 빼고, 최대 개수
     }
+
+    @Test fun switchNeedsItsName() {
+        val wifi = UiElement(1, Box(0, 0, 100, 100), "Wi-Fi", "", "android.widget.Switch", true, false, false, false, checked = true)
+        assertTrue(Judge.unsureSwitch("여기서 빼도 돼", wifi)) // 주변 말 → 묻기
+        assertFalse(Judge.unsureSwitch("와이파이 말고 wi-fi 꺼 줘", wifi))
+        assertFalse(Judge.unsureSwitch("Wi-Fi 꺼", wifi))
+        assertFalse(Judge.unsureSwitch("여기서 빼도 돼", el(2, "Wi-Fi", 0, 0, 1, 1))) // 스위치가 아니면 해당 없음
+    }
 }

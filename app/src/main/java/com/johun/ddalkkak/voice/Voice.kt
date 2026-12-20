@@ -85,13 +85,16 @@ class Voice(private val ctx: Context) {
     /** 처음 한 번: 한국어 온디바이스 팩이 깔려 있으면 온디바이스, 아니면 기본(팩이 받을 수 있으면 내려받기를 부탁해 둔다) */
     private suspend fun engine(): SpeechRecognizer {
         recognizer?.let { return it }
-        if (onDevice == null) onDevice = SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx) && koreanOnDevice()
+        // 확인에 쓴 온디바이스 인식기를 그대로 쓴다(따로 만들고 없애면 서비스 연결이 끊겨 오류 11, 폴드8 실측)
+        val probe = if (onDevice != false && SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)) SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) else null
+        if (onDevice == null) onDevice = probe != null && koreanOnDevice(probe)
         Log.i(TAG, "음성 인식: " + if (onDevice == true) "온디바이스(Google)" else "폰 기본 서비스")
-        return (if (onDevice == true) SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) else SpeechRecognizer.createSpeechRecognizer(ctx)).also { recognizer = it }
+        if (onDevice == true) return probe!!.also { recognizer = it }
+        probe?.destroy()
+        return SpeechRecognizer.createSpeechRecognizer(ctx).also { recognizer = it }
     }
 
-    private suspend fun koreanOnDevice(): Boolean {
-        val probe = SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
+    private suspend fun koreanOnDevice(probe: SpeechRecognizer): Boolean {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE, LANG)
         return try {
             withTimeoutOrNull(3000) {
@@ -108,7 +111,7 @@ class Voice(private val ctx: Context) {
                     })
                 }
             } ?: false
-        } finally { probe.destroy() }
+        } catch (e: Exception) { Log.w(TAG, "온디바이스 확인 실패 $e"); false }
     }
 
     private suspend fun listenWith(r: SpeechRecognizer, silenceMs: Long, bias: List<String>, onPartial: (String) -> Unit): Heard =

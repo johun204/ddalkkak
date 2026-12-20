@@ -344,7 +344,7 @@ class Controller(private val app: App) {
                             val known = if (done.isEmpty() || a.mark != null) screen else s.readScreen(withShot = false)
                             var el = known.element(a.mark)
                             // "X 눌러" 인데 모델이 X 와 다른 글자를 누르려 하면 짐작으로 누르지 않고 후보를 보여 묻는다
-                            if (a.type == "tap" && el != null && Judge.unsureTap(t.goal, el.label)) {
+                            if (a.type == "tap" && el != null && (Judge.unsureTap(t.goal, el.label) || Judge.unsureSwitch(t.goal, el))) {
                                 val cands = (LiveMatcher.candidates(t.goal, known.elements)?.second.orEmpty() + el).distinctBy { it.mark }
                                 el = pickNumbered(s, known, cands) ?: run { err = CANCELLED; null }
                                 if (el == null) continue
