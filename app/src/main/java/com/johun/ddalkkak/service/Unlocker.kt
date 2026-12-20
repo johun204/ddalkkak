@@ -28,10 +28,11 @@ object Unlocker {
             if (!km.isDeviceSecure) return waitUnlocked(km)
             if (code.isNullOrEmpty()) return "저장된 잠금 PIN·비밀번호·패턴이 없어요"
             // 입력 칸이 아직 안 보이면 그때만 위로 밀어 올린다(패턴 칸 위로 밀면 틀린 시도로 세어질 수 있음)
-            if (!inputShown(svc)) {
+            // 입력 칸이 늦게 뜰 수 있어 잠깐 기다리고, 그래도 없으면 위로 한 번 밀고(오동작 방지 필터·잠금 화면) 다시 기다린다
+            if (!waitInput(svc, 1500)) {
                 val (w, h) = svc.screenSize()
                 svc.swipe(w / 2, h * 85 / 100, w / 2, h * 30 / 100, 250)
-                delay(800)
+                waitInput(svc, 2000)
             }
             Pattern.parse(code)?.let { cells -> return drawPattern(svc, km, cells) }
 
@@ -57,6 +58,11 @@ object Unlocker {
         } finally {
             runCatching { wake.release() }
         }
+    }
+
+    private suspend fun waitInput(svc: FstAccessibilityService, ms: Long): Boolean {
+        repeat((ms / 250).toInt()) { if (inputShown(svc)) return true; delay(250) }
+        return inputShown(svc)
     }
 
     /** 잠금 입력(패턴 칸·숫자 키·입력칸)이 보이는지 */

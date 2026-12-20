@@ -274,6 +274,18 @@ private fun UnlockCode(app: App) {
     var first by remember { mutableStateOf<List<Int>?>(null) }
     var msg by remember { mutableStateOf(if (saved.isEmpty()) "" else if (saved.startsWith("P:")) "패턴 저장돼 있음" else "PIN·비밀번호 저장돼 있음") }
     Text("화면이 잠기면 켜고 이걸로 풀어요. 이 폰 안에만 암호화해 두고 AI·서버·기록에는 보내지 않아요.", fontSize = 12.sp)
+    // Android 14+: 화면을 켜려면 '화면 켜기' 특별 접근을 사용자가 허용해야 한다(안 하면 꺼진 잠금 화면을 깨우지 못함, 폴드8 실측)
+    val ctx = LocalContext.current
+    val screenOn = remember { runCatching {
+        ctx.getSystemService(android.app.AppOpsManager::class.java).unsafeCheckOpNoThrow("android:turn_screen_on", android.os.Process.myUid(), ctx.packageName) == android.app.AppOpsManager.MODE_ALLOWED
+    }.getOrDefault(true) }
+    if (!screenOn) {
+        Text("⚠ '화면 켜기'를 허용해야 꺼진 잠금 화면을 켜서 풀 수 있어요", fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+        TextButton(onClick = {
+            runCatching { ctx.startActivity(Intent("android.settings.TURN_SCREEN_ON_SETTINGS", Uri.parse("package:${ctx.packageName}"))) }
+                .recoverCatching { ctx.startActivity(Intent("android.settings.TURN_SCREEN_ON_SETTINGS")) }
+        }, contentPadding = PaddingValues(0.dp)) { Text("화면 켜기 허용하기 ›") }
+    }
     Row { listOf("PIN·비밀번호", "패턴").forEachIndexed { i, l -> FilterChip(pattern == (i == 1), { pattern = i == 1; first = null }, { Text(l) }, Modifier.padding(end = 8.dp)) } }
     if (msg.isNotEmpty()) Text(msg, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
     if (!pattern) OutlinedTextField(code, { code = it; if (it.isNotEmpty()) { app.prefs.unlockCode = it; msg = "PIN·비밀번호 저장됨" } },
