@@ -196,4 +196,15 @@ class FlowTest {
         assertEquals(com.johun.ddalkkak.Updater.Release("3.5.0", "https://e/a.apk"), r)
         assertNull(U.parse("""{"tag_name":"v1","assets":[]}"""))
     }
+
+    @Test fun openAppEndsWhenOpened() {
+        listOf("인스타 켜 봐", "인스타 켜봐", "유튜브 열어 줘", "카톡 실행해 봐", "설정 켜", "카카오톡 앱 열어").forEach {
+            val a = act(it); assertEquals(it, "open_app", a?.type)
+        }
+        assertEquals("인스타", act("인스타 켜 봐")?.app)
+        val open = Action("open_app", app = "Instagram")
+        assertNotNull(Judge.autoDone("인스타 켜 봐", open, true, "", "Instagram"))
+        assertNull(Judge.autoDone("인스타에서 팔로잉 목록 보여 줘", open, true, "", "Instagram")) // 앱 연 뒤 할 일이 있으면 계속
+        assertTrue(Judge.openAppOnly("유튜브 열어 줘")); assertFalse(Judge.openAppOnly("유튜브에서 고양이 검색해"))
+    }
 }

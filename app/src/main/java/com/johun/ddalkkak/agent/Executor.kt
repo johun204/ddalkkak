@@ -65,7 +65,7 @@ class Executor(private val svc: FstAccessibilityService) {
             "notifications" -> if (svc.global(GLOBAL_ACTION_NOTIFICATIONS)) null else "알림창 실패"
             "open_app" -> {
                 val (pkg, _) = svc.resolveApp(a.app.orEmpty()) ?: return "'${a.app}' 앱을 찾지 못했어요"
-                if (svc.launch(pkg)) null else "앱을 열지 못했어요"
+                if (svc.launch(pkg, fresh = a.amount == "fresh")) null else "앱을 열지 못했어요"
             }
             "wait" -> { delay(2000); null }
             else -> "모르는 동작 ${a.type}"

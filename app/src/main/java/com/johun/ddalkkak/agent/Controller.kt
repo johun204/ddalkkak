@@ -300,10 +300,11 @@ class Controller(private val app: App) {
 
             // 첫 단계: 말이 앱 이름으로 시작하고 지금 그 앱이 아니면 모델 없이 그 앱부터 연다
             if (t.step == 1) s.goalApp(t.goal)?.takeIf { it.pkg != screen.pkg }?.let { opener ->
-                val a = Action("open_app", app = opener.label)
+                val a = Action("open_app", app = opener.label, amount = "fresh") // "설정에서 X" 는 설정 첫 화면부터
                 act(s, a, screen, null, t)?.let { return Result("막힘", it) }
                 t.history += "${t.step}. ${a.describe()} → 앱 열림"; steps += a.describe()
                 s.settle(maxMs = 3000)
+                Judge.autoDone(t.goal, a, true, "", opener.label)?.let { return Result("완료", it) }
                 continue
             }
 
@@ -359,15 +360,17 @@ class Controller(private val app: App) {
                 }
             }
             val t0 = System.currentTimeMillis()
+            var raw = ""
             try {
                 ensureVisibleForGemini()
                 t.modelCalls++
-                engine.call(req) { splitter.add(it) }
+                raw = engine.call(req) { splitter.add(it) }
             } catch (e: EngineException) {
                 if (!e.background) { lines.close(); runner.join(); return Result("막힘", e.message ?: "AI 오류") }
                 // Gemini: 창이 안 보여 거부 → 작은 창을 띄우고 한 번 더
-                ensureVisibleForGemini(force = true); engine.call(req) { splitter.add(it) }
+                ensureVisibleForGemini(force = true); raw = engine.call(req) { splitter.add(it) }
             } finally { splitter.finish(); lines.close() }
+            Log.i("FST_LIVE", "모델 답: " + raw.replace('\n', '⏎').take(200))
             runner.join()
             progress(t, "${engine.label} ${System.currentTimeMillis() - t0}ms")
             Log.i("FST_LIVE", "'${t.goal}' ${t.step}단계 · 말끝→모델 끝 ${System.currentTimeMillis() - t.startedAt}ms · ${engine.label} · 동작 ${done.size}개 · ${err ?: "성공"}")

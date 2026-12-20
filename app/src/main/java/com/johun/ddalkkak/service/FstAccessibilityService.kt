@@ -218,10 +218,11 @@ class FstAccessibilityService : AccessibilityService() {
     fun resolveApp(name: String): Pair<String, String>? = AppResolver.resolve(this, name)
     fun goalApp(goal: String) = AppResolver.goalApp(AppResolver.installed(this), goal)
 
-    fun launch(pkg: String): Boolean {
+    /** fresh 면 지난번 보던 화면이 아니라 앱 첫 화면부터(설정이 '무선 디버깅' 화면에서 열려 헤매던 것, 실기기 12-20) */
+    fun launch(pkg: String, fresh: Boolean = false): Boolean {
         overlay.markOwnAction(2500)
         val i = packageManager.getLaunchIntentForPackage(pkg) ?: return false
-        startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
+        startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or (if (fresh) Intent.FLAG_ACTIVITY_CLEAR_TASK else Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)))
         return true
     }
 }

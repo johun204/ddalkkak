@@ -292,6 +292,10 @@ object Judge {
         return t.length >= 2 && t != appName.lowercase().replace(" ", "") && rest.contains(t)
     }
 
+    /** 앱 열기만 하는 말("인스타 켜 봐", "유튜브 열어 줘", "카톡 실행해 봐") */
+    private val OPEN_APP_ONLY = Regex("^\\S+(?: \\S+)?(?: 앱)?(?:을|를)? ?(열어|실행|실행해|켜|띄워|열기)(?: ?(봐|볼래|줘|주세요|줄래|해 ?줘|해 ?봐))?[.!]*$")
+    fun openAppOnly(goal: String) = OPEN_APP_ONLY.matches(goal.trim())
+
     private val SEARCH_GOAL = Regex("검색(해|하기|해 ?줘|해 ?주세요|결과 ?보기)?[.!]*$")
     private val OPEN_GOAL = Regex("(화면|탭|페이지|메뉴)?\\s*(열기|열어|열어 ?줘|열어 ?주세요|보여 ?줘|들어가기|들어가 ?줘)[.!]*$")
 
@@ -305,6 +309,8 @@ object Judge {
         val q = a.text?.trim().orEmpty()
         if (a.type == "type" && a.submit && q.isNotEmpty() && SEARCH_GOAL.containsMatchIn(g) && g.contains(q)) return "'$q' 검색 결과 화면을 열었어요"
         if (OPEN_GOAL.containsMatchIn(g) && titleMatchesGoal(title, g, appName)) return "'${title.trim()}' 화면을 열었어요"
+        // "X 켜 봐" 는 앱이 열리면 끝(앱을 연 뒤 팔로잉·게시물을 누르며 헤매던 것, 실기기 12-20)
+        if (a.type == "open_app" && openAppOnly(g)) return "'${a.app.orEmpty()}' 을(를) 열었어요"
         val l = tapped.trim()
         if (a.type == "tap" && OPEN_GOAL.containsMatchIn(g) && l.length in 2..15 && titleMatchesGoal(l, g, appName)) return "'$l' 을(를) 열었어요"
         // "X 눌러 줘"에서 X 의 낱말이 든 것을 눌렀으면 끝(맞는 걸 누르고도 제목을 또 누르며 헤매던 것, 실기기 12-20)

@@ -130,7 +130,8 @@ object QuickCommand {
             return Action("scroll", direction = dir)
         }
         // "카카오톡 열어", "유튜브 앱 실행", "설정 켜"
-        Regex("^(.+?)(?: 앱)?(?:을|를)? ?(열어|실행|켜|띄워|열기|들어가)$").matchEntire(t)?.let { m ->
+        // "켜 봐", "열어 볼래", "실행해 봐" 처럼 끝말이 붙어도(예전엔 '봐'가 붙으면 모델로 가서 앱을 연 뒤 이것저것 눌렀다, 12-20)
+        Regex("^(.+?)(?: 앱)?(?:을|를)? ?(열어|실행|실행해|켜|띄워|열기|들어가)(?: ?(봐|볼래|줘|주세요|줄래))?$").matchEntire(t)?.let { m ->
             val name = m.groupValues[1].trim().trim('"', '\'')
             if (name.isNotEmpty() && name.length <= 20 && name.split(' ').size <= 2) return Action("open_app", app = name)
         }
