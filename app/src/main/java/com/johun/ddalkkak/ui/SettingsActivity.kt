@@ -41,6 +41,7 @@ import com.johun.ddalkkak.App
 import com.johun.ddalkkak.Header
 import com.johun.ddalkkak.Prefs
 import com.johun.ddalkkak.Profile
+import com.johun.ddalkkak.Updater
 import com.johun.ddalkkak.engine.RemoteApiEngine
 import com.johun.ddalkkak.service.AppResolver
 import com.johun.ddalkkak.service.FstAccessibilityService
@@ -139,6 +140,9 @@ private fun Home(app: App, open: (Page) -> Unit) {
         Nav("확인받을 앱", "${app.prefs.confirmApps.size}개 · 누를 때마다 물어봐요") { open(Page.CONFIRM) }
         Nav("항상 확인할 낱말", "${app.prefs.keywords.size}개 · 이 글자의 버튼은 늘 물어봐요") { open(Page.KEYWORDS) }
         TextButton(onClick = { app.store.clear() }, Modifier.padding(top = 8.dp)) { Text("기록 모두 지우기") }
+
+        Section("정보")
+        VersionRow()
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -316,4 +320,38 @@ private fun PatternPad(onDone: (List<Int>) -> Unit) {
             for (c in 1..9) drawCircle(if (c in cells) color else dot, radius = if (c in cells) 22f else 12f, center = center(c))
         }
     }
+}
+
+/** 버전과 업데이트: 최신 릴리스가 더 새 버전이면 '업데이트'로 받아 바로 설치 */
+@Composable
+private fun VersionRow() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val mine = remember { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty() }
+    var latest by remember { mutableStateOf<Updater.Release?>(null) }
+    var state by remember { mutableStateOf("최신 버전 확인 중…") }
+    LaunchedEffect(Unit) {
+        latest = Updater.latest()
+        state = when {
+            latest == null -> "최신 버전을 확인하지 못했어요"
+            Updater.newer(latest!!.version, mine) -> "새 버전 ${latest!!.version} 이 있어요"
+            else -> "최신 버전이에요"
+        }
+    }
+    Text("버전 $mine", fontWeight = FontWeight.Bold)
+    Text(state, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val l = latest
+    if (l != null && Updater.newer(l.version, mine)) Button(onClick = {
+        // 이 앱이 설치를 할 수 있게 허용돼 있어야 한다(처음 한 번)
+        if (!ctx.packageManager.canRequestPackageInstalls()) {
+            ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")))
+            state = "'이 출처 허용'을 켜고 돌아와 다시 눌러 주세요"; return@Button
+        }
+        scope.launch {
+            state = "내려받는 중…"
+            runCatching { Updater.download(ctx, l.apkUrl) { p -> state = "내려받는 중 $p%" } }
+                .onSuccess { state = "설치 창을 띄워요"; runCatching { Updater.install(ctx, it) }.onFailure { e -> state = "설치하지 못했어요: ${e.message}" } }
+                .onFailure { state = "내려받지 못했어요: ${it.message}" }
+        }
+    }, modifier = Modifier.padding(top = 6.dp)) { Text("업데이트 (${l.version})") }
 }

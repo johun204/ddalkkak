@@ -187,4 +187,13 @@ class FlowTest {
         assertNotNull(Judge.autoDone("설정에서 블루투스 눌러", tap, true, "연결", "설정", "블루투스"))
         assertNull(Judge.autoDone("유튜브 열어", tap, true, "YouTube", "YouTube", "유튜브 뮤직")) // 누르기 말이 아니면 해당 없음
     }
+
+    @Test fun updateVersions() {
+        val U = com.johun.ddalkkak.Updater
+        assertTrue(U.newer("3.4.1", "3.4.0")); assertTrue(U.newer("3.10.0", "3.9.9")); assertTrue(U.newer("4.0", "3.9.9"))
+        assertFalse(U.newer("3.4.0", "3.4.0")); assertFalse(U.newer("3.3.9", "3.4.0"))
+        val r = U.parse("""{"tag_name":"v3.5.0","assets":[{"name":"notes.txt","browser_download_url":"x"},{"name":"ddalkkak-v3.5.0.apk","browser_download_url":"https://e/a.apk"}]}""")
+        assertEquals(com.johun.ddalkkak.Updater.Release("3.5.0", "https://e/a.apk"), r)
+        assertNull(U.parse("""{"tag_name":"v1","assets":[]}"""))
+    }
 }
