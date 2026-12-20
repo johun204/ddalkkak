@@ -131,6 +131,8 @@ class FstAccessibilityService : AccessibilityService() {
         return gesture(GestureDescription.Builder().addStroke(stroke(path, 0, ms)).build(), ms)
     }
 
+    private val BACK_LABELS = listOf("뒤로", "뒤로 가기", "뒤로가기", "Back", "Navigate up", "상위 메뉴로 이동", "위로 이동")
+
     fun global(a: Int): Boolean { overlay.markOwnAction(2000); return performGlobalAction(a) }
 
     /*
@@ -141,11 +143,24 @@ class FstAccessibilityService : AccessibilityService() {
         startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
     }.getOrDefault(false)
 
+    /**
+     * 뒤로: 시스템 뒤로 → 잠깐 뒤 한 번 더 → 화면의 '뒤로' 버튼(3버튼 내비게이션 바 먼저, 다음 앱의 '상위 메뉴로 이동').
+     * 가장자리 스와이프는 쓰지 않는다(제스처 내비게이션을 안 쓰는 폰이 있음, 사용자 12-21).
+     */
     suspend fun back(): Boolean {
         if (global(GLOBAL_ACTION_BACK)) return true
-        val (w, h) = screenSize()
-        return swipe(1, h / 2, w * 2 / 5, h / 2, 250)
+        delay(300)
+        if (global(GLOBAL_ACTION_BACK)) return true
+        val nodes = windows.sortedByDescending { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM }
+            .mapNotNull { it.root }.flatMap { all(it) }
+        val btn = nodes.firstOrNull { n -> (n.isClickable || n.parent?.isClickable == true) && BACK_LABELS.any { l -> label(n).equals(l, true) } }
+            ?: return false
+        return clickNode(if (btn.isClickable) btn else btn.parent)
     }
+
+    private fun label(n: AccessibilityNodeInfo) = (n.contentDescription?.toString()?.takeIf { it.isNotBlank() } ?: n.text?.toString().orEmpty()).trim()
+    private fun all(n: AccessibilityNodeInfo, d: Int = 0): List<AccessibilityNodeInfo> =
+        if (d > 40) emptyList() else listOf(n) + (0 until n.childCount).mapNotNull { n.getChild(it) }.flatMap { all(it, d + 1) }
 
     fun setText(n: AccessibilityNodeInfo, text: String): Boolean {
         overlay.markOwnAction(1200)

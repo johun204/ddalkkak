@@ -60,7 +60,8 @@ object QuickCommand {
     private val BACK = Regex("^(뒤로|뒤로가기|이전화면|이전화면으로|이전으로|전화면으로|앞화면으로|뒤로가기버튼)(을|를)?(눌러|눌러줘)?$TAIL$|^(돌아가|나가)(줘|주세요|기)?$")
     // 손가락 방향: "위로 스와이프/쓸어 올려/밀어 올려/넘겨" = 손가락이 위로 = 쇼츠·릴스 다음 영상
     private val SWIPE = Regex("^(위|아래|왼쪽|오른쪽)(으로|로)?(스와이프|쓸어|밀어)(올려|내려|넘겨)?$TAIL$")
-    private val NEXT = Regex("^(다음|다음영상|다음거|다음꺼|다음쇼츠|다음릴스|넘겨|넘기기|다음으로넘겨)(영상|거|꺼)?(으로|로)?(넘겨)?$TAIL$")
+    // 맨말 "다음"·"넘겨"는 영상 말고도 뜻이 많아(가입 화면 '다음' 등) 모델에게 맡긴다
+    private val NEXT = Regex("^(다음영상|다음쇼츠|다음릴스)(으로|로)?(넘겨)?$TAIL$")
     private val PREV = Regex("^(이전영상|이전거|이전꺼|전영상|아까영상)(으로|로)?$TAIL$")
 
     /**
@@ -134,11 +135,6 @@ object QuickCommand {
         Regex("^(.+?)(?: 앱)?(?:을|를)? ?(열어|실행|실행해|켜|띄워|열기|들어가)(?: ?(봐|볼래|줘|주세요|줄래))?$").matchEntire(t)?.let { m ->
             val name = m.groupValues[1].trim().trim('"', '\'')
             if (name.isNotEmpty() && name.length <= 20 && name.split(' ').size <= 2) return Action("open_app", app = name)
-        }
-        // "안녕 입력", "'안녕하세요'라고 입력해", "검색창에 날씨 입력" 은 대상이 애매하므로 메인으로
-        Regex("^[\"'“]?(.+?)[\"'”]?(?:이?라고)? ?(?:입력|쳐|타이핑)$").matchEntire(t)?.let { m ->
-            val text = m.groupValues[1].trim()
-            if (text.isNotEmpty() && !text.contains("에 ")) return Action("type", text = text)
         }
         return null
     }

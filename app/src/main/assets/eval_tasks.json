@@ -1,22 +1,241 @@
 [
-  {"id": "set-about", "goal": "설정 앱에서 휴대전화 정보 화면 열기", "pkg": "com.android.settings", "text": ["모델 이름", "일련번호", "소프트웨어 정보"]},
-  {"id": "set-battery", "goal": "설정에서 배터리 화면 열기", "pkg": null, "text": ["배터리"], "reset": ["com.android.settings", "com.samsung.android.lool"]},
-  {"id": "set-wifi", "goal": "설정에서 Wi-Fi 화면 열기", "pkg": "com.android.settings", "text": ["Wi-Fi"]},
-  {"id": "set-bt", "goal": "설정에서 블루투스 화면 열기", "pkg": "com.android.settings", "text": ["블루투스"]},
-  {"id": "set-dark", "goal": "설정의 디스플레이 화면에서 다크 모드 항목이 보이게 하기", "pkg": "com.android.settings", "text": ["다크 모드"]},
-  {"id": "set-font", "goal": "설정에서 글자 크기와 스타일 화면 열기", "pkg": "com.android.settings", "text": ["글자 크기"]},
-  {"id": "yt-search", "goal": "유튜브에서 고양이 검색 결과 보기", "pkg": "com.google.android.youtube", "text": ["고양이"]},
-  {"id": "yt-subs", "goal": "유튜브 구독 탭 열기", "pkg": "com.google.android.youtube", "text": ["구독"]},
-  {"id": "ps-kakao", "goal": "Play 스토어에서 카카오톡 앱 페이지 열기", "pkg": "com.android.vending", "text": ["카카오톡"]},
-  {"id": "ps-search", "goal": "Play 스토어에서 토스 검색 결과 보기", "pkg": "com.android.vending", "text": ["토스"]},
-  {"id": "chrome-naver", "goal": "크롬에서 naver.com 열기", "pkg": "com.android.chrome", "text": ["naver", "네이버"]},
-  {"id": "clock-timer", "goal": "시계 앱에서 타이머 탭 열기", "pkg": "com.sec.android.app.clockpackage", "text": ["타이머"]},
-  {"id": "calc", "goal": "계산기에서 12+34 계산하기", "pkg": "com.sec.android.app.popupcalculator", "text": ["46"]},
-  {"id": "calendar", "goal": "캘린더 앱 열기", "pkg": "com.samsung.android.calendar", "text": []},
-  {"id": "gallery-album", "goal": "갤러리 앱에서 앨범 탭 열기", "pkg": "com.sec.android.gallery3d", "text": ["앨범"]},
-  {"id": "files-download", "goal": "내 파일 앱에서 다운로드 폴더 열기", "pkg": "com.sec.android.app.myfiles", "text": ["다운로드", "Download"]},
-  {"id": "kakao-friends", "goal": "카카오톡 친구 탭 열기", "pkg": "com.kakao.talk", "text": ["친구"]},
-  {"id": "msg-open", "goal": "메시지 앱 열기", "pkg": "com.samsung.android.messaging", "text": []},
-  {"id": "notif", "goal": "알림창 내리기", "pkg": "com.android.systemui", "text": []},
-  {"id": "maps-seoul", "goal": "지도 앱에서 서울역 검색하기", "pkg": null, "text": ["서울역"], "reset": ["com.google.android.apps.maps", "com.nhn.android.nmap", "net.daum.android.map"]}
+ {
+  "id": "open-clock",
+  "goal": "시계 열어 줘",
+  "pkg": "com.sec.android.app.clockpackage",
+  "text": [],
+  "maxSteps": 1
+ },
+ {
+  "id": "open-calc",
+  "goal": "계산기 켜",
+  "pkg": "com.sec.android.app.popupcalculator",
+  "text": [],
+  "maxSteps": 1
+ },
+ {
+  "id": "open-camera",
+  "goal": "카메라 좀 실행해 줄래?",
+  "pkg": "com.sec.android.app.camera",
+  "text": [],
+  "maxSteps": 1
+ },
+ {
+  "id": "open-gallery",
+  "goal": "갤러리 앱 열어 주세요",
+  "pkg": "com.sec.android.gallery3d",
+  "text": [],
+  "maxSteps": 1
+ },
+ {
+  "id": "open-youtube",
+  "goal": "유튜브 틀어 줘",
+  "pkg": "com.google.android.youtube",
+  "text": [],
+  "maxSteps": 1
+ },
+ {
+  "id": "open-contacts",
+  "goal": "연락처 들어가",
+  "pkg": "com.samsung.android.app.contacts",
+  "text": [],
+  "maxSteps": 1
+ },
+ {
+  "id": "open-notes",
+  "goal": "메모 앱 열어",
+  "pkg": "com.samsung.android.app.notes",
+  "text": [],
+  "maxSteps": 1
+ },
+ {
+  "id": "set-wifi",
+  "goal": "와이파이 설정 화면 보여 줘",
+  "pkg": "com.android.settings",
+  "text": [
+   "Wi-Fi"
+  ],
+  "maxSteps": 4
+ },
+ {
+  "id": "set-bt",
+  "goal": "블루투스 설정으로 가 줘",
+  "pkg": "com.android.settings",
+  "text": [
+   "블루투스"
+  ],
+  "maxSteps": 4
+ },
+ {
+  "id": "set-battery",
+  "goal": "배터리 사용량 볼 수 있는 화면 열어 줘",
+  "pkg": null,
+  "text": [
+   "배터리"
+  ],
+  "maxSteps": 5
+ },
+ {
+  "id": "set-bright",
+  "goal": "화면 밝기 바꾸는 곳으로 가 줘",
+  "pkg": "com.android.settings",
+  "text": [
+   "밝기"
+  ],
+  "maxSteps": 5
+ },
+ {
+  "id": "set-ringtone",
+  "goal": "벨소리 바꾸는 설정 보여 줘",
+  "pkg": "com.android.settings",
+  "text": [
+   "벨소리"
+  ],
+  "maxSteps": 5
+ },
+ {
+  "id": "set-about",
+  "goal": "내 폰 모델명 확인하는 화면 열어 줘",
+  "pkg": "com.android.settings",
+  "text": [
+   "모델 이름",
+   "모델명"
+  ],
+  "maxSteps": 5
+ },
+ {
+  "id": "set-font",
+  "goal": "글자 크기 키우는 설정 찾아 줘",
+  "pkg": "com.android.settings",
+  "text": [
+   "글자 크기"
+  ],
+  "maxSteps": 6
+ },
+ {
+  "id": "clock-alarm",
+  "goal": "알람 목록 보여 줘",
+  "pkg": "com.sec.android.app.clockpackage",
+  "text": [
+   "알람"
+  ],
+  "maxSteps": 3
+ },
+ {
+  "id": "clock-timer",
+  "goal": "타이머 화면 열어 줘",
+  "pkg": "com.sec.android.app.clockpackage",
+  "text": [
+   "타이머"
+  ],
+  "maxSteps": 3
+ },
+ {
+  "id": "clock-stopwatch",
+  "goal": "스톱워치 켜 줘",
+  "pkg": "com.sec.android.app.clockpackage",
+  "text": [
+   "스톱워치"
+  ],
+  "maxSteps": 3
+ },
+ {
+  "id": "gallery-album",
+  "goal": "갤러리에서 앨범 탭 보여 줘",
+  "pkg": "com.sec.android.gallery3d",
+  "text": [
+   "앨범"
+  ],
+  "maxSteps": 3
+ },
+ {
+  "id": "files-download",
+  "goal": "다운로드 받은 파일 폴더 열어 줘",
+  "pkg": "com.sec.android.app.myfiles",
+  "text": [
+   "다운로드",
+   "Download"
+  ],
+  "maxSteps": 5
+ },
+ {
+  "id": "dialer-keypad",
+  "goal": "전화 키패드 열어 줘",
+  "pkg": "com.samsung.android.dialer",
+  "text": [
+   "키패드"
+  ],
+  "maxSteps": 3
+ },
+ {
+  "id": "yt-subs",
+  "goal": "유튜브 구독 목록 보여 줘",
+  "pkg": "com.google.android.youtube",
+  "text": [
+   "구독"
+  ],
+  "maxSteps": 3
+ },
+ {
+  "id": "yt-search",
+  "goal": "유튜브에서 고양이 영상 찾아 줘",
+  "pkg": "com.google.android.youtube",
+  "text": [
+   "고양이"
+  ],
+  "maxSteps": 5
+ },
+ {
+  "id": "chrome-url",
+  "goal": "크롬으로 naver.com 들어가 줘",
+  "pkg": "com.android.chrome",
+  "text": [
+   "naver",
+   "네이버"
+  ],
+  "maxSteps": 5
+ },
+ {
+  "id": "ps-search",
+  "goal": "플레이스토어에서 계산기 앱 검색해 줘",
+  "pkg": "com.android.vending",
+  "text": [
+   "계산기"
+  ],
+  "maxSteps": 5
+ },
+ {
+  "id": "maps-search",
+  "goal": "지도에서 서울역 찾아 줘",
+  "pkg": "com.google.android.apps.maps",
+  "text": [
+   "서울역"
+  ],
+  "maxSteps": 5
+ },
+ {
+  "id": "calc-add",
+  "goal": "계산기로 12 더하기 34 해 줘",
+  "pkg": "com.sec.android.app.popupcalculator",
+  "text": [
+   "46"
+  ],
+  "maxSteps": 8
+ },
+ {
+  "id": "calc-mul",
+  "goal": "계산기에서 7 곱하기 8 계산해",
+  "pkg": "com.sec.android.app.popupcalculator",
+  "text": [
+   "56"
+  ],
+  "maxSteps": 7
+ },
+ {
+  "id": "notif",
+  "goal": "알림창 내려 줘",
+  "pkg": "com.android.systemui",
+  "text": [],
+  "maxSteps": 1
+ }
 ]

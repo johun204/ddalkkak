@@ -85,6 +85,8 @@ class Controller(private val app: App) {
     private var liveJob: Job? = null
     @Volatile private var turn: Turn? = null
     private var turnJob: Job? = null
+    /** 이 시각까지 말이 없으면 듣기를 끝낸다(작업·질문 중엔 무시) */
+    @Volatile private var idleUntil = 0L
     @Volatile private var pending: CompletableDeferred<Answer>? = null
     private var speakJob: Job? = null
     private val listenLock = Mutex()
@@ -111,16 +113,20 @@ class Controller(private val app: App) {
         svc?.overlay?.showVoiceBanner("말씀하세요 · 끝내려면 '끝'")
         scope.launch { if (gemini) app.nano.warm() else app.prefs.server()?.let { runCatching { com.johun.ddalkkak.engine.RemoteApiEngine.listModels(it) } } }
         if (uiForeground) pipRequest.tryEmit(true)
+        // 듣기: 처음엔 7초 안에 말을 기다리고, 작업·질문 중엔 계속 듣고(멈춤·고쳐 말하기), 끝나면 5초만 더 듣는다(사용자 12-21).
+        // 계속 열어 두면 주변 말을 명령으로 듣는다(공항에서 Wi-Fi 를 네 번 누른 일, 12-20).
+        idleUntil = System.currentTimeMillis() + FIRST_LISTEN_MS
         liveJob = scope.launch {
-            var quiet = 0
             while (live) {
                 if (voice.speaking) { delay(150); continue }
-                val h = listenOnce(7000, early = if (pending == null && turn == null) LiveMatcher::completeEnough else null)
+                val busy = pending != null || turn != null
+                val left = if (busy) 7000 else idleUntil - System.currentTimeMillis()
+                if (left < 500) break
+                val h = listenOnce(left.coerceAtMost(7000), early = if (!busy) LiveMatcher::completeEnough else null)
                 if (!live) break
                 val t = h?.text?.trim().orEmpty()
-                if (t.isEmpty()) { if (pending == null && turn == null && ++quiet >= 3) break; continue }
-                quiet = 0
-                handle(t, h!!.sttMs)
+                if (t.isNotEmpty()) handle(t, h!!.sttMs)
+                if (pending == null && turn == null && t.isNotEmpty()) idleUntil = System.currentTimeMillis() + AFTER_DONE_MS
             }
             if (live) endVoice()
         }
@@ -219,14 +225,10 @@ class Controller(private val app: App) {
                 if (a.mark != null && el == null) return say("아까 누른 '${label.orEmpty().take(15)}'이 지금 화면에 없어요")
                 (if (el != null) a.copy(mark = el.mark) else a) to el
             }
-            else -> LiveMatcher.where(t, screen.elements)?.let { el -> point(s, el, "여기예요: ${el.label.take(20)}"); return }
-                ?: LiveMatcher.match(t, screen.elements, screen.h)
-                // 확실한 하나가 없으면 후보를 테두리로 보여 주며 고른다
-                ?: LiveMatcher.candidates(t, screen.elements)?.let { (type, list) ->
-                    val el = pickNumbered(s, screen, list) ?: return
-                    Action(type, mark = el.mark) to el
-                }
-                ?: (cmd as? QuickCommand.Cmd.Do)?.action?.let { it to screen.element(it.mark) }
+            // 화면에 정확히 같은 글자가 하나뿐이면 바로, 아니면 짧은 명령(홈·뒤로·스크롤·앱 열기), 그 밖에는 모델
+            else -> LiveMatcher.match(t, screen.elements)
+                // 앱 열기는 그 이름의 앱이 실제로 있을 때만("크롬에서 naver.com 열기" 같은 말은 모델로)
+                ?: (cmd as? QuickCommand.Cmd.Do)?.action?.takeIf { it.type != "open_app" || s.resolveApp(it.app.orEmpty()) != null }?.let { it to screen.element(it.mark) }
         }
         if (quick != null) return quickAct(t, start, quick.first, screen, quick.second)
         turnJob = scope.launch {
@@ -240,7 +242,7 @@ class Controller(private val app: App) {
         var err = act(s, a, screen, el, null)
         if (err == Executor.STALE) { // 읽은 사이 화면이 바뀜 → 다시 읽어 한 번 더 찾기
             val now = s.readScreen(withShot = false)
-            err = LiveMatcher.match(said, now.elements, now.h)?.let { (a2, el2) -> act(s, a2, now, el2, null) } ?: err
+            err = LiveMatcher.match(said, now.elements)?.let { (a2, el2) -> act(s, a2, now, el2, null) } ?: err
         }
         if (err == null) {
             lastAct = a to el?.label
@@ -283,6 +285,7 @@ class Controller(private val app: App) {
             svc?.overlay?.let { if (live) it.showVoiceBanner("말씀하세요") else it.hideOperating(); it.dismissPrompt() }
             // 조작이 끝나면 작은 창을 닫는다. 연속 듣기 중엔 다음 말에 바로 쓰도록 두고 듣기가 끝날 때 닫는다(endVoice)
             if (!live) pipClose.tryEmit(Unit)
+            idleUntil = System.currentTimeMillis() + AFTER_DONE_MS // 작업이 끝나면 5초만 더 듣는다
         }
         val res = r.copy(steps = t.step, modelCalls = t.modelCalls)
         app.store.add(Entry(said = goal, result = (if (res.status == "완료") "" else "${res.status}: ") + res.text.ifBlank { "했어요" }, steps = steps, ms = t.firstActionMs ?: -1))
@@ -320,7 +323,9 @@ class Controller(private val app: App) {
                 act(s, a, screen, null, t)?.let { return Result("막힘", it) }
                 t.history += "${t.step}. ${a.describe()} → 앱 열림"; steps += a.describe()
                 s.settle(maxMs = 3000)
-                Judge.autoDone(t.goal, a, true, "", opener.label)?.let { return Result("완료", it) }
+                val opened = s.readScreen(withShot = false)
+                cached = opened
+                if (finished(t, opened)) return Result("완료", "'${opener.label}' 을(를) 열었어요")
                 continue
             }
 
@@ -372,8 +377,7 @@ class Controller(private val app: App) {
                             var el = known.element(a.mark)
                             // "X 눌러" 인데 모델이 X 와 다른 글자를 누르려 하면 짐작으로 누르지 않고 후보를 보여 묻는다
                             if (a.type == "tap" && el != null && (Judge.unsureTap(t.goal, el.label) || Judge.unsureSwitch(t.goal, el))) {
-                                val cands = (LiveMatcher.candidates(t.goal, known.elements)?.second.orEmpty() + el).distinctBy { it.mark }
-                                el = pickNumbered(s, known, cands) ?: run { err = CANCELLED; null }
+                                el = pickNumbered(s, known, listOf(el)) ?: run { err = CANCELLED; null }
                                 if (el == null) return@onLine
                             }
                             err = act(s, if (el != null) a.copy(mark = el.mark) else a, known, el, t)
@@ -411,9 +415,8 @@ class Controller(private val app: App) {
                 Judge.whereText(appName(after.pkg), after.title, after.elements.map { it.label }), screen.elements.map { it.label }, after.elements.map { it.label }) else "화면 그대로"
             t.history += "${t.step}. ${done.joinToString(", ") { it.describe() + (if (it.mark != null) " '${screen.element(it.mark)?.label?.take(15).orEmpty()}'" else "") }} → $outcome"
             val last = done.lastOrNull() ?: Action("wait")
-            Judge.autoDone(t.goal, last, err == null && changed && after.elements.size >= 4, after.title, appName(after.pkg), lastEl?.label.orEmpty())?.let {
-                return Result("완료", it)
-            }
+            // 끝 판정은 모델에게 따로 묻는다(글자 규칙 대신, 정확도 우선 — 사용자 12-21)
+            if (err == null && changed && finished(t, after)) return Result("완료", "끝났어요 (${Judge.whereText(appName(after.pkg), after.title, after.elements.map { it.label })})")
             val sig = Judge.sig(last, lastEl)
             if (stuckSig != null && sig == stuckSig) return Result("막힘", "같은 곳에서 막혔어요(${last.describe()})")
             detector.record(screen.sig, sig, changed)?.let { why ->
@@ -509,6 +512,21 @@ class Controller(private val app: App) {
                 else -> null
             }
         } finally { s.overlay.numbered(emptyList()) }
+    }
+
+    /**
+     * 끝 확인: 말한 일이 지금 화면에서 다 이뤄졌는지 모델에게 '예/아니오'로 묻는다(짧은 답이라 빠름).
+     * "인스타 켜봐"에 앱을 연 뒤 팔로잉·게시물을 누르며 헤매던 것처럼 모델이 done 을 빼먹을 때를 막는다. 모르면 '아니오'로.
+     */
+    private suspend fun finished(t: Turn, now: ScreenState): Boolean {
+        val raw = runCatching {
+            ensureVisibleForGemini()
+            t.modelCalls++
+            engine.call(EngineRequest(Lines.VERIFY, Lines.verifyUser(t.goal, t.history, Judge.whereText(appName(now.pkg), now.title, now.elements.map { it.label }),
+                Elements.compact(now.elements, now.w, now.h)), maxOutputTokens = 4, timeoutMs = 6000))
+        }.getOrNull().orEmpty()
+        Log.i("FST_LIVE", "끝 확인 '${t.goal}': ${raw.trim().take(20)}")
+        return Lines.verdict(raw) == true
     }
 
     /** 대신 하지 않고 안내: 그 요소를 3초 가리키고 설명을 자막으로 */
@@ -665,6 +683,8 @@ class Controller(private val app: App) {
         const val MARKS_MS = 20_000L
         const val CANCELLED = "취소했어요"
         private const val DIR_BASE = 100
+        private const val FIRST_LISTEN_MS = 7000L
+        private const val AFTER_DONE_MS = 5000L
         private val DIRS = listOf("up", "down", "left", "right")
         private val REPEAT = Regex("^(다시|다시 해|다시 해줘|한 ?번 더|또|또 해|again|once more)$", RegexOption.IGNORE_CASE)
     }

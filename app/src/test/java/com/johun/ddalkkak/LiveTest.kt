@@ -23,42 +23,23 @@ class LiveTest {
         el(7, "설정 보기", 0, 1120, 1000, 1280),
     )
 
-    @Test fun byLabel() {
-        assertEquals(2, LiveMatcher.match("로그인 눌러", screen, H)!!.first.mark)
-        assertEquals(2, LiveMatcher.match("로그인 버튼 눌러 줘", screen, H)!!.first.mark)
-        assertEquals(3, LiveMatcher.match("회원가입 클릭", screen, H)!!.first.mark)
-        assertEquals(6, LiveMatcher.match("새 글 쓰기 선택", screen, H)!!.first.mark) // 띄어쓰기 무시
-        assertEquals("long_press", LiveMatcher.match("검색 길게 눌러", screen, H)!!.first.type)
-        assertEquals(4, LiveMatcher.match("고양이 영상 눌러", screen, H)!!.first.mark) // 앞부분 일치
+    @Test fun onlyExactUniqueLabelWithoutModel() {
+        // 정확히 같은 글자가 하나뿐일 때만 모델 없이 바로
+        assertEquals(2, LiveMatcher.match("로그인 눌러", screen)!!.first.mark)
+        assertEquals(2, LiveMatcher.match("로그인 버튼 눌러 줘", screen)!!.first.mark)
+        assertEquals(3, LiveMatcher.match("회원가입 클릭", screen)!!.first.mark)
+        assertEquals(6, LiveMatcher.match("새 글 쓰기 선택", screen)!!.first.mark) // 띄어쓰기 무시
+        assertEquals("long_press", LiveMatcher.match("검색 길게 눌러", screen)!!.first.type)
+        // 나머지는 모두 모델이 판단: 앞부분·부분 일치, 순서, 같은 글자 둘, 없음, 동사 아님
+        assertNull(LiveMatcher.match("고양이 영상 눌러", screen))
+        assertNull(LiveMatcher.match("두 번째 영상 눌러", screen))
+        assertNull(LiveMatcher.match("로그인 눌러", screen + el(8, "로그인", 0, 1300, 1000, 1400)))
+        assertNull(LiveMatcher.match("저장 눌러", screen))
+        assertNull(LiveMatcher.match("오늘 날씨 어때", screen))
+        assertNull(LiveMatcher.match("설정 보기 열어", screen)) // '열어'는 앱 열기 쪽
     }
 
-    @Test fun firstWord() {
-        val samsung = listOf(el(1, "연결 Wi-Fi • 블루투스 • SIM 관리", 0, 300, 1000, 400), el(2, "연결된 기기 Quick Share • Android Auto", 0, 420, 1000, 520))
-        assertEquals(1, LiveMatcher.match("연결 눌러", samsung, H)!!.first.mark)
-        assertEquals(2, LiveMatcher.match("연결된 기기 눌러", samsung, H)!!.first.mark)
-    }
-
-    @Test fun ambiguousGoesToModel() {
-        assertNull(LiveMatcher.match("영상 모음 눌러", screen, H)) // 둘 다 부분 일치 → 애매
-        assertNull(LiveMatcher.match("저장 눌러", screen, H)) // 없음
-        assertNull(LiveMatcher.match("오늘 날씨 어때", screen, H)) // 동사 아님
-        assertNull(LiveMatcher.match("설정 열어", screen, H)) // '열어'는 정확히 같을 때만 → 앱 열기로
-        assertEquals(7, LiveMatcher.match("설정 보기 열어", screen, H)!!.first.mark)
-    }
-
-    @Test fun ordinal() {
-        assertEquals(4, LiveMatcher.match("첫 번째 거 눌러", screen, H)!!.first.mark) // 목록 줄 중 첫째(위쪽 작은 버튼 제외)
-        assertEquals(5, LiveMatcher.match("두 번째 영상 눌러", screen, H)!!.first.mark)
-        assertEquals(4, LiveMatcher.match("맨 위 거 눌러", screen, H)!!.first.mark)
-        assertEquals(7, LiveMatcher.match("마지막 항목 눌러", screen, H)!!.first.mark)
-        assertNull(LiveMatcher.match("열 번째 거 눌러", screen, H))
-    }
-
-    @Test fun guideAndEarly() {
-        assertEquals(1, LiveMatcher.where("검색 어디 있어?", screen)!!.mark)
-        assertEquals(2, LiveMatcher.where("로그인 버튼 찾아 줘", screen)!!.mark)
-        assertNull(LiveMatcher.where("영상 모음 어디 있어", screen)) // 둘 다 → 애매
-        assertNull(LiveMatcher.where("로그인 눌러", screen))
+    @Test fun early() {
         // 말이 끝나기 전에 시작: 동사로 끝난 부분 인식만
         assertTrue(LiveMatcher.completeEnough("로그인 눌러"))
         assertTrue(LiveMatcher.completeEnough("뒤로"))

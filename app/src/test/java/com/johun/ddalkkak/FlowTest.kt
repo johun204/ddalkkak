@@ -42,9 +42,10 @@ class FlowTest {
 
     @Test fun swipeIsFingerDirection() {
         // "위로 스와이프" = 손가락 위로 = 쇼츠·릴스 다음 영상 = 내용은 아래(예전엔 반대로 움직임, 사용자 12-19)
-        listOf("위로 스와이프", "위로 스와이프 해 줘", "쓸어 올려", "다음 영상", "다음 거", "넘겨", "swipe up", "next video").forEach {
+        listOf("위로 스와이프", "위로 스와이프 해 줘", "쓸어 올려", "다음 영상", "다음 쇼츠", "swipe up", "next video").forEach {
             val a = act(it); assertEquals(it, "swipe", a?.type); assertEquals(it, "up", a?.direction)
         }
+        assertNull(act("다음")); assertNull(act("넘겨")) // 맨말은 뜻이 많아 모델로
         listOf("아래로 스와이프", "이전 영상").forEach { assertEquals(it, "down", act(it)?.direction) }
         assertEquals("left", act("왼쪽으로 스와이프")?.direction)
         assertEquals("down", Executor.FINGER_TO_CONTENT["up"]) // 실행기는 손가락 위 → 아래 내용을 본다
@@ -66,14 +67,6 @@ class FlowTest {
         assertEquals(4, Focus.neighbor(grid[0], grid, "down")!!.mark)
         assertEquals(5, Focus.neighbor(grid[2], grid, "down")!!.mark) // 같은 칸 아래 우선
         assertNull(Focus.neighbor(grid[0], grid, "up")) // 위엔 없음
-    }
-
-    @Test fun candidatesWhenNotSure() {
-        // 확실한 하나가 없으면(알람·알람 추가 둘 다 '알람'으로 시작) 그럴듯한 순서로 후보를 내 묻는다
-        assertNull(LiveMatcher.match("알람 눌러", grid.drop(3) + el(6, "알람 설정", 0, 700, 300, 800), 2000))
-        val (type, list) = LiveMatcher.candidates("알람 눌러", grid)!!
-        assertEquals("tap", type); assertEquals(listOf(1, 4), list.map { it.mark })
-        assertNull(LiveMatcher.candidates("저장 눌러", grid)) // 후보 없음 → 모델로
     }
 
     private class FakeEngine(val fails: Int, val deltaFirst: Boolean = false) : Engine {
@@ -125,10 +118,15 @@ class FlowTest {
         val f = listOf("src/main/assets/eval_tasks.json", "app/src/main/assets/eval_tasks.json").map { File(it) }.first { it.exists() }
         val cases = Eval.cases(f.readText())
         assertTrue(cases.size >= 20); assertEquals(cases.size, cases.map { it.id }.toSet().size)
-        val calc = cases.first { it.id == "calc" }
+        val calc = cases.first { it.id == "calc-add" }
         assertTrue(Eval.pass(calc, "완료", "com.sec.android.app.popupcalculator", listOf("12+34", "46")))
         assertFalse(Eval.pass(calc, "막힘", "com.sec.android.app.popupcalculator", listOf("46"))) // 스스로 끝내지 못했으면 실패(예전 부풀림)
         assertFalse(Eval.pass(calc, "완료", "com.android.settings", listOf("46")))
+        // 시킨 것보다 더 하면 실패: 앱만 열라는 말에 2단계 이상
+        val open = cases.first { it.id == "open-youtube" }
+        assertTrue(Eval.pass(open, "완료", "com.google.android.youtube", emptyList(), steps = 1))
+        assertFalse(Eval.pass(open, "완료", "com.google.android.youtube", emptyList(), steps = 4))
+        assertTrue(cases.all { it.pkg == null || it.pkg.contains('.') })
     }
 
     @Test fun unlockKeyDigits() {
@@ -180,17 +178,14 @@ class FlowTest {
         assertFalse(Judge.unsureSwitch("여기서 빼도 돼", el(2, "Wi-Fi", 0, 0, 1, 1))) // 스위치가 아니면 해당 없음
     }
 
-    @Test fun tapGoalEndsWhenTapped() {
-        val tap = Action("tap", mark = 1)
-        assertEquals("'보안 및 개인정보 보호' 을(를) 눌렀어요", Judge.autoDone("개인정보 관련된 거 눌러 줘", tap, true, "설정", "설정", "보안 및 개인정보 보호"))
-        assertNull(Judge.autoDone("개인정보 관련된 거 눌러 줘", tap, true, "설정", "설정", "연결"))
-        assertNull(Judge.autoDone("설정에서 블루투스 눌러", tap, true, "설정", "설정", "연결")) // 중간 단계
-        assertNotNull(Judge.autoDone("설정에서 블루투스 눌러", tap, true, "연결", "설정", "블루투스"))
-        assertNull(Judge.autoDone("유튜브 열어", tap, true, "YouTube", "YouTube", "유튜브 뮤직")) // 누르기 말이 아니면 해당 없음
-        // 여러 낱말 대상은 모두 들어 있어야 끝: 중간 단계 '알림'만 누르면 계속
-        assertNull(Judge.autoDone("알림 삭제 눌러 줘", tap, true, "설정", "설정", "알림"))
-        assertNotNull(Judge.autoDone("알림 삭제 눌러 줘", tap, true, "알림", "설정", "알림 삭제"))
-        assertNull(Judge.autoDone("카톡에서 친구 추가 눌러", tap, true, "친구", "카카오톡", "친구"))
+    @Test fun finishedVerdict() {
+        // 끝 판정은 모델의 예/아니오 답으로(글자 규칙 대신)
+        val L = com.johun.ddalkkak.agent.Lines
+        listOf("예", "네.", "Yes", "**예**", "끝났어요").forEach { assertEquals(it, true, L.verdict(it)) }
+        listOf("아니오", "아니요, 더 해야 함", "No").forEach { assertEquals(it, false, L.verdict(it)) }
+        assertNull(L.verdict("tap 3")); assertNull(L.verdict(""))
+        val u = L.verifyUser("인스타 켜 봐", listOf("1. 앱 열기 Instagram → 앱 열림"), "Instagram: 홈", "[1] 버튼 \"홈\"")
+        assertTrue(u.contains("[말] 인스타 켜 봐") && u.contains("[지금 화면] Instagram: 홈") && u.contains("앱 열림"))
     }
 
     @Test fun updateVersions() {
@@ -202,15 +197,11 @@ class FlowTest {
         assertNull(U.parse("""{"tag_name":"v1","assets":[]}"""))
     }
 
-    @Test fun openAppEndsWhenOpened() {
+    @Test fun openAppWords() {
         listOf("인스타 켜 봐", "인스타 켜봐", "유튜브 열어 줘", "카톡 실행해 봐", "설정 켜", "카카오톡 앱 열어").forEach {
             val a = act(it); assertEquals(it, "open_app", a?.type)
         }
         assertEquals("인스타", act("인스타 켜 봐")?.app)
-        val open = Action("open_app", app = "Instagram")
-        assertNotNull(Judge.autoDone("인스타 켜 봐", open, true, "", "Instagram"))
-        assertNull(Judge.autoDone("인스타에서 팔로잉 목록 보여 줘", open, true, "", "Instagram")) // 앱 연 뒤 할 일이 있으면 계속
-        assertTrue(Judge.openAppOnly("유튜브 열어 줘")); assertFalse(Judge.openAppOnly("유튜브에서 고양이 검색해"))
     }
 
     @Test fun linesStopWhenCancelledOrFailed() = runTest {
