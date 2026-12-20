@@ -29,6 +29,12 @@ class ShellCommandReceiver : BroadcastReceiver() {
             i.hasExtra("model") -> app.prefs.server()?.let { p -> Log.i(TAG, "model ${p.model} → ${i.getStringExtra("model")}"); app.prefs.setServer(p.copy(model = i.getStringExtra("model")!!)) }
             i.getBooleanExtra("faketouch", false) -> FstAccessibilityService.instance?.overlay?.onUserTouch?.invoke("adb 시험")
             i.getBooleanExtra("voice", false) -> ctl.startLive()
+            // 테두리만 잠깐 보여 준다(조작 없음): frame=work 조작 중, frame=listen 듣는 중
+            i.hasExtra("frame") -> FstAccessibilityService.instance?.overlay?.let { o ->
+                val listen = i.getStringExtra("frame") == "listen"
+                if (listen) o.listening(true) else { o.showOperating(); o.banner("테두리 시험 중 · 3초 뒤 사라져요") }
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ if (listen) o.listening(false) else o.hideOperating() }, 3000)
+            }
             i.hasExtra("answer") -> ctl.answerPrompt(i.getIntExtra("answer", 0))
             else -> i.getStringExtra("text")?.let { ctl.hear(it) }
         }

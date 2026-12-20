@@ -26,6 +26,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
@@ -37,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -150,42 +152,48 @@ class MainActivity : ComponentActivity() {
 fun fstColors(): ColorScheme {
     val ctx = LocalContext.current
     val dark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    // 배경화면 색(보라 등)을 따르지 않고 고정 초록
-    return if (dark) darkColorScheme(primary = Color(0xFF81C784), secondary = Color(0xFFAED581), tertiary = Color(0xFFFFB74D),
-        background = Color(0xFF121412), surface = Color(0xFF121412), surfaceVariant = Color(0xFF2A2E2A), surfaceContainerLowest = Color(0xFF0D0F0D),
-        surfaceContainerLow = Color(0xFF1A1C1A), surfaceContainer = Color(0xFF1E211E), surfaceContainerHigh = Color(0xFF252825), surfaceContainerHighest = Color(0xFF2E322E))
-    else lightColorScheme(primary = Color(0xFF2E7D32), secondary = Color(0xFF558B2F), tertiary = Color(0xFFE65100),
-        background = Color(0xFFF8F9F7), surface = Color(0xFFF8F9F7), surfaceVariant = Color(0xFFE4E8E3), surfaceContainerLowest = Color(0xFFFFFFFF),
-        surfaceContainerLow = Color(0xFFF2F4F1), surfaceContainer = Color(0xFFECEFEB), surfaceContainerHigh = Color(0xFFE6EAE5), surfaceContainerHighest = Color(0xFFE0E4DF))
+    // 배경화면 색(보라 등)을 따르지 않는 고정 색: 하늘·파랑 + 잉크
+    return if (dark) darkColorScheme(primary = Azure, onPrimary = Ink, primaryContainer = Color(0xFF0C3A55), onPrimaryContainer = Color(0xFFBAE6FD),
+        secondary = Sky, onSecondary = Ink, tertiary = Color(0xFFFBBF24),
+        background = Ink, surface = Ink, onSurface = Color(0xFFE8EEF4), onSurfaceVariant = Color(0xFF9AA8B6), outline = Color(0xFF6B7886),
+        surfaceVariant = Color(0xFF18212B), surfaceContainerLowest = Color(0xFF060A0F), surfaceContainerLow = Color(0xFF10171F),
+        surfaceContainer = Color(0xFF141C25), surfaceContainerHigh = Color(0xFF1A232D), surfaceContainerHighest = Color(0xFF212B36))
+    else lightColorScheme(primary = Color(0xFF0284C7), onPrimary = Color.White, primaryContainer = Color(0xFFE0F2FE), onPrimaryContainer = Color(0xFF0C4A6E),
+        secondary = Color(0xFF2563EB), tertiary = Color(0xFFB45309),
+        background = Color(0xFFF6F9FB), surface = Color(0xFFF6F9FB), onSurface = Color(0xFF0F1720), onSurfaceVariant = Color(0xFF52606E), outline = Color(0xFF8893A0),
+        surfaceVariant = Color(0xFFEAF0F5), surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF0F4F8),
+        surfaceContainer = Color(0xFFE8EEF4), surfaceContainerHigh = Color(0xFFE4EBF2), surfaceContainerHighest = Color(0xFFDDE5EE))
 }
 
-private val Green = Color(0xFF2E7D32)
-private val Glow = listOf(Color(0xFF43A047), Color(0xFF9CCC65), Color(0xFFFFD54F), Color(0xFF66BB6A))
+private val Azure = Color(0xFF38BDF8)
+private val Sky = Color(0xFF7DD3FC)
+private val Ink = Color(0xFF0A1018)
+private val Glow = listOf(Azure, Sky, Azure, Color(0xFF60A5FA))
 
-/** 작은 창: 화면 조작 표시와 같은 초록색. 듣는 중이면 테두리 빛이 돈다. */
+/** 작은 창: 잉크 바탕 + 하늘색. 듣는 중이면 테두리 빛이 돈다. */
 @Composable
 fun PipView(c: Controller) {
     val t by c.task.collectAsState()
     val hearing by c.listening.collectAsState()
     val turn by rememberInfiniteTransition(label = "glow").animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "turn")
-    val shape = RoundedCornerShape(14.dp)
-    Box(Modifier.fillMaxSize().background(Color(0xFF0F1F14)).padding(3.dp)
-        .border(if (hearing) 3.dp else 2.dp, if (hearing) rotatingSweep(turn) else Brush.linearGradient(listOf(Green, Green)), shape)
-        .clip(shape).background(Color(0xE61B3A24)).padding(horizontal = 10.dp, vertical = 8.dp)) {
+    val shape = RoundedCornerShape(16.dp)
+    Box(Modifier.fillMaxSize().background(Ink).padding(2.dp)
+        .border(if (hearing) 3.dp else 1.5.dp, if (hearing) rotatingSweep(turn) else Brush.linearGradient(listOf(Azure.copy(alpha = .6f), Sky.copy(alpha = .6f))), shape)
+        .clip(shape).background(Color(0xFF10171F)).padding(horizontal = 12.dp, vertical = 9.dp)) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(if (t != null) Color(0xFF9CCC65) else if (hearing) Color(0xFFE65100) else Color(0xFF9E9E9E)))
-                Text("  딸깍", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Box(Modifier.size(8.dp).clip(CircleShape).background(if (t != null) Azure else if (hearing) Sky else Color(0xFF6B7886)))
+                Text("  딸깍", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
                 Spacer(Modifier.weight(1f))
-                t?.let { Text("${it.step}단계", color = Color(0xFFC8E6C9), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                t?.let { Text("${it.step}단계", color = Azure, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
             }
             when {
                 t != null -> {
-                    Text(t!!.goal, color = Color.White, fontSize = 12.sp, maxLines = 2, lineHeight = 15.sp)
-                    Text(t!!.last.ifBlank { "화면 보는 중…" }, color = Color(0xFFA5D6A7), fontSize = 10.sp, maxLines = 1)
+                    Text(t!!.goal, color = Color.White, fontSize = 12.sp, maxLines = 2, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(t!!.last.ifBlank { "화면 보는 중…" }, color = Color(0xFF9AA8B6), fontSize = 10.sp, maxLines = 1)
                 }
-                hearing -> Text("듣고 있어요…", color = Color.White, fontSize = 13.sp)
-                else -> Text("대기 중", color = Color(0xFFA5D6A7), fontSize = 12.sp)
+                hearing -> Text("듣고 있어요…", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                else -> Text("대기 중", color = Color(0xFF9AA8B6), fontSize = 12.sp)
             }
         }
     }
@@ -198,8 +206,7 @@ private fun rotatingSweep(phase: Float): Brush {
     return Brush.sweepGradient(*(listOf(0f to edge) + stops + listOf(1f to edge)).toTypedArray())
 }
 
-/** 첫 화면: 접근성 경고(필요할 때만) · 최근 기록 · 큰 말하기 버튼 */
-@OptIn(ExperimentalMaterial3Api::class)
+/** 첫 화면: 큰 제목·상태 · 접근성 경고(필요할 때만) · 최근 기록 · 둥근 말하기 버튼 */
 @Composable
 fun Home(app: App) {
     val c = app.controller
@@ -210,46 +217,78 @@ fun Home(app: App) {
     val a11y by FstAccessibilityService.connected.collectAsState()
     var open by remember { mutableStateOf<Long?>(null) }
     val fmt = remember { SimpleDateFormat("M/d HH:mm", Locale.KOREA) }
-    Scaffold(topBar = {
-        TopAppBar(title = { Text("딸깍") }, actions = {
-            IconButton(onClick = { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) }) { Icon(Icons.Default.Settings, "설정") }
-        })
-    }) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-            if (!a11y) Card(Modifier.fillMaxWidth().padding(12.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.errorContainer)) {
-                Column(Modifier.padding(14.dp)) {
-                    Text(if (app.prefs.a11yWasOn) "화면 조작 권한이 꺼졌어요" else "화면 조작 권한을 켜 주세요", fontWeight = FontWeight.Bold)
-                    Text("설정 > 접근성 > 설치된 앱 > FST", fontSize = 13.sp)
-                    TextButton(onClick = { ctx.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) { Text("접근성 설정 열기") }
+    val cs = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize().systemBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 20.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("딸깍", fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (a11y) cs.primary else cs.error))
+                    Text("  " + (if (app.prefs.aiMode == Prefs.MODE_GEMINI) "폰 Gemini" else "내 서버") + (if (a11y) " · 준비됨" else " · 권한 필요"),
+                        fontSize = 13.sp, color = cs.onSurfaceVariant)
                 }
             }
-            LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                if (log.isEmpty()) item {
-                    Text("화면을 보면서 말하면 바로 해요.\n예: \"유튜브 열어\", \"로그인 눌러\", \"뒤로\", \"위로 스와이프\"",
-                        color = MaterialTheme.colorScheme.outline, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 24.dp))
-                }
-                items(log, key = { it.time }) { e -> LogRow(e, fmt, open == e.time) { open = if (open == e.time) null else e.time } }
-            }
-            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Button(onClick = { AgentService.start(ctx, mic = true); c.startLive() }, shape = RoundedCornerShape(36.dp),
-                    colors = ButtonDefaults.buttonColors(if (liveOn) Color(0xFFE65100) else Green),
-                    modifier = Modifier.height(72.dp).widthIn(min = 220.dp)) {
-                    Text(if (liveOn) (if (hearing) "듣는 중 · 끝내기" else "■  끝내기") else "🎙  말하기", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
+            IconButton(onClick = { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) }) { Icon(Icons.Default.Settings, "설정", tint = cs.onSurfaceVariant) }
+        }
+        if (!a11y) Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(cs.errorContainer)) {
+            Column(Modifier.padding(18.dp)) {
+                Text(if (app.prefs.a11yWasOn) "화면 조작 권한이 꺼졌어요" else "화면 조작 권한을 켜 주세요", fontWeight = FontWeight.Bold)
+                Text("설정 > 접근성 > 설치된 앱 > 딸깍", fontSize = 13.sp)
+                TextButton(onClick = { ctx.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, contentPadding = PaddingValues(0.dp)) { Text("접근성 설정 열기") }
             }
         }
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (log.isEmpty()) item {
+                Column(Modifier.fillMaxWidth().padding(top = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("화면을 보면서 말하면, 딸깍.", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(14.dp))
+                    listOf("유튜브 열어", "로그인 눌러", "뒤로", "위로 스와이프").forEach {
+                        Text("“$it”", fontSize = 14.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(vertical = 3.dp)
+                            .clip(RoundedCornerShape(999.dp)).background(cs.surfaceContainerHigh).padding(horizontal = 14.dp, vertical = 6.dp))
+                    }
+                }
+            } else item { Text("최근", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, bottom = 2.dp)) }
+            items(log, key = { it.time }) { e -> LogRow(e, fmt, open == e.time) { open = if (open == e.time) null else e.time } }
+        }
+        TalkButton(liveOn, hearing) { AgentService.start(ctx, mic = true); c.startLive() }
+    }
+}
+
+/** 둥근 말하기 버튼. 듣는 중이면 바깥 고리가 퍼진다. */
+@Composable
+private fun TalkButton(liveOn: Boolean, hearing: Boolean, onClick: () -> Unit) {
+    val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(0f, 1f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "p")
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(132.dp), contentAlignment = Alignment.Center) {
+            if (hearing) Box(Modifier.size(88.dp + 44.dp * pulse).clip(CircleShape).background(Azure.copy(alpha = .28f * (1 - pulse))))
+            Box(Modifier.size(88.dp).clip(CircleShape)
+                .background(if (liveOn) Brush.linearGradient(listOf(Color(0xFFF97316), Color(0xFFEF4444))) else Brush.linearGradient(listOf(Sky, Azure)))
+                .clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+                if (liveOn) Box(Modifier.size(26.dp).clip(RoundedCornerShape(6.dp)).background(Color.White))
+                else Icon(painterResource(R.drawable.ic_mic), "말하기", tint = Ink, modifier = Modifier.size(38.dp))
+            }
+        }
+        Text(if (liveOn) (if (hearing) "듣는 중 · 눌러서 끝내기" else "눌러서 끝내기") else "눌러서 말하기", fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
 private fun LogRow(e: Entry, fmt: SimpleDateFormat, expanded: Boolean, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
-        .background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("“${e.said}”", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 2)
-            Text(fmt.format(Date(e.time)), fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+    val cs = MaterialTheme.colorScheme
+    val failed = e.result.contains("실패") || e.result.contains("못")
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick)
+        .background(cs.surfaceContainerLowest).border(1.dp, cs.surfaceContainerHighest, RoundedCornerShape(18.dp)).padding(16.dp)) {
+        Box(Modifier.padding(top = 6.dp).size(8.dp).clip(CircleShape).background(if (failed) cs.error else cs.primary))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(e.said, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.weight(1f), maxLines = 2)
+                Text(fmt.format(Date(e.time)), fontSize = 11.sp, color = cs.outline)
+            }
+            Text(e.result + (if (e.ms >= 0) "  ·  ${e.ms}ms" else ""), fontSize = 13.sp, color = cs.onSurfaceVariant, maxLines = if (expanded) 6 else 1)
+            if (expanded) e.steps.forEachIndexed { i, s -> Text("${i + 1}. $s", fontSize = 12.sp, color = cs.outline) }
         }
-        Text(e.result + (if (e.ms >= 0) " · ${e.ms}ms" else ""), fontSize = 13.sp, maxLines = if (expanded) 6 else 1)
-        if (expanded) e.steps.forEachIndexed { i, s -> Text("${i + 1}. $s", fontSize = 12.sp, color = MaterialTheme.colorScheme.outline) }
     }
 }

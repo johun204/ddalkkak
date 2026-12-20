@@ -11,6 +11,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
+import com.johun.ddalkkak.service.Pattern
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -88,8 +94,6 @@ private fun Home(app: App, open: (Page) -> Unit) {
     val server = remember(mode, tick / 4) { app.prefs.server() }
     var speed by remember { mutableIntStateOf(app.prefs.actionSpeed) }
     var unlock by remember { mutableStateOf(app.prefs.unlockEnabled) }
-    var code by remember { mutableStateOf("") }
-    val hadCode = remember { app.prefs.unlockCode.isNotEmpty() }
 
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Section("준비")
@@ -124,11 +128,7 @@ private fun Home(app: App, open: (Page) -> Unit) {
         Row { listOf("신중", "보통", "빠름").forEachIndexed { i, label -> FilterChip(speed == i, { speed = i; app.prefs.actionSpeed = i }, { Text(label) }, Modifier.padding(end = 8.dp)) } }
         Text("누를 곳을 ${listOf("0.6초", "0.3초", "바로")[speed]} 보여 준 뒤 눌러요. 그 사이 화면을 만지면 멈춰요.", fontSize = 12.sp)
         Row(verticalAlignment = Alignment.CenterVertically) { Switch(unlock, { unlock = it; app.prefs.unlockEnabled = it }); Text(" 잠겨 있어도 작업(잠금 풀기)", fontWeight = FontWeight.Bold) }
-        if (unlock) {
-            Text("화면이 잠기면 켜고 이 PIN·비밀번호로 풀어요. 이 폰 안에만 암호화해 두고 AI·서버·기록에는 보내지 않아요. 패턴은 지원 안 해요.", fontSize = 12.sp)
-            OutlinedTextField(code, { code = it; if (it.isNotEmpty()) app.prefs.unlockCode = it }, label = { Text(if (hadCode && code.isEmpty()) "저장돼 있음 · 바꾸려면 새로 입력" else "잠금 PIN 또는 비밀번호") },
-                singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-        }
+        if (unlock) UnlockCode(app)
         Nav("측면 버튼으로 부르기", "디지털 어시스턴트 앱을 딸깍으로 고르면 측면 버튼 길게로 바로 들어요") {
             runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
         }
@@ -258,5 +258,62 @@ private fun Keywords(app: App) {
     Column {
         Text("승인받을 동작인지는 AI 가 판단해요. 그와 상관없이 늘 물어볼 버튼 글자를 한 줄에 하나씩 적으세요.", fontSize = 13.sp)
         OutlinedTextField(text, { text = it; app.prefs.keywords = it.lines() }, Modifier.fillMaxWidth().height(320.dp))
+    }
+}
+
+/** 잠금 풀기 코드: PIN·비밀번호 또는 패턴(두 번 그려 맞으면 저장). 이 폰 안에만 암호화해 둔다. */
+@Composable
+private fun UnlockCode(app: App) {
+    val saved = remember { app.prefs.unlockCode }
+    var pattern by remember { mutableStateOf(saved.startsWith("P:")) }
+    var code by remember { mutableStateOf("") }
+    var first by remember { mutableStateOf<List<Int>?>(null) }
+    var msg by remember { mutableStateOf(if (saved.isEmpty()) "" else if (saved.startsWith("P:")) "패턴 저장돼 있음" else "PIN·비밀번호 저장돼 있음") }
+    Text("화면이 잠기면 켜고 이걸로 풀어요. 이 폰 안에만 암호화해 두고 AI·서버·기록에는 보내지 않아요.", fontSize = 12.sp)
+    Row { listOf("PIN·비밀번호", "패턴").forEachIndexed { i, l -> FilterChip(pattern == (i == 1), { pattern = i == 1; first = null }, { Text(l) }, Modifier.padding(end = 8.dp)) } }
+    if (msg.isNotEmpty()) Text(msg, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+    if (!pattern) OutlinedTextField(code, { code = it; if (it.isNotEmpty()) { app.prefs.unlockCode = it; msg = "PIN·비밀번호 저장됨" } },
+        label = { Text("잠금 PIN 또는 비밀번호") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+    else {
+        Text(if (first == null) "잠금 패턴을 그려 주세요(점 4개 이상)" else "확인을 위해 한 번 더 그려 주세요", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        PatternPad { cells ->
+            when {
+                cells.size < 4 -> msg = "점을 4개 이상 이어 주세요"
+                first == null -> { first = cells; msg = "" }
+                first == cells -> { app.prefs.unlockCode = Pattern.encode(cells); first = null; msg = "패턴 저장됨" }
+                else -> { first = null; msg = "두 패턴이 달라요. 처음부터 다시 그려 주세요" }
+            }
+        }
+    }
+}
+
+/** 3×3 패턴 칸. 그리는 동안 선을 보여 주고, 손을 떼면 점 순서를 넘긴다(그린 모양은 바로 지운다). */
+@Composable
+private fun PatternPad(onDone: (List<Int>) -> Unit) {
+    var cells by remember { mutableStateOf(listOf<Int>()) }
+    var finger by remember { mutableStateOf<Offset?>(null) }
+    val color = MaterialTheme.colorScheme.primary
+    val dot = MaterialTheme.colorScheme.outline
+    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(240.dp).pointerInput(Unit) {
+            fun cellAt(o: Offset): Int? {
+                val step = size.width / 3f
+                val c = (o.x / step).toInt(); val r = (o.y / step).toInt()
+                if (c !in 0..2 || r !in 0..2) return null
+                val cx = step * (c + .5f); val cy = step * (r + .5f)
+                return if ((o - Offset(cx, cy)).getDistance() < step * .38f) r * 3 + c + 1 else null
+            }
+            detectDragGestures(
+                onDragStart = { o -> finger = o; cells = cellAt(o)?.let { listOf(it) } ?: emptyList() },
+                onDrag = { ch, _ -> finger = ch.position; cellAt(ch.position)?.let { cells = Pattern.add(cells, it) } },
+                onDragEnd = { onDone(cells); cells = emptyList(); finger = null },
+                onDragCancel = { cells = emptyList(); finger = null })
+        }) {
+            val step = size.width / 3f
+            fun center(c: Int) = Offset(step * ((c - 1) % 3 + .5f), step * ((c - 1) / 3 + .5f))
+            cells.zipWithNext().forEach { (a, b) -> drawLine(color, center(a), center(b), strokeWidth = 10f, cap = StrokeCap.Round) }
+            if (cells.isNotEmpty()) finger?.let { drawLine(color.copy(alpha = .5f), center(cells.last()), it, strokeWidth = 10f, cap = StrokeCap.Round) }
+            for (c in 1..9) drawCircle(if (c in cells) color else dot, radius = if (c in cells) 22f else 12f, center = center(c))
+        }
     }
 }

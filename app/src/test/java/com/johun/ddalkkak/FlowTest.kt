@@ -133,4 +133,17 @@ class FlowTest {
         fun d(s: String) = com.johun.ddalkkak.service.Unlocker.keyDigit(s)
         assertEquals('2', d("2")); assertEquals('2', d("2 ABC")); assertNull(d("12:30")); assertNull(d("확인"))
     }
+
+    @Test fun unlockPattern() {
+        val P = com.johun.ddalkkak.service.Pattern
+        assertEquals(listOf(1, 5, 9, 6), P.parse(P.encode(listOf(1, 5, 9, 6))))
+        assertNull(P.parse("1234")); assertNull(P.parse("P:1-2")) // PIN 이거나 너무 짧음
+        // 건너뛴 가운데 점은 Android 처럼 저절로: 1→3 은 2, 1→9 는 5, 이미 쓴 점은 건너뜀
+        assertEquals(listOf(1, 2, 3), P.add(listOf(1), 3))
+        assertEquals(listOf(1, 5, 9), P.add(listOf(1), 9))
+        assertEquals(listOf(5, 1, 9), P.add(listOf(5, 1), 9))
+        assertEquals(listOf(1, 6), P.add(listOf(1), 6)) // 나이트 이동은 가운데 점 없음
+        // 300×300 칸: 점 중심 50·150·250
+        assertEquals(listOf(50 to 50, 150 to 150, 250 to 250), P.points(listOf(1, 5, 9), 0, 0, 300, 300))
+    }
 }

@@ -17,7 +17,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams as LP
-import android.widget.Button
+import android.graphics.Path
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -52,7 +52,7 @@ class Overlay(private val ctx: Context) {
     fun markOwnAction(ms: Long) { gestureUntil = maxOf(gestureUntil, SystemClock.elapsedRealtime() + ms) }
     fun ownActionRecent() = SystemClock.elapsedRealtime() < gestureUntil
 
-    private var border: View? = null
+    private var border: EdgeFrameView? = null
     private var banner: LinearLayout? = null
     private var bannerText: TextView? = null
     private var marks: MarksView? = null
@@ -60,7 +60,7 @@ class Overlay(private val ctx: Context) {
     private var watcher: View? = null
     private var prompt: View? = null
     private var labels: LabelsView? = null
-    private var glow: EdgeGlowView? = null
+    private var glow: EdgeFrameView? = null
     private val hideLabels = Runnable { hideMarkLabels() }
 
     private fun lp(w: Int, h: Int, flags: Int, gravity: Int = Gravity.TOP or Gravity.START) =
@@ -76,9 +76,7 @@ class Overlay(private val ctx: Context) {
     /** 조작 시작: 테두리 + 배너 + 표시층 + 터치 감지. 작업 중에는 화면이 꺼지지 않게 유지. */
     fun showOperating() = ui {
         if (border == null) {
-            border = View(ctx).apply {
-                background = GradientDrawable().apply { setStroke(dp(4), Color.parseColor("#43A047")); cornerRadius = dp(28).toFloat() }
-            }
+            border = EdgeFrameView(ctx, density, spin = false)
             wm.addView(border, lp(LP.MATCH_PARENT, LP.MATCH_PARENT, passThrough or LP.FLAG_KEEP_SCREEN_ON))
         }
         if (marks == null) {
@@ -86,14 +84,24 @@ class Overlay(private val ctx: Context) {
             wm.addView(marks, lp(LP.MATCH_PARENT, LP.MATCH_PARENT, passThrough))
         }
         if (banner == null) {
+            val dot = View(ctx).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Brand.AZURE) }
+                layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(10) }
+            }
             val tv = TextView(ctx).apply { setTextColor(Color.WHITE); textSize = 13f; maxLines = 2; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
-            val stop = TextView(ctx).apply { text = "■ 멈춤"; setTextColor(Color.parseColor("#FFCDD2")); textSize = 13f; setPadding(dp(12), 0, 0, 0) }
+            val stop = TextView(ctx).apply {
+                text = "멈춤"; setTextColor(Color.WHITE); textSize = 13f; paint.isFakeBoldText = true
+                setPadding(dp(14), dp(6), dp(14), dp(6))
+                background = GradientDrawable().apply { setColor(Color.parseColor("#33FFFFFF")); cornerRadius = dp(999).toFloat() }
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) }
+            }
             banner = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(14), dp(8), dp(14), dp(8))
-                background = GradientDrawable().apply { setColor(Color.parseColor("#E61B3A24")); cornerRadius = dp(18).toFloat() }
-                addView(tv); addView(stop)
+                setPadding(dp(16), dp(8), dp(8), dp(8))
+                background = GradientDrawable().apply { setColor(Color.parseColor("#EB0A1018")); cornerRadius = dp(999).toFloat(); setStroke(dp(1), Color.parseColor("#4038BDF8")) }
+                elevation = dp(6).toFloat()
+                addView(dot); addView(tv); addView(stop)
                 // 배너(테두리 상단) 탭 = 즉시 중단. 단 FST 자신의 제스처가 배너에 맞은 것이면 무시
                 setOnClickListener { if (!ownActionRecent()) onStopTap() }
             }
@@ -117,6 +125,7 @@ class Overlay(private val ctx: Context) {
     }
 
     fun hideOperating() = ui {
+        border?.stop()
         listOf(border, marks, banner).forEach { v -> v?.let { runCatching { wm.removeView(it) } } }
         border = null; marks = null; banner = null; bannerText = null
         stopWatcher()
@@ -128,7 +137,7 @@ class Overlay(private val ctx: Context) {
     /** 음성을 듣는 동안 화면 테두리를 따라 도는 빛(빅스비·제미나이의 듣는 중 표시처럼). 터치는 그대로 통과. */
     fun listening(on: Boolean) = ui {
         if (on && glow == null) {
-            glow = EdgeGlowView(ctx, density).also { wm.addView(it, lp(LP.MATCH_PARENT, LP.MATCH_PARENT, passThrough)) }
+            glow = EdgeFrameView(ctx, density, spin = true).also { wm.addView(it, lp(LP.MATCH_PARENT, LP.MATCH_PARENT, passThrough)) }
         } else if (!on) {
             glow?.let { it.stop(); runCatching { wm.removeView(it) } }
             glow = null
@@ -190,7 +199,7 @@ class Overlay(private val ctx: Context) {
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(16), dp(20), dp(12))
-            background = GradientDrawable().apply { setColor(Color.parseColor("#F2202124")); cornerRadius = dp(22).toFloat() }
+            background = GradientDrawable().apply { setColor(Color.parseColor("#F50A1018")); cornerRadius = dp(24).toFloat(); setStroke(dp(1), Color.parseColor("#3338BDF8")) }
         }
         box.addView(TextView(ctx).apply { text = title; setTextColor(Color.WHITE); textSize = 16f; paint.isFakeBoldText = true })
         // 누를 대상 미리보기(버튼 주변 크롭). 캡처가 막힌 화면이면 이름만.
@@ -208,8 +217,14 @@ class Overlay(private val ctx: Context) {
         } else null
         val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
         buttons.forEachIndexed { i, label ->
-            row.addView(Button(ctx).apply {
-                text = label; isAllCaps = false
+            // 첫 버튼이 주 버튼(하늘색 채움), 나머지는 옅은 알약
+            row.addView(TextView(ctx).apply {
+                text = label; textSize = 15f; paint.isFakeBoldText = true; gravity = Gravity.CENTER
+                setTextColor(if (i == 0) Brand.INK else Color.WHITE)
+                setPadding(dp(18), dp(10), dp(18), dp(10))
+                background = GradientDrawable().apply { setColor(if (i == 0) Brand.AZURE else Color.parseColor("#26FFFFFF")); cornerRadius = dp(999).toFloat() }
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8); topMargin = dp(8) }
+                isClickable = true
                 setOnClickListener {
                     val v = pw?.text?.toString()
                     pw?.text?.clear()
@@ -273,8 +288,8 @@ class Overlay(private val ctx: Context) {
         var pointAt: Triple<Int, Int, Long>? = null // x, y, 끝나는 시각
         private var pointStart = 0L
         private val taps = ArrayDeque<Triple<Int, Int, Long>>()
-        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 5f; color = Color.parseColor("#43A047") }
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#5543A047") }
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 5f; color = Brand.AZURE }
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#5538BDF8") }
 
         fun tap(x: Int, y: Int) { taps += Triple(x, y, SystemClock.uptimeMillis() + 600); invalidate() }
         fun point(x: Int, y: Int, ms: Long) { pointStart = SystemClock.uptimeMillis(); pointAt = Triple(x, y, pointStart + ms); invalidate() }
@@ -299,37 +314,64 @@ class Overlay(private val ctx: Context) {
     }
 }
 
-/** 화면 가장자리를 도는 무지개 빛 테두리(듣는 중 표시) */
-private class EdgeGlowView(ctx: Context, private val density: Float) : View(ctx) {
-    private val colors = intArrayOf(Color.parseColor("#43A047"), Color.parseColor("#9CCC65"), Color.parseColor("#FFD54F"),
-        Color.parseColor("#66BB6A"), Color.parseColor("#43A047"))
-    private val outer = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 14 * density; alpha = 90
-        maskFilter = android.graphics.BlurMaskFilter(10 * density, android.graphics.BlurMaskFilter.Blur.NORMAL) }
-    private val inner = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4 * density }
-    private val rect = RectF()
+/**
+ * 화면 가장자리 테두리. 화면 끝까지 채운 띠(바깥 사각형 − 안쪽 둥근 사각형)라 폰의 둥근 모서리에도 빈틈이 없고,
+ * 안쪽 곡선은 이 폰의 실제 모서리 반지름(WindowInsets.getRoundedCorner)을 따른다.
+ * spin=true 면 빛이 돈다(듣는 중), 아니면 천천히 숨 쉰다(조작 중).
+ */
+private class EdgeFrameView(ctx: Context, private val density: Float, private val spin: Boolean) : View(ctx) {
+    private val colors = intArrayOf(Brand.AZURE, Brand.SKY, Brand.AZURE, Brand.BLUE, Brand.AZURE)
+    private val band = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 12 * density
+        maskFilter = android.graphics.BlurMaskFilter(12 * density, android.graphics.BlurMaskFilter.Blur.NORMAL) }
+    private val frame = Path()
+    private val inner = RectF()
     private val m = android.graphics.Matrix()
-    private var angle = 0f
-    private val anim = android.animation.ValueAnimator.ofFloat(0f, 360f).apply {
-        duration = 2400; repeatCount = android.animation.ValueAnimator.INFINITE; interpolator = android.view.animation.LinearInterpolator()
-        addUpdateListener { angle = it.animatedValue as Float; invalidate() }
+    private var t = 0f
+    private val thick get() = (if (spin) 5f else 4f) * density
+    private val anim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = if (spin) 2400 else 1800; repeatCount = android.animation.ValueAnimator.INFINITE
+        if (!spin) repeatMode = android.animation.ValueAnimator.REVERSE
+        interpolator = if (spin) android.view.animation.LinearInterpolator() else android.view.animation.AccelerateDecelerateInterpolator()
+        addUpdateListener { t = it.animatedValue as Float; invalidate() }
     }
 
     init { setLayerType(LAYER_TYPE_SOFTWARE, null); anim.start() }
 
     fun stop() = anim.cancel()
 
-    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-        val shader = android.graphics.SweepGradient(w / 2f, h / 2f, colors, null)
-        outer.shader = shader; inner.shader = shader
+    /** 화면 모서리 반지름(px). 모르면 24dp */
+    private fun cornerRadius(): Float = rootWindowInsets?.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat()
+        ?.takeIf { it > 0 } ?: (24 * density)
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) = rebuild()
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); rebuild() }
+
+    private fun rebuild() {
+        if (width == 0) return
+        val shader = android.graphics.SweepGradient(width / 2f, height / 2f, colors, null)
+        band.shader = shader; glow.shader = shader
+        val r = (cornerRadius() - thick).coerceAtLeast(thick)
+        inner.set(thick, thick, width - thick, height - thick)
+        frame.reset(); frame.fillType = Path.FillType.EVEN_ODD
+        frame.addRect(0f, 0f, width.toFloat(), height.toFloat(), Path.Direction.CW)
+        frame.addRoundRect(inner, r, r, Path.Direction.CW)
+        innerR = r
     }
+    private var innerR = 0f
 
     override fun onDraw(c: Canvas) {
-        m.setRotate(angle, width / 2f, height / 2f)
-        outer.shader?.setLocalMatrix(m); inner.shader?.setLocalMatrix(m)
-        val pad = 3 * density
-        rect.set(pad, pad, width - pad, height - pad)
-        val r = 28 * density
-        c.drawRoundRect(rect, r, r, outer)
-        c.drawRoundRect(rect, r, r, inner)
+        if (spin) { m.setRotate(t * 360f, width / 2f, height / 2f); band.shader?.setLocalMatrix(m); glow.shader?.setLocalMatrix(m) }
+        glow.alpha = if (spin) 150 else (70 + 90 * t).toInt()
+        c.drawRoundRect(inner, innerR, innerR, glow)
+        c.drawPath(frame, band)
     }
+}
+
+/** 딸깍 색: 하늘·파랑(보라 AI 색은 쓰지 않음), 바탕은 짙은 잉크 */
+object Brand {
+    val AZURE = Color.parseColor("#38BDF8")
+    val SKY = Color.parseColor("#7DD3FC")
+    val BLUE = Color.parseColor("#60A5FA")
+    val INK = Color.parseColor("#0A1018")
 }

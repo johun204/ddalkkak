@@ -125,6 +125,12 @@ class FstAccessibilityService : AccessibilityService() {
     suspend fun longPress(x: Int, y: Int) = run { overlay.tapMark(x, y); gesture(GestureDescription.Builder().addStroke(stroke(pt(x, y), 0, 900)).build(), 900) }
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long = 350) = gesture(GestureDescription.Builder().addStroke(stroke(line(x1, y1, x2, y2), 0, ms)).build(), ms)
 
+    /** 여러 점을 잇는 한 번의 끌기(잠금 패턴) */
+    suspend fun trace(pts: List<Pair<Int, Int>>, ms: Long): Boolean {
+        val path = Path().apply { pts.forEachIndexed { i, (x, y) -> if (i == 0) moveTo(x.toFloat(), y.toFloat()) else lineTo(x.toFloat(), y.toFloat()) } }
+        return gesture(GestureDescription.Builder().addStroke(stroke(path, 0, ms)).build(), ms)
+    }
+
     fun global(a: Int): Boolean { overlay.markOwnAction(2000); return performGlobalAction(a) }
 
     /*
