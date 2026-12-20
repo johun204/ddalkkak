@@ -64,7 +64,7 @@ class Controller(private val app: App) {
     val voice by lazy { Voice(app) }
 
     data class TaskUi(val goal: String, val step: Int, val last: String, val engine: String)
-    data class PromptUi(val title: String, val body: String, val buttons: List<String>, val input: Boolean, val password: Boolean, val focus: Boolean = false)
+    data class PromptUi(val title: String, val body: String, val buttons: List<String>, val input: Boolean, val password: Boolean, val focus: Boolean = false, val numbered: Int = 0)
     data class Answer(val index: Int, val text: String?)
 
     val task = MutableStateFlow<TaskUi?>(null)
@@ -193,7 +193,7 @@ class Controller(private val app: App) {
                 ?: LiveMatcher.match(t, screen.elements, screen.h)
                 // 확실한 하나가 없으면 후보를 테두리로 보여 주며 고른다
                 ?: LiveMatcher.candidates(t, screen.elements)?.let { (type, list) ->
-                    val el = pickTarget(s, screen, list.first(), list.drop(1)) ?: return
+                    val el = pickNumbered(s, screen, list) ?: return
                     Action(type, mark = el.mark) to el
                 }
                 ?: (cmd as? QuickCommand.Cmd.Do)?.action?.let { it to screen.element(it.mark) }
@@ -313,8 +313,8 @@ class Controller(private val app: App) {
                         is Lines.Cmd.Say -> said = (said + " " + c.text).trim()
                         is Lines.Cmd.Ask -> question = c.question
                         is Lines.Cmd.Find -> {
-                            // 모델이 확실하지 않은 대상: 테두리로 보여 주고 맞는지 물어 고른 뒤 누른다
-                            val el = screen.element(c.mark)?.let { pickTarget(s, screen, it, emptyList()) }
+                            // 모델이 확실하지 않은 대상: 후보에 번호를 붙여 보여 주고 사용자가 고른 것을 누른다
+                            val el = c.marks.mapNotNull { screen.element(it) }.takeIf { it.isNotEmpty() }?.let { pickNumbered(s, screen, it) }
                             if (el == null) err = CANCELLED else {
                                 val a = Action("tap", mark = el.mark, confirm = "none")
                                 err = act(s, a, screen, el, t)
@@ -328,8 +328,14 @@ class Controller(private val app: App) {
                             if (done.isNotEmpty()) s.settle(maxMs = 1200)
                             // 번호는 처음 읽은 화면 기준(바뀌었으면 실행기가 거부), 번호 없는 동작은 지금 화면으로
                             val known = if (done.isEmpty() || a.mark != null) screen else s.readScreen(withShot = false)
-                            val el = known.element(a.mark)
-                            err = act(s, a, known, el, t)
+                            var el = known.element(a.mark)
+                            // "X 눌러" 인데 모델이 X 와 다른 글자를 누르려 하면 짐작으로 누르지 않고 후보를 보여 묻는다
+                            if (a.type == "tap" && el != null && Judge.unsureTap(t.goal, el.label)) {
+                                val cands = (LiveMatcher.candidates(t.goal, known.elements)?.second.orEmpty() + el).distinctBy { it.mark }
+                                el = pickNumbered(s, known, cands) ?: run { err = CANCELLED; null }
+                                if (el == null) continue
+                            }
+                            err = act(s, if (el != null) a.copy(mark = el.mark) else a, known, el, t)
                             if (err == null) { done += a; lastEl = el; lastAct = a to el?.label }
                             steps += a.describe() + (el?.label?.takeIf { it.isNotBlank() }?.let { " '${it.take(20)}'" } ?: "") + (err?.let { " → $it" } ?: "")
                         }
@@ -455,6 +461,25 @@ class Controller(private val app: App) {
         } finally { s.overlay.focus(null) }
     }
 
+    /**
+     * 확실하지 않을 때 후보(최대 4개)에 ①②③ 번호를 붙여 테두리로 보여 주고 "이걸 누를까요?".
+     * 번호를 말하거나 카드의 번호 버튼을 누르면 그것, '다른 거'면 테두리 하나씩 옮겨 가며 찾기(pickTarget), 멈추면 null.
+     */
+    private suspend fun pickNumbered(s: FstAccessibilityService, screen: ScreenState, cands: List<UiElement>): UiElement? {
+        val list = cands.distinctBy { it.mark }.take(4)
+        if (list.size <= 1) return list.firstOrNull()?.let { pickTarget(s, screen, it, emptyList()) }
+        try {
+            s.overlay.numbered(list.map { it.box })
+            val body = list.mapIndexed { i, e -> "${i + 1} '${e.label.ifBlank { "이름 없음" }.take(14)}'" }.joinToString("  ·  ")
+            val a = ask("이걸 누를까요?", "$body\n번호를 말하거나 눌러 주세요", list.indices.map { "${it + 1}" } + listOf("다른 거", "멈춤"), numbered = list.size)
+            return when {
+                a.index in list.indices -> list[a.index]
+                a.index == list.size -> { s.overlay.numbered(emptyList()); pickTarget(s, screen, list.first(), list.drop(1)) }
+                else -> null
+            }
+        } finally { s.overlay.numbered(emptyList()) }
+    }
+
     /** 대신 하지 않고 안내: 그 요소를 3초 가리키고 설명을 자막으로 */
     private fun point(s: FstAccessibilityService, el: UiElement, note: String) {
         s.overlay.pointing(el.box.cx, el.box.cy, 3000)
@@ -490,10 +515,10 @@ class Controller(private val app: App) {
 
     /** 화면 위 카드로 묻고(말로도 답할 수 있음) 기다린다. timeoutMs 안에 답이 없으면 defaultIndex. */
     private suspend fun ask(title: String, body: String, buttons: List<String>, password: Boolean = false, input: Boolean = false,
-                            image: Bitmap? = null, timeoutMs: Long = 0, defaultIndex: Int = 0, focus: Boolean = false): Answer {
+                            image: Bitmap? = null, timeoutMs: Long = 0, defaultIndex: Int = 0, focus: Boolean = false, numbered: Int = 0): Answer {
         val d = CompletableDeferred<Answer>()
         pending = d
-        prompt.value = PromptUi(title, body, buttons, input, password, focus)
+        prompt.value = PromptUi(title, body, buttons, input, password, focus, numbered)
         svc?.overlay?.prompt(title, body, buttons, password, input, image) { i, v -> d.complete(Answer(i, v)) }
         if (live && !password) scope.launch { voice.speak("$title. ${body.take(120)}") }
         return try {
@@ -513,8 +538,12 @@ class Controller(private val app: App) {
         val cmd = QuickCommand.parse(t)
         val idx = buttons.indexOfFirst { t.contains(it.replace(" ", "").take(2)) }
         val dir = if (pr?.focus == true) Focus.direction(t) else null
+        val n = pr?.numbered ?: 0
         when {
             cmd == QuickCommand.Cmd.Stop -> { p.complete(Answer(buttons.lastIndex, null)); stopNow() }
+            n > 0 && Pick.number(t, n) != null -> p.complete(Answer(Pick.number(t, n)!!, null))
+            n > 0 && Regex("^(아니|아냐|없어|다른|그거 말고)").containsMatchIn(t) -> p.complete(Answer(n, null))
+            n > 0 -> {} // 번호 카드에선 '1' 같은 버튼 이름 부분 일치로 고르지 않는다
             dir != null -> p.complete(Answer(DIR_BASE + DIRS.indexOf(dir), null))
             pr?.focus == true && Regex("^(아니|아냐|다른|다음|그거 말고)").containsMatchIn(t) -> p.complete(Answer(1, null))
             pr?.focus == true && Regex("^(맞아|응|네|그거|어|예|ㅇㅇ|좋아|그래)").containsMatchIn(t) -> p.complete(Answer(0, null))

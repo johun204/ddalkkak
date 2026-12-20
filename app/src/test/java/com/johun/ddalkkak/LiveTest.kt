@@ -91,7 +91,7 @@ class LiveTest {
         assertEquals("3시예요", (com.johun.ddalkkak.agent.Lines.parse("say 3시예요") as com.johun.ddalkkak.agent.Lines.Cmd.Say).text)
         assertEquals("엄마에게 보냈어요", (com.johun.ddalkkak.agent.Lines.parse("done 엄마에게 보냈어요") as com.johun.ddalkkak.agent.Lines.Cmd.Done).result)
         assertEquals("누구에게요?", (com.johun.ddalkkak.agent.Lines.parse("ask 누구에게요?") as com.johun.ddalkkak.agent.Lines.Cmd.Ask).question)
-        assertEquals(7, (com.johun.ddalkkak.agent.Lines.parse("find 7") as com.johun.ddalkkak.agent.Lines.Cmd.Find).mark)
+        assertEquals(listOf(7), (com.johun.ddalkkak.agent.Lines.parse("find 7") as com.johun.ddalkkak.agent.Lines.Cmd.Find).marks)
         // 손가락 방향 스와이프(쇼츠 다음 영상)와 내용 방향 스크롤은 따로
         assertEquals("swipe", act("swipe up").type); assertEquals("up", act("swipe up").direction)
         assertEquals("scroll", act("scroll down").type)

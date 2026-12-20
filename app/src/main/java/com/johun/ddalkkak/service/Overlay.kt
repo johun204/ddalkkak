@@ -158,6 +158,8 @@ class Overlay(private val ctx: Context) {
 
     /** 후보 요소에 노란 테두리(없애려면 null) */
     fun focus(box: Box?) = ui { marks?.focus = box; marks?.invalidate() }
+    /** 번호 붙은 후보 테두리(①②③). 빈 목록이면 지운다 */
+    fun numbered(boxes: List<Box>) = ui { marks?.numbered = boxes; marks?.invalidate() }
     fun tapMark(x: Int, y: Int) = ui { marks?.tap(x, y) }
     fun pointing(x: Int, y: Int, ms: Long) = ui { marks?.point(x, y, ms) }
     fun clearPointing() = ui { marks?.pointAt = null; marks?.invalidate() }
@@ -284,6 +286,9 @@ class Overlay(private val ctx: Context) {
     private class MarksView(ctx: Context) : View(ctx) {
         /** "이거 맞아요?"로 묻는 후보 요소 테두리 */
         var focus: Box? = null
+        var numbered: List<Box> = emptyList()
+        private val badge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FFD600") }
+        private val badgeTxt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 40f; isFakeBoldText = true; textAlign = Paint.Align.CENTER }
         private val focusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 10f; color = Color.parseColor("#FFD600") }
         var pointAt: Triple<Int, Int, Long>? = null // x, y, 끝나는 시각
         private var pointStart = 0L
@@ -296,6 +301,15 @@ class Overlay(private val ctx: Context) {
 
         override fun onDraw(c: Canvas) {
             val now = SystemClock.uptimeMillis()
+            if (numbered.isNotEmpty()) {
+                val loc = IntArray(2).also(::getLocationOnScreen)
+                numbered.forEachIndexed { i, b ->
+                    val l = b.l - 8f - loc[0]; val t = b.t - 8f - loc[1]
+                    c.drawRoundRect(l, t, b.r + 8f - loc[0], b.b + 8f - loc[1], 18f, 18f, focusPaint)
+                    c.drawCircle(l + 4f, t + 4f, 30f, badge)
+                    c.drawText("${i + 1}", l + 4f, t + 18f, badgeTxt)
+                }
+            }
             focus?.let { val loc = IntArray(2).also(::getLocationOnScreen); c.drawRoundRect(it.l - 8f - loc[0], it.t - 8f - loc[1], it.r + 8f - loc[0], it.b + 8f - loc[1], 18f, 18f, focusPaint) }
             while (taps.isNotEmpty() && taps.first().third < now) taps.removeFirst()
             taps.forEach { (x, y, end) ->

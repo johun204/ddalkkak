@@ -146,4 +146,22 @@ class FlowTest {
         // 300×300 칸: 점 중심 50·150·250
         assertEquals(listOf(50 to 50, 150 to 150, 250 to 250), P.points(listOf(1, 5, 9), 0, 0, 300, 300))
     }
+
+    @Test fun numberedPick() {
+        val L = com.johun.ddalkkak.agent.Lines
+        assertEquals(com.johun.ddalkkak.agent.Lines.Cmd.Find(listOf(3, 7, 12)), L.parse("find 3 7 12"))
+        assertEquals(com.johun.ddalkkak.agent.Lines.Cmd.Find(listOf(3, 7)), L.parse("find [3], [7] 3"))
+        assertEquals(com.johun.ddalkkak.agent.Lines.Cmd.Find(listOf(5)), L.parse("find 5"))
+        val P = com.johun.ddalkkak.agent.Pick
+        listOf("2", "2번", "2 번", "두 번째", "두번째거", "둘째", "이번", "2번 눌러").forEach { assertEquals(it, 1, P.number(it, 3)) }
+        listOf("첫 번째", "1번", "일번", "하나").forEach { assertEquals(it, 0, P.number(it, 3)) }
+        assertEquals(3, P.number("네 번째", 4))
+        assertNull(P.number("4번", 3)); assertNull(P.number("네", 3)); assertNull(P.number("맞아", 3)); assertNull(P.number("12시", 3))
+        // "X 눌러" 인데 다른 글자를 누르려 하면 짐작 → 묻기
+        assertTrue(Judge.unsureTap("로그인 눌러", "회원가입"))
+        assertFalse(Judge.unsureTap("로그인 눌러", "로그인"))
+        assertFalse(Judge.unsureTap("로그인 버튼 눌러 줘", "로그인하기"))
+        assertFalse(Judge.unsureTap("설정에서 블루투스 눌러", "연결")) // 여러 낱말 목표는 중간 단계가 정상
+        assertFalse(Judge.unsureTap("유튜브 열어", "검색"))
+    }
 }
