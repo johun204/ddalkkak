@@ -83,6 +83,7 @@ class Overlay(private val ctx: Context) {
             marks = MarksView(ctx)
             wm.addView(marks, lp(LP.MATCH_PARENT, LP.MATCH_PARENT, passThrough))
         }
+        tempMarks = false
         if (banner == null) {
             val dot = View(ctx).apply {
                 background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Brand.AZURE) }
@@ -144,7 +145,12 @@ class Overlay(private val ctx: Context) {
         }
     }
 
-    fun subtitle(text: String?) = ui {
+    private val hideSubtitle: Runnable = Runnable { subtitle(null) }
+
+    /** 자막. 4초 뒤 저절로 사라진다(결과 '확인 필요: 취소했어요'가 계속 떠 있던 것) */
+    fun subtitle(text: String?): Unit = ui {
+        main.removeCallbacks(hideSubtitle)
+        if (!text.isNullOrBlank()) main.postDelayed(hideSubtitle, 4000)
         if (text.isNullOrBlank()) { subtitle?.let { runCatching { wm.removeView(it) } }; subtitle = null; return@ui }
         if (subtitle == null) {
             subtitle = TextView(ctx).apply {
@@ -157,9 +163,23 @@ class Overlay(private val ctx: Context) {
     }
 
     /** 후보 요소에 노란 테두리(없애려면 null) */
-    fun focus(box: Box?) = ui { marks?.focus = box; marks?.invalidate() }
+    fun focus(box: Box?) = ui { marksLayer(box != null)?.let { it.focus = box; it.invalidate() }; dropTempMarks() }
     /** 번호 붙은 후보 테두리(①②③). 빈 목록이면 지운다 */
-    fun numbered(boxes: List<Box>) = ui { marks?.numbered = boxes; marks?.invalidate() }
+    fun numbered(boxes: List<Box>) = ui { marksLayer(boxes.isNotEmpty())?.let { it.numbered = boxes; it.invalidate() }; dropTempMarks() }
+
+    /** 모델 없이 바로 묻는 길(조작 표시 없음)에서도 테두리를 그릴 수 있게 표시층을 잠깐 만든다 */
+    private var tempMarks = false
+    private fun marksLayer(need: Boolean): MarksView? {
+        if (marks == null && need) {
+            marks = MarksView(ctx).also { wm.addView(it, lp(LP.MATCH_PARENT, LP.MATCH_PARENT, passThrough)) }
+            tempMarks = true
+        }
+        return marks
+    }
+    private fun dropTempMarks() {
+        val m = marks ?: return
+        if (tempMarks && m.focus == null && m.numbered.isEmpty()) { runCatching { wm.removeView(m) }; marks = null; tempMarks = false }
+    }
     fun tapMark(x: Int, y: Int) = ui { marks?.tap(x, y) }
     fun pointing(x: Int, y: Int, ms: Long) = ui { marks?.point(x, y, ms) }
     fun clearPointing() = ui { marks?.pointAt = null; marks?.invalidate() }

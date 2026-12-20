@@ -19,13 +19,20 @@ object Unlocker {
             .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "fst:unlock")
         wake.acquire(15_000)
         try {
-            delay(600)
-            val (w, h) = svc.screenSize()
-            svc.swipe(w / 2, h * 85 / 100, w / 2, h * 30 / 100, 250) // 잠금 화면 → 입력 화면
-            delay(800)
+            // 화면 켜기 + 잠금 해제 요청 → 입력 칸(패턴·PIN)이 바로 뜬다
+            svc.startActivity(android.content.Intent(svc, WakeActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            val pm = svc.getSystemService(PowerManager::class.java)
+            repeat(20) { if (pm.isInteractive) return@repeat; delay(100) }
+            delay(900)
             if (!km.isKeyguardLocked) return null
             if (!km.isDeviceSecure) return waitUnlocked(km)
             if (code.isNullOrEmpty()) return "저장된 잠금 PIN·비밀번호·패턴이 없어요"
+            // 입력 칸이 아직 안 보이면 그때만 위로 밀어 올린다(패턴 칸 위로 밀면 틀린 시도로 세어질 수 있음)
+            if (!inputShown(svc)) {
+                val (w, h) = svc.screenSize()
+                svc.swipe(w / 2, h * 85 / 100, w / 2, h * 30 / 100, 250)
+                delay(800)
+            }
             Pattern.parse(code)?.let { cells -> return drawPattern(svc, km, cells) }
 
             val nodes = svc.windows.mapNotNull { it.root }.flatMap { all(it) }
@@ -50,6 +57,12 @@ object Unlocker {
         } finally {
             runCatching { wake.release() }
         }
+    }
+
+    /** 잠금 입력(패턴 칸·숫자 키·입력칸)이 보이는지 */
+    private fun inputShown(svc: FstAccessibilityService): Boolean = svc.windows.mapNotNull { it.root }.flatMap { all(it) }.any { n ->
+        n.className?.contains("LockPattern", true) == true || n.viewIdResourceName?.contains("lockPattern", true) == true ||
+            n.isEditable || (n.isClickable && keyDigit(n) != null)
     }
 
     /** 잠금 화면의 패턴 칸(3×3)을 찾아 저장된 순서대로 한 번에 그린다 */

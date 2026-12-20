@@ -61,7 +61,6 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     private val app get() = App.get(this)
     private var inPip by mutableStateOf(false)
-    private val gemini get() = app.prefs.aiMode == Prefs.MODE_GEMINI
 
     private val pipActions = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -80,7 +79,8 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { app.controller.pipRequest.collect { if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) stepAside() } }
-                launch { app.controller.task.collect { setPictureInPictureParams(pipParams(it != null && gemini)) } }
+                // 조작이 끝나면 작은 창을 닫는다(Gemini 를 부를 때만 다시 띄움)
+                launch { app.controller.pipClose.collect { if (isInPictureInPictureMode) finish() } }
             }
         }
         setContent {
@@ -96,11 +96,15 @@ class MainActivity : ComponentActivity() {
             PendingIntent.getBroadcast(this, 10, Intent(ACT_OPEN).setPackage(packageName), flags))
         val stop = RemoteAction(Icon.createWithResource(this, R.drawable.ic_stop), "멈춤", "작업 멈춤",
             PendingIntent.getBroadcast(this, 11, Intent(ACT_STOP).setPackage(packageName), flags))
-        return PictureInPictureParams.Builder().setAspectRatio(Rational(4, 3)).setActions(listOf(open, stop)).setAutoEnterEnabled(auto).build()
+        // 가로로 긴 얇은 띠(Android 가 허락하는 가장 납작한 비율)라 화면을 덜 가린다. 크기·위치는 Android 가 정한다
+        return PictureInPictureParams.Builder().setAspectRatio(Rational(239, 100)).setActions(listOf(open, stop)).setAutoEnterEnabled(auto).build()
     }
 
-    /** 조작할 화면이 보이게 비켜 준다: Gemini 면 작은 창(보여야 동작), 아니면 뒤로 숨는다. */
-    private fun stepAside(pip: Boolean = gemini) {
+    /**
+     * 조작할 화면이 보이게 비켜 준다: 뒤로 숨는다. 작은 창(PiP)은 Gemini 를 실제로 부를 때만(EXTRA_PIP 로 띄움)
+     * — 모델 없이 끝나는 말이나 서버 모드에선 작은 창이 뜨지 않는다.
+     */
+    private fun stepAside(pip: Boolean = false) {
         if (!pip || !runCatching { enterPictureInPictureMode(pipParams(true)) }.getOrDefault(false)) moveTaskToBack(true)
     }
 
@@ -170,31 +174,21 @@ private val Sky = Color(0xFF7DD3FC)
 private val Ink = Color(0xFF0A1018)
 private val Glow = listOf(Azure, Sky, Azure, Color(0xFF60A5FA))
 
-/** 작은 창: 잉크 바탕 + 하늘색. 듣는 중이면 테두리 빛이 돈다. */
+/** 작은 창(가로로 긴 띠): 상태 점 · 지금 하는 일 · 단계. 듣는 중이면 테두리 빛이 돈다. */
 @Composable
 fun PipView(c: Controller) {
     val t by c.task.collectAsState()
     val hearing by c.listening.collectAsState()
     val turn by rememberInfiniteTransition(label = "glow").animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "turn")
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(14.dp)
     Box(Modifier.fillMaxSize().background(Ink).padding(2.dp)
-        .border(if (hearing) 3.dp else 1.5.dp, if (hearing) rotatingSweep(turn) else Brush.linearGradient(listOf(Azure.copy(alpha = .6f), Sky.copy(alpha = .6f))), shape)
-        .clip(shape).background(Color(0xFF10171F)).padding(horizontal = 12.dp, vertical = 9.dp)) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(if (t != null) Azure else if (hearing) Sky else Color(0xFF6B7886)))
-                Text("  딸깍", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                Spacer(Modifier.weight(1f))
-                t?.let { Text("${it.step}단계", color = Azure, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-            }
-            when {
-                t != null -> {
-                    Text(t!!.goal, color = Color.White, fontSize = 12.sp, maxLines = 2, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text(t!!.last.ifBlank { "화면 보는 중…" }, color = Color(0xFF9AA8B6), fontSize = 10.sp, maxLines = 1)
-                }
-                hearing -> Text("듣고 있어요…", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                else -> Text("대기 중", color = Color(0xFF9AA8B6), fontSize = 12.sp)
-            }
+        .border(if (hearing) 2.dp else 1.dp, if (hearing) rotatingSweep(turn) else Brush.linearGradient(listOf(Azure.copy(alpha = .6f), Sky.copy(alpha = .6f))), shape)
+        .clip(shape).background(Color(0xFF10171F)).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(if (t != null) Azure else if (hearing) Sky else Color(0xFF6B7886)))
+            Text("  " + (t?.goal ?: if (hearing) "듣고 있어요…" else "딸깍"), color = Color.White, fontSize = 11.sp, maxLines = 1,
+                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            t?.let { Text("${it.step}", color = Azure, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
         }
     }
 }

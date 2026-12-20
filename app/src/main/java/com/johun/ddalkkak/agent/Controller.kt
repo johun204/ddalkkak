@@ -74,6 +74,8 @@ class Controller(private val app: App) {
     val liveOn = MutableStateFlow(false)
     /** 화면 작업 시작 → FST 화면을 비켜 준다(Gemini 면 작은 창, 아니면 뒤로) */
     val pipRequest = MutableSharedFlow<Boolean>(extraBufferCapacity = 4)
+    /** 조작이 끝남 → 작은 창 닫기 */
+    val pipClose = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
 
     /** FST 화면이 전체 화면으로 앞에 있음(작은 창 아님) → 화면 작업은 기다린다 */
     @Volatile var uiForeground = false
@@ -610,6 +612,7 @@ class Controller(private val app: App) {
         svc?.overlay?.let { it.hideOperating(); it.dismissPrompt() }
         turn = null
         task.value = null
+        pipClose.tryEmit(Unit)
     }
 
     fun endVoice() {

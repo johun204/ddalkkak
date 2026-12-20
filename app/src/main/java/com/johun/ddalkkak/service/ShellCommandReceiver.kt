@@ -22,6 +22,8 @@ class ShellCommandReceiver : BroadcastReceiver() {
         when {
             i.getBooleanExtra("dump", false) -> {
                 Log.i(TAG, "확인 대기: ${ctl.prompt.value?.title ?: "없음"} · 진행 중: ${ctl.task.value?.goal ?: "없음"}")
+                val code = app.prefs.unlockCode // 값은 남기지 않고 종류만
+                Log.i(TAG, "잠금 풀기: ${if (app.prefs.unlockEnabled) "켜짐" else "꺼짐"} · 코드: ${if (code.isEmpty()) "없음" else if (code.startsWith("P:")) "패턴" else "PIN·비밀번호"}")
                 app.store.log.value.take(5).forEach { e -> Log.i(TAG, "기록 '${e.said}' → ${e.result} · ${e.ms}ms · ${e.steps.joinToString(" / ")}") }
             }
             i.hasExtra("eval") -> ctl.scope.launch { com.johun.ddalkkak.agent.Eval.run(app, i.getStringExtra("eval")?.takeIf { it != "all" }?.split(',')?.toSet()) }

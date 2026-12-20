@@ -18,6 +18,7 @@ import com.johun.ddalkkak.service.AppResolver
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -176,5 +177,14 @@ class FlowTest {
         assertFalse(Judge.unsureSwitch("와이파이 말고 wi-fi 꺼 줘", wifi))
         assertFalse(Judge.unsureSwitch("Wi-Fi 꺼", wifi))
         assertFalse(Judge.unsureSwitch("여기서 빼도 돼", el(2, "Wi-Fi", 0, 0, 1, 1))) // 스위치가 아니면 해당 없음
+    }
+
+    @Test fun tapGoalEndsWhenTapped() {
+        val tap = Action("tap", mark = 1)
+        assertEquals("'보안 및 개인정보 보호' 을(를) 눌렀어요", Judge.autoDone("개인정보 관련된 거 눌러 줘", tap, true, "설정", "설정", "보안 및 개인정보 보호"))
+        assertNull(Judge.autoDone("개인정보 관련된 거 눌러 줘", tap, true, "설정", "설정", "연결"))
+        assertNull(Judge.autoDone("설정에서 블루투스 눌러", tap, true, "설정", "설정", "연결")) // 중간 단계
+        assertNotNull(Judge.autoDone("설정에서 블루투스 눌러", tap, true, "연결", "설정", "블루투스"))
+        assertNull(Judge.autoDone("유튜브 열어", tap, true, "YouTube", "YouTube", "유튜브 뮤직")) // 누르기 말이 아니면 해당 없음
     }
 }

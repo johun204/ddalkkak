@@ -236,7 +236,7 @@ object Focus {
 
 /** 앱 코드가 하는 판단(모델 호출 없이): 결과 한 줄, 목표 도착, 같은 동작, 목표 낱말 도움. */
 object Judge {
-    private val TAP_GOAL = Regex("^(.+?)\\s*(을|를)?\\s*(눌러|누르|탭|클릭|선택)(줘|주세요|해|해 ?줘|해 ?주세요)?[.!]*$")
+    private val TAP_GOAL = Regex("^(.+?)\\s*(을|를)?\\s*(눌러|누르|탭|클릭|선택)\\s*(줘|주세요|해|해 ?줘|해 ?주세요)?[.!]*$")
     private val GENERIC = setOf("버튼", "아이콘", "거", "것", "메뉴", "항목", "칸", "탭")
 
     /**
@@ -254,6 +254,11 @@ object Judge {
         val g = LiveMatcher.norm(goal)
         return !g.contains(l) && goal.split(' ').map { LiveMatcher.norm(it) }.none { it.length >= 2 && l.contains(it) }
     }
+
+    /** "X 눌러" 의 X 낱말들(버튼·거 같은 말 빼고). 누르기 말이 아니면 빈 목록 */
+    fun tapTarget(goal: String): List<String> = TAP_GOAL.matchEntire(goal.trim())?.groupValues?.get(1)?.split(' ')
+        ?.map { LiveMatcher.norm(it) }?.filter { it.length >= 2 && it !in GENERIC && it !in FILLER }.orEmpty()
+    private val FILLER = setOf("관련된", "관련", "같은", "그거", "저거", "이거", "있는", "비슷한")
 
     fun unsureTap(goal: String, label: String): Boolean {
         val words = TAP_GOAL.matchEntire(goal.trim())?.groupValues?.get(1)?.split(' ')?.map { LiveMatcher.norm(it) }
@@ -302,6 +307,8 @@ object Judge {
         if (OPEN_GOAL.containsMatchIn(g) && titleMatchesGoal(title, g, appName)) return "'${title.trim()}' 화면을 열었어요"
         val l = tapped.trim()
         if (a.type == "tap" && OPEN_GOAL.containsMatchIn(g) && l.length in 2..15 && titleMatchesGoal(l, g, appName)) return "'$l' 을(를) 열었어요"
+        // "X 눌러 줘"에서 X 의 낱말이 든 것을 눌렀으면 끝(맞는 걸 누르고도 제목을 또 누르며 헤매던 것, 실기기 12-20)
+        if (a.type == "tap" && tapTarget(g).any { LiveMatcher.norm(l).contains(it) }) return "'${l.take(20)}' 을(를) 눌렀어요"
         return null
     }
 
