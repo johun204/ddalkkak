@@ -12,15 +12,15 @@ val keystoreProps = Properties().apply {
 }
 
 android {
-    namespace = "com.johun.fst"
+    namespace = "com.johun.ddalkkak"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.johun.fst"
+        applicationId = "com.johun.ddalkkak"
         minSdk = 33
         targetSdk = 36
-        versionCode = 39
-        versionName = "2.6.2"
+        versionCode = 40
+        versionName = "3.0.0"
     }
 
     signingConfigs {

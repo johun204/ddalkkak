@@ -32,7 +32,7 @@
 ./gradlew testDebugUnitTest assembleRelease   # JDK 17
 ```
 
-adb 시험 통로(`android.permission.DUMP` 보호): `adb shell am broadcast -a com.johun.fst.CMD -p com.johun.fst` 뒤에
+adb 시험 통로(`android.permission.DUMP` 보호): `adb shell am broadcast -a com.johun.ddalkkak.CMD -p com.johun.ddalkkak` 뒤에
 `--es text "로그인 눌러"`(말한 것처럼, logcat FST_LIVE 에 시간) · `--ez dump true` · `--es eval all`(자동 채점, FST_EVAL) · `--es mode gemini|server` · `--es model 이름` · `--ei answer N`.
 
 알려진 제약: 삼성 인터넷은 웹 내용을 접근성으로 내놓지 않습니다. 앱을 강제 중지하면 Android 가 딸깍 접근성을 끕니다(앱 화면의 경고 카드에서 다시 켜기).
