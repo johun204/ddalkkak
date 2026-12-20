@@ -51,7 +51,7 @@ class AgentService : Service() {
         val talk = PendingIntent.getActivity(this, 2, Intent(this, com.johun.fst.ui.AssistActivity::class.java)
             .putExtra(com.johun.fst.ui.AssistActivity.EXTRA_TALK, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return NotificationCompat.Builder(this, App.CH_RUN).setSmallIcon(R.drawable.ic_fst)
-            .setContentTitle("Full Self Touch 작업 중").setContentText("'말하기'로 말을 보태거나 '멈춤'으로 멈춰요")
+            .setContentTitle("딸깍 작업 중").setContentText("'말하기'로 말을 보태거나 '멈춤'으로 멈춰요")
             .setContentIntent(open).addAction(0, "말하기", talk).addAction(0, "멈춤", stop).setOngoing(true).build()
     }
 

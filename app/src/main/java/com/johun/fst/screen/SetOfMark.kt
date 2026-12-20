@@ -18,7 +18,7 @@ object SetOfMark {
         // FST 창은 회색으로 덮어 누를 대상이 아님을 표시
         pip?.let {
             c.drawRect(it.l * s, it.t * s, it.r * s, it.b * s, Paint().apply { color = Color.argb(200, 90, 90, 90) })
-            c.drawText("Full Self Touch 창(누르지 않음)", it.l * s + 6, it.t * s + 26, txt)
+            c.drawText("딸깍 창(누르지 않음)", it.l * s + 6, it.t * s + 26, txt)
         }
         for (e in els) {
             if (e.covered) continue

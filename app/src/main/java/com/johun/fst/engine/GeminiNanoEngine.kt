@@ -37,7 +37,7 @@ class GeminiNanoEngine(private val fstVisible: () -> Boolean) : Engine {
     suspend fun warm() { runCatching { model.warmup() } }
 
     override suspend fun stream(req: EngineRequest, onDelta: (String) -> Unit): String {
-        if (!fstVisible()) throw EngineException("Gemini 는 Full Self Touch 창이 보일 때만 동작해요", background = true)
+        if (!fstVisible()) throw EngineException("Gemini 는 딸깍 창이 보일 때만 동작해요", background = true)
         val r = generateContentRequest(TextPart(req.system + "\n\n" + req.user)) { temperature = 0.2f; maxOutputTokens = req.maxOutputTokens }
         val sb = StringBuilder()
         try {
@@ -49,7 +49,7 @@ class GeminiNanoEngine(private val fstVisible: () -> Boolean) : Engine {
             }
         } catch (e: GenAiException) {
             throw when (e.errorCode) {
-                GenAiException.ErrorCode.BACKGROUND_USE_BLOCKED -> EngineException("Gemini 는 Full Self Touch 창이 보일 때만 동작해요", background = true)
+                GenAiException.ErrorCode.BACKGROUND_USE_BLOCKED -> EngineException("Gemini 는 딸깍 창이 보일 때만 동작해요", background = true)
                 GenAiException.ErrorCode.PER_APP_BATTERY_USE_QUOTA_EXCEEDED -> EngineException("Gemini 사용 한도를 넘었어요", retry = false)
                 else -> EngineException("Gemini 오류 ${e.errorCode}: ${e.message}")
             }

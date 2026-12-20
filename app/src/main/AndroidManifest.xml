@@ -27,7 +27,7 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:label="Full Self Touch"
+        android:label="딸깍"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.NoActionBar"
@@ -56,7 +56,7 @@
             android:noHistory="true"
             android:taskAffinity=""
             android:showWhenLocked="true"
-            android:label="Full Self Touch">
+            android:label="딸깍">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -70,14 +70,14 @@
         <activity
             android:name=".ui.SettingsActivity"
             android:exported="false"
-            android:label="Full Self Touch 설정"
+            android:label="딸깍 설정"
             android:supportsPictureInPicture="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboardHidden" />
 
         <service
             android:name=".service.FstAccessibilityService"
             android:exported="true"
-            android:label="Full Self Touch 화면 조작"
+            android:label="딸깍 화면 조작"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -109,7 +109,7 @@
             android:name=".service.FstTile"
             android:exported="true"
             android:icon="@drawable/ic_fst"
-            android:label="Full Self Touch"
+            android:label="딸깍"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

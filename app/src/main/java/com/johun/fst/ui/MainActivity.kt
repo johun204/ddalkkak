@@ -175,7 +175,7 @@ fun PipView(c: Controller) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(if (t != null) Color(0xFF9CCC65) else if (hearing) Color(0xFFE65100) else Color(0xFF9E9E9E)))
-                Text("  Full Self Touch", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text("  딸깍", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 Spacer(Modifier.weight(1f))
                 t?.let { Text("${it.step}단계", color = Color(0xFFC8E6C9), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
             }
@@ -211,7 +211,7 @@ fun Home(app: App) {
     var open by remember { mutableStateOf<Long?>(null) }
     val fmt = remember { SimpleDateFormat("M/d HH:mm", Locale.KOREA) }
     Scaffold(topBar = {
-        TopAppBar(title = { Text("Full Self Touch") }, actions = {
+        TopAppBar(title = { Text("딸깍") }, actions = {
             IconButton(onClick = { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) }) { Icon(Icons.Default.Settings, "설정") }
         })
     }) { pad ->
