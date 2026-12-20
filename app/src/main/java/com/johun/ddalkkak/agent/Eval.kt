@@ -40,7 +40,7 @@ object Eval {
                 svc.home()
                 delay(1500)
                 val t0 = System.currentTimeMillis()
-                val r = withTimeoutOrNull(150_000) { app.controller.runGoal(c.goal) } ?: run { app.controller.stopNow(); delay(1000); Result("막힘", "시간 초과") }
+                val r = withTimeoutOrNull(150_000) { app.controller.hearAndWait(c.goal) } ?: run { app.controller.stopNow(); delay(1000); Result("막힘", "시간 초과") }
                 val ms = System.currentTimeMillis() - t0
                 val end = FstAccessibilityService.instance?.readScreen(withShot = false)
                 val texts = end?.elements?.map { it.label }.orEmpty() + end?.title.orEmpty() + ScreenReader.allText(FstAccessibilityService.instance?.rootInActiveWindow)

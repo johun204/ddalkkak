@@ -170,6 +170,20 @@ class Controller(private val app: App) {
     /** 들은 말(또는 시험용 adb 글) 하나 처리. */
     fun hear(text: String) { scope.launch { handle(text.trim(), 0) } }
 
+    /**
+     * 자동 채점용: 사람이 말한 것과 똑같은 길(바로 명령 → 화면 글자 → 후보 → 모델)로 처리하고 끝날 때까지 기다린다.
+     * 예전 채점은 runGoal 을 바로 불러 규칙 길을 건너뛰어, 점수가 실제 쓰는 경험과 달랐다.
+     */
+    suspend fun hearAndWait(text: String): Result {
+        val before = app.store.log.value.firstOrNull()?.time ?: 0L
+        handle(text.trim(), 0)
+        turnJob?.join()
+        val e = app.store.log.value.firstOrNull()?.takeIf { it.time > before } ?: return Result("막힘", "처리 기록 없음")
+        val status = e.result.substringBefore(": ", "").takeIf { it in setOf("막힘", "부분 완료", "확인 필요") }
+            ?: if (e.result.contains("실패") || e.result.contains("못")) "막힘" else "완료"
+        return Result(status, e.result, e.steps.size)
+    }
+
     private suspend fun handle(t: String, sttMs: Long) {
         if (t.isEmpty()) return
         val start = System.currentTimeMillis() - sttMs
