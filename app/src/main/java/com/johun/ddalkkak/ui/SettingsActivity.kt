@@ -198,6 +198,8 @@ private fun Server(app: App, done: () -> Unit) {
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("① 서버 주소", fontWeight = FontWeight.Bold)
         OutlinedTextField(p.baseUrl, { p = p.copy(baseUrl = it.trim()) }, Modifier.fillMaxWidth(), placeholder = { Text("https://내서버/v1") }, singleLine = true)
+        if (RemoteApiEngine.insecureHttp(p.baseUrl)) Text("⚠ 공개 주소에 암호화 없는 http 예요. 키가 있으면 보내지 않으니 https 로 바꿔 주세요(집·사설·Tailscale 주소는 http 그대로 돼요).",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
         Text("② API 키 (없으면 비워 두세요)", fontWeight = FontWeight.Bold)
         OutlinedTextField(p.apiKey, { p = p.copy(apiKey = it.trim()) }, Modifier.fillMaxWidth(), singleLine = true, visualTransformation = PasswordVisualTransformation())
         Text("③ 모델", fontWeight = FontWeight.Bold)
@@ -351,7 +353,8 @@ private fun VersionRow() {
         }
     }
     Text("버전 $mine", fontWeight = FontWeight.Bold)
-    Text(state, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val installed by Updater.installState.collectAsState()
+    Text(installed ?: state, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     val l = latest
     if (l != null && Updater.newer(l.version, mine)) Button(onClick = {
         // 이 앱이 설치를 할 수 있게 허용돼 있어야 한다(처음 한 번)
@@ -361,7 +364,8 @@ private fun VersionRow() {
         }
         scope.launch {
             state = "내려받는 중…"
-            runCatching { Updater.download(ctx, l.apkUrl) { p -> state = "내려받는 중 $p%" } }
+            Updater.installState.value = null
+            runCatching { Updater.download(ctx, l) { p -> state = "내려받는 중 $p%" } }
                 .onSuccess { state = "설치 창을 띄워요"; runCatching { Updater.install(ctx, it) }.onFailure { e -> state = "설치하지 못했어요: ${e.message}" } }
                 .onFailure { state = "내려받지 못했어요: ${it.message}" }
         }

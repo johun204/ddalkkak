@@ -267,6 +267,8 @@ class Controller(private val app: App) {
             turn = null
             task.value = null
             svc?.overlay?.let { if (live) it.showVoiceBanner("말씀하세요") else it.hideOperating(); it.dismissPrompt() }
+            // 조작이 끝나면 작은 창을 닫는다. 연속 듣기 중엔 다음 말에 바로 쓰도록 두고 듣기가 끝날 때 닫는다(endVoice)
+            if (!live) pipClose.tryEmit(Unit)
         }
         val res = r.copy(steps = t.step, modelCalls = t.modelCalls)
         app.store.add(Entry(said = goal, result = (if (res.status == "완료") "" else "${res.status}: ") + res.text.ifBlank { "했어요" }, steps = steps, ms = t.firstActionMs ?: -1))
@@ -320,12 +322,20 @@ class Controller(private val app: App) {
             var question: String? = null
             var err: String? = null
             var lastEl: UiElement? = null
-            val lines = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
-            val splitter = Lines.Splitter { lines.trySend(it) }
-            val runner = scope.launch {
-                for (l in lines) {
-                    if (err != null || result != null || question != null) continue
-                    when (val c = Lines.parse(l) ?: continue) {
+            val t0 = System.currentTimeMillis()
+            // 줄은 이 작업의 자식에서 실행: 멈춤(작업 취소)·실패면 남은 줄은 실행하지 않는다(예전엔 전역 scope 라 '멈춤' 뒤에도 실행될 수 있었음)
+            val raw = try {
+                streamLines({ onDelta ->
+                    ensureVisibleForGemini()
+                    t.modelCalls++
+                    try { engine.call(req, onDelta) } catch (e: EngineException) {
+                        if (!e.background) throw e
+                        // Gemini: 창이 안 보여 거부 → 작은 창을 띄우고 한 번 더
+                        ensureVisibleForGemini(force = true); engine.call(req, onDelta)
+                    }
+                }) onLine@{ l ->
+                    if (err != null || result != null || question != null) return@onLine
+                    when (val c = Lines.parse(l) ?: return@onLine) {
                         is Lines.Cmd.Done -> result = c.result
                         is Lines.Cmd.Say -> said = (said + " " + c.text).trim()
                         is Lines.Cmd.Ask -> question = c.question
@@ -341,7 +351,7 @@ class Controller(private val app: App) {
                         }
                         is Lines.Cmd.Act -> {
                             val a = c.action
-                            if (a.type == "point") { screen.element(a.mark)?.let { point(s, it, a.text ?: "여기예요") }; continue }
+                            if (a.type == "point") { screen.element(a.mark)?.let { point(s, it, a.text ?: "여기예요") }; return@onLine }
                             if (done.isNotEmpty()) s.settle(maxMs = 1200)
                             // 번호는 처음 읽은 화면 기준(바뀌었으면 실행기가 거부), 번호 없는 동작은 지금 화면으로
                             val known = if (done.isEmpty() || a.mark != null) screen else s.readScreen(withShot = false)
@@ -350,7 +360,7 @@ class Controller(private val app: App) {
                             if (a.type == "tap" && el != null && (Judge.unsureTap(t.goal, el.label) || Judge.unsureSwitch(t.goal, el))) {
                                 val cands = (LiveMatcher.candidates(t.goal, known.elements)?.second.orEmpty() + el).distinctBy { it.mark }
                                 el = pickNumbered(s, known, cands) ?: run { err = CANCELLED; null }
-                                if (el == null) continue
+                                if (el == null) return@onLine
                             }
                             err = act(s, if (el != null) a.copy(mark = el.mark) else a, known, el, t)
                             if (err == null) { done += a; lastEl = el; lastAct = a to el?.label }
@@ -358,20 +368,8 @@ class Controller(private val app: App) {
                         }
                     }
                 }
-            }
-            val t0 = System.currentTimeMillis()
-            var raw = ""
-            try {
-                ensureVisibleForGemini()
-                t.modelCalls++
-                raw = engine.call(req) { splitter.add(it) }
-            } catch (e: EngineException) {
-                if (!e.background) { lines.close(); runner.join(); return Result("막힘", e.message ?: "AI 오류") }
-                // Gemini: 창이 안 보여 거부 → 작은 창을 띄우고 한 번 더
-                ensureVisibleForGemini(force = true); raw = engine.call(req) { splitter.add(it) }
-            } finally { splitter.finish(); lines.close() }
+            } catch (e: EngineException) { return Result("막힘", e.message ?: "AI 오류") }
             Log.i("FST_LIVE", "모델 답: " + raw.replace('\n', '⏎').take(200))
-            runner.join()
             progress(t, "${engine.label} ${System.currentTimeMillis() - t0}ms")
             Log.i("FST_LIVE", "'${t.goal}' ${t.step}단계 · 말끝→모델 끝 ${System.currentTimeMillis() - t.startedAt}ms · ${engine.label} · 동작 ${done.size}개 · ${err ?: "성공"}")
             if (err == CANCELLED) return Result("확인 필요", "취소했어요")
@@ -625,7 +623,7 @@ class Controller(private val app: App) {
         voice.stopSpeaking()
         svc?.overlay?.subtitle(null)
         svc?.overlay?.listening(false)
-        if (turn == null) { svc?.overlay?.hideOperating(); AgentService.stop(app) }
+        if (turn == null) { svc?.overlay?.hideOperating(); AgentService.stop(app); pipClose.tryEmit(Unit) }
     }
 
     /** 자막으로 보여 주고, 듣는 중이면 소리로도(quiet 면 자막만 — 동작만 한 '했어요'는 말하지 않아 다음 말을 바로 받는다). */

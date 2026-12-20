@@ -15,6 +15,7 @@ import com.johun.ddalkkak.engine.call
 import com.johun.ddalkkak.screen.Box
 import com.johun.ddalkkak.screen.UiElement
 import com.johun.ddalkkak.service.AppResolver
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -186,6 +187,10 @@ class FlowTest {
         assertNull(Judge.autoDone("설정에서 블루투스 눌러", tap, true, "설정", "설정", "연결")) // 중간 단계
         assertNotNull(Judge.autoDone("설정에서 블루투스 눌러", tap, true, "연결", "설정", "블루투스"))
         assertNull(Judge.autoDone("유튜브 열어", tap, true, "YouTube", "YouTube", "유튜브 뮤직")) // 누르기 말이 아니면 해당 없음
+        // 여러 낱말 대상은 모두 들어 있어야 끝: 중간 단계 '알림'만 누르면 계속
+        assertNull(Judge.autoDone("알림 삭제 눌러 줘", tap, true, "설정", "설정", "알림"))
+        assertNotNull(Judge.autoDone("알림 삭제 눌러 줘", tap, true, "알림", "설정", "알림 삭제"))
+        assertNull(Judge.autoDone("카톡에서 친구 추가 눌러", tap, true, "친구", "카카오톡", "친구"))
     }
 
     @Test fun updateVersions() {
@@ -206,5 +211,48 @@ class FlowTest {
         assertNotNull(Judge.autoDone("인스타 켜 봐", open, true, "", "Instagram"))
         assertNull(Judge.autoDone("인스타에서 팔로잉 목록 보여 줘", open, true, "", "Instagram")) // 앱 연 뒤 할 일이 있으면 계속
         assertTrue(Judge.openAppOnly("유튜브 열어 줘")); assertFalse(Judge.openAppOnly("유튜브에서 고양이 검색해"))
+    }
+
+    @Test fun linesStopWhenCancelledOrFailed() = runTest {
+        // 정상: 줄마다 실행
+        val ran = mutableListOf<String>()
+        assertEquals("tap 1\ntap 2", com.johun.ddalkkak.agent.streamLines({ d -> d("tap 1\n"); d("tap 2"); "tap 1\ntap 2" }) { ran += it })
+        assertEquals(listOf("tap 1", "tap 2"), ran)
+        // 모델 오류: 받은 줄까지는 실행하고 오류를 다시 던짐
+        val ran2 = mutableListOf<String>()
+        assertTrue(runCatching { com.johun.ddalkkak.agent.streamLines({ d -> d("tap 1\n"); throw EngineException("끊김") }) { ran2 += it } }.exceptionOrNull() is EngineException)
+        assertEquals(listOf("tap 1"), ran2)
+        // 멈춤(취소): 실행 중인 줄 다음 줄은 실행하지 않음 — 예전엔 전역 scope 라 남은 줄이 계속 실행될 수 있었다
+        val ran3 = mutableListOf<String>()
+        val job = launch {
+            com.johun.ddalkkak.agent.streamLines({ d -> d("a\nb\nc\n"); kotlinx.coroutines.awaitCancellation() }) { l ->
+                ran3 += l; kotlinx.coroutines.delay(1000)
+            }
+        }
+        kotlinx.coroutines.delay(500); job.cancel(); job.join()
+        assertEquals(listOf("a"), ran3)
+    }
+
+    @Test fun updateDigestAndStatus() {
+        val U = com.johun.ddalkkak.Updater
+        val r = U.parse("""{"tag_name":"v3.6.0","assets":[{"name":"d.apk","browser_download_url":"u","digest":"sha256:ABCDEF"}]}""")
+        assertEquals("abcdef", r!!.sha256)
+        assertNull(U.parse("""{"tag_name":"v3.6.0","assets":[{"name":"d.apk","browser_download_url":"u"}]}""")!!.sha256)
+        assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", U.hex(java.security.MessageDigest.getInstance("SHA-256").digest(ByteArray(0))))
+        assertEquals("저장 공간이 부족해요", U.statusText(android.content.pm.PackageInstaller.STATUS_FAILURE_STORAGE, null))
+    }
+
+    @Test fun noThinkOnlyWhenRetryWorks() {
+        val R = com.johun.ddalkkak.engine.RemoteApiEngine
+        assertTrue(R.refusesNoThink(400, 200))
+        assertFalse(R.refusesNoThink(400, 400)) // 이미지·모델명 같은 다른 400 → 생각 끄기는 그대로
+        assertFalse(R.refusesNoThink(500, 200))
+    }
+
+    @Test fun httpOnlyForPrivateHosts() {
+        val R = com.johun.ddalkkak.engine.RemoteApiEngine
+        listOf("http://192.168.0.5:8080/v1", "http://10.0.0.2/v1", "http://172.20.1.1/v1", "http://100.73.70.72:1234/v1", "http://localhost:11434/v1",
+            "http://macmini.local/v1", "http://my-mac.tail1234.ts.net/v1", "https://api.example.com/v1", "http://[::1]:8000/v1").forEach { assertFalse(it, R.insecureHttp(it)) }
+        listOf("http://api.example.com/v1", "http://8.8.8.8/v1", "http://172.32.0.1/v1", "http://100.128.0.1/v1").forEach { assertTrue(it, R.insecureHttp(it)) }
     }
 }

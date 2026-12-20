@@ -82,11 +82,30 @@ class RemoteApiEngine(private val profile: () -> Profile?) : Engine {
             }.distinct().sorted()
         }
 
-        private fun open(p: Profile, path: String, json: Boolean, readMs: Long) =
-            (URL(p.baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
+        /**
+         * 암호화 없는 http 로 '공개' 주소에 보내는지. 같은 집·회사 망(사설 IP), 이 폰(localhost), Tailscale(100.64/10, *.ts.net),
+         * .local/.lan/.home.arpa 는 http 그대로 허용. 앱 전체 http 허용(manifest)은 이런 IP 대역을 설정 파일로 적을 수 없어 두고, 여기서 막는다.
+         */
+        fun insecureHttp(baseUrl: String): Boolean {
+            val u = runCatching { URL(baseUrl.trim()) }.getOrNull() ?: return false
+            if (!u.protocol.equals("http", true)) return false
+            val h = u.host.lowercase().trim('[', ']')
+            if (h == "localhost" || listOf(".local", ".lan", ".home.arpa", ".ts.net", ".internal").any { h.endsWith(it) }) return false
+            if (h == "::1" || h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80")) return false
+            val n = h.split('.').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 4 } ?: return true
+            val (a, b) = n[0] to n[1]
+            val private = a == 10 || a == 127 || (a == 172 && b in 16..31) || (a == 192 && b == 168) || (a == 169 && b == 254) || (a == 100 && b in 64..127)
+            return !private
+        }
+
+        private fun open(p: Profile, path: String, json: Boolean, readMs: Long): HttpURLConnection {
+            // 키가 있으면 공개 주소에 http 로 보내지 않는다(키가 그대로 노출)
+            if (p.apiKey.isNotBlank() && insecureHttp(p.baseUrl)) throw EngineException("공개 주소에 http 로 키를 보내지 않아요. https 주소로 바꿔 주세요", retry = false)
+            return (URL(p.baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 4000; readTimeout = readMs.toInt()
                 requestHeaders(p, json).forEach { (k, v) -> setRequestProperty(k, v) }
             }
+        }
 
         /** 주소·키·커스텀 헤더로 모델 목록을 받아 온다. 끝까지 읽어 연결을 다음 요청이 다시 쓰게 둔다(미리 연결 겸). */
         suspend fun listModels(p: Profile): List<String> = withContext(Dispatchers.IO) {
@@ -112,17 +131,35 @@ class RemoteApiEngine(private val profile: () -> Profile?) : Engine {
         private val noThinkRefused = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
         /** 흘려 받기. 서버가 흘려 주지 않고 한 번에 주면 그대로. 성공한 연결은 끊지 않아 다음 요청이 TLS 손잡기 없이 다시 쓴다. */
+        /**
+         * 생각 끄기 옵션을 넣은 요청이 400 이고 옵션을 뺀 재요청이 성공했을 때만 그 서버를 '옵션 거부'로 기억한다.
+         * (이미지·모델명·길이 초과 같은 다른 400 으로 생각 끄기가 앱이 꺼질 때까지 꺼져 qwen 이 느려지던 것 대비)
+         */
+        fun refusesNoThink(firstCode: Int, retryCode: Int) = firstCode == 400 && retryCode in 200..299
+
+        private fun send(p: Profile, req: EngineRequest, noThink: Boolean) = open(p, "/chat/completions", json = true, readMs = req.timeoutMs).apply {
+            requestMethod = "POST"; doOutput = true; setRequestProperty("Accept", "text/event-stream")
+            outputStream.use { it.write(body(p, req, stream = true, noThink).toString().toByteArray()) }
+        }
+
+        private fun errText(c: HttpURLConnection) = runCatching { c.errorStream?.bufferedReader()?.readText()?.take(200) }.getOrNull().orEmpty()
+
         suspend fun stream(p: Profile, req: EngineRequest, onDelta: (String) -> Unit): String = withContext(Dispatchers.IO) {
             val noThink = p.baseUrl !in noThinkRefused
-            val c = open(p, "/chat/completions", json = true, readMs = req.timeoutMs).apply {
-                requestMethod = "POST"; doOutput = true; setRequestProperty("Accept", "text/event-stream")
-            }
-            coroutineContext.job.invokeOnCompletion { if (it != null) c.disconnect() }
+            var c: HttpURLConnection? = null
+            coroutineContext.job.invokeOnCompletion { if (it != null) c?.disconnect() }
             try {
-                c.outputStream.use { it.write(body(p, req, stream = true, noThink).toString().toByteArray()) }
-                val code = c.responseCode
-                if (code == 400 && noThink) { noThinkRefused += p.baseUrl; c.disconnect(); return@withContext stream(p, req, onDelta) }
-                if (code !in 200..299) throw EngineException("HTTP $code " + (c.errorStream?.bufferedReader()?.readText()?.take(200) ?: ""), retry = code == 429 || code >= 500)
+                c = send(p, req, noThink)
+                var code = c.responseCode
+                if (code == 400 && noThink) {
+                    val first = errText(c); c.disconnect()
+                    c = send(p, req, noThink = false)
+                    val code2 = c.responseCode
+                    if (refusesNoThink(code, code2)) noThinkRefused += p.baseUrl
+                    else if (code2 == 400) throw EngineException("HTTP 400 $first", retry = false) // 옵션 탓이 아닌 400: 처음 오류 그대로
+                    code = code2
+                }
+                if (code !in 200..299) throw EngineException("HTTP $code " + errText(c), retry = code == 429 || code >= 500)
                 if (c.contentType?.contains("event-stream") != true) {
                     return@withContext parseResponse(c.inputStream.bufferedReader().use { it.readText() }).also(onDelta)
                 }
@@ -130,7 +167,7 @@ class RemoteApiEngine(private val profile: () -> Profile?) : Engine {
                 c.inputStream.bufferedReader().useLines { lines -> lines.forEach { l -> sseDelta(l)?.let { d -> sb.append(d); onDelta(d) } } }
                 sb.toString()
             } catch (e: java.io.IOException) {
-                c.disconnect(); throw EngineException(if (e is java.net.SocketTimeoutException) "응답 시간 초과" else "연결 실패: ${e.message}")
+                c?.disconnect(); throw EngineException(if (e is java.net.SocketTimeoutException) "응답 시간 초과" else "연결 실패: ${e.message}")
             }
         }
 

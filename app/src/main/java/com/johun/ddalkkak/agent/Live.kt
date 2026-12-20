@@ -1,5 +1,9 @@
 package com.johun.ddalkkak.agent
 
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import com.johun.ddalkkak.screen.UiElement
 
 /**
@@ -257,7 +261,9 @@ object Judge {
 
     /** "X 눌러" 의 X 낱말들(버튼·거 같은 말 빼고). 누르기 말이 아니면 빈 목록 */
     fun tapTarget(goal: String): List<String> = TAP_GOAL.matchEntire(goal.trim())?.groupValues?.get(1)?.split(' ')
+        ?.filter { !PLACE.containsMatchIn(it) } // "설정에서", "카톡에" 같은 장소 낱말은 누를 대상이 아님
         ?.map { LiveMatcher.norm(it) }?.filter { it.length >= 2 && it !in GENERIC && it !in FILLER }.orEmpty()
+    private val PLACE = Regex("(에서|에게|에)$")
     private val FILLER = setOf("관련된", "관련", "같은", "그거", "저거", "이거", "있는", "비슷한")
 
     fun unsureTap(goal: String, label: String): Boolean {
@@ -314,7 +320,8 @@ object Judge {
         val l = tapped.trim()
         if (a.type == "tap" && OPEN_GOAL.containsMatchIn(g) && l.length in 2..15 && titleMatchesGoal(l, g, appName)) return "'$l' 을(를) 열었어요"
         // "X 눌러 줘"에서 X 의 낱말이 든 것을 눌렀으면 끝(맞는 걸 누르고도 제목을 또 누르며 헤매던 것, 실기기 12-20)
-        if (a.type == "tap" && tapTarget(g).any { LiveMatcher.norm(l).contains(it) }) return "'${l.take(20)}' 을(를) 눌렀어요"
+        // 대상 낱말이 모두 들어 있어야 끝("알림 삭제 눌러 줘"에서 중간 단계 '알림'만 눌러도 끝나던 것)
+        if (a.type == "tap" && tapTarget(g).let { w -> w.isNotEmpty() && w.all { LiveMatcher.norm(l).contains(it) } }) return "'${l.take(20)}' 을(를) 눌렀어요"
         return null
     }
 
@@ -332,4 +339,23 @@ object Judge {
         // 맞는 요소가 있을 때만 알려 준다("밝기 바꾸는 곳"처럼 낱말이 화면에 없어도 '디스플레이'가 답인 말을 스크롤로 오도하지 않게)
         return if (hits.isEmpty()) "" else "목표 낱말과 같은 요소: " + hits.joinToString(", ") { "[${it.mark}] '${it.label.take(20)}'" }
     }
+}
+
+/**
+ * 모델 답을 흘려 받으며 줄이 끝나는 대로 onLine 으로 실행한다. 줄 실행은 이 호출의 자식 코루틴이라
+ * 바깥이 취소(멈춤)되거나 call 이 실패하면 남은 줄은 실행되지 않는다.
+ * 모델 오류(EngineException)면 이미 받은 줄까지는 실행하고 그 오류를 다시 던진다(예전 동작 유지).
+ */
+suspend fun streamLines(call: suspend (onDelta: (String) -> Unit) -> String, onLine: suspend (String) -> Unit): String = coroutineScope {
+    val lines = Channel<String>(Channel.UNLIMITED)
+    val splitter = Lines.Splitter { lines.trySend(it) }
+    val runner = launch { for (l in lines) { ensureActive(); onLine(l) } }
+    try {
+        val raw = call { splitter.add(it) }
+        splitter.finish(); lines.close(); runner.join()
+        raw
+    } catch (e: com.johun.ddalkkak.engine.EngineException) {
+        lines.close(); runner.join(); throw e
+    }
+    // 그 밖의 예외·취소는 coroutineScope 가 runner 를 함께 취소한다
 }
