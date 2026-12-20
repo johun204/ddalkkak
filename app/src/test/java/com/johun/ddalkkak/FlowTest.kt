@@ -164,4 +164,9 @@ class FlowTest {
         assertFalse(Judge.unsureTap("설정에서 블루투스 눌러", "연결")) // 여러 낱말 목표는 중간 단계가 정상
         assertFalse(Judge.unsureTap("유튜브 열어", "검색"))
     }
+
+    @Test fun voiceBias() {
+        val b = com.johun.ddalkkak.voice.Voice.biasList(listOf("로그인", " 로그인 ", "", "아주 긴 글자가 스무 자를 넘는 설명 문장입니다", "  회원\n가입 "), listOf("맞아"), listOf("유튜브", "로그인"), max = 4)
+        assertEquals(listOf("로그인", "회원 가입", "맞아", "유튜브"), b) // 화면 먼저, 공백 정리, 긴 글·빈 글·중복 빼고, 최대 개수
+    }
 }

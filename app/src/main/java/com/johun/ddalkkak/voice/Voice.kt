@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.speech.RecognitionListener
+import android.speech.RecognitionSupport
+import android.speech.RecognitionSupportCallback
+import android.util.Log
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
@@ -15,17 +18,25 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.resume
 
-/** 안드로이드 기본 음성 인식(STT)과 TTS. 앱 음성을 사용자 말로 잘못 듣지 않게, 말하는 동안은 듣지 않는다. */
+/**
+ * 음성 인식(STT)과 TTS. 앱 음성을 사용자 말로 잘못 듣지 않게, 말하는 동안은 듣지 않는다.
+ * 인식: 한국어 온디바이스 팩이 깔려 있으면 Google 온디바이스 인식(네트워크 없음, 화면 글자·앱 이름을 힌트로 받음),
+ * 없거나 실패하면 폰 기본 인식 서비스로.
+ */
 class Voice(private val ctx: Context) {
     private var tts: TextToSpeech? = null
     private val ttsReady = CompletableDeferred<Boolean>()
     @Volatile var speaking = false
         private set
     private var recognizer: SpeechRecognizer? = null
+    /** 온디바이스 인식을 쓰는지(null = 아직 확인 전) */
+    @Volatile var onDevice: Boolean? = null
+        private set
 
     data class Heard(val text: String?, val sttMs: Long, val error: Int? = null)
 
@@ -60,9 +71,47 @@ class Voice(private val ctx: Context) {
      * 한 번 듣기. silenceMs 안에 말이 시작되지 않으면 null(무응답).
      * sttMs = 말이 끝난 뒤 결과가 나오기까지 걸린 시간.
      */
-    suspend fun listen(silenceMs: Long = 5000, onPartial: (String) -> Unit = {}): Heard = withContext(Dispatchers.Main) {
-        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) return@withContext Heard(null, 0, -1)
-        val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(ctx).also { recognizer = it }
+    suspend fun listen(silenceMs: Long = 5000, bias: List<String> = emptyList(), onPartial: (String) -> Unit = {}): Heard = withContext(Dispatchers.Main) {
+        val h = listenWith(engine(), silenceMs, bias, onPartial)
+        // 온디바이스가 언어·모델 문제로 실패하면 이번 앱 실행 동안 기본 인식으로 바꾸고 바로 다시 듣는다
+        if (onDevice == true && h.error in FALLBACK_ERRORS) {
+            Log.w(TAG, "온디바이스 인식 실패(${h.error}) → 기본 인식으로")
+            recognizer?.destroy(); recognizer = null; onDevice = false
+            return@withContext listenWith(engine(), silenceMs, bias, onPartial)
+        }
+        h
+    }
+
+    /** 처음 한 번: 한국어 온디바이스 팩이 깔려 있으면 온디바이스, 아니면 기본(팩이 받을 수 있으면 내려받기를 부탁해 둔다) */
+    private suspend fun engine(): SpeechRecognizer {
+        recognizer?.let { return it }
+        if (onDevice == null) onDevice = SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx) && koreanOnDevice()
+        Log.i(TAG, "음성 인식: " + if (onDevice == true) "온디바이스(Google)" else "폰 기본 서비스")
+        return (if (onDevice == true) SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) else SpeechRecognizer.createSpeechRecognizer(ctx)).also { recognizer = it }
+    }
+
+    private suspend fun koreanOnDevice(): Boolean {
+        val probe = SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE, LANG)
+        return try {
+            withTimeoutOrNull(3000) {
+                suspendCancellableCoroutine { cont ->
+                    probe.checkRecognitionSupport(intent, ctx.mainExecutor, object : RecognitionSupportCallback {
+                        override fun onSupportResult(r: RecognitionSupport) {
+                            val ok = r.installedOnDeviceLanguages.any { it.startsWith("ko") }
+                            if (!ok && (r.supportedOnDeviceLanguages + r.pendingOnDeviceLanguages).any { it.startsWith("ko") })
+                                runCatching { probe.triggerModelDownload(intent) } // 다음 실행부터 온디바이스
+                            Log.i(TAG, "온디바이스 한국어: 설치=${r.installedOnDeviceLanguages.filter { it.startsWith("ko") }} 지원=${r.supportedOnDeviceLanguages.any { it.startsWith("ko") }}")
+                            if (cont.isActive) cont.resume(ok)
+                        }
+                        override fun onError(e: Int) { Log.w(TAG, "온디바이스 확인 실패 $e"); if (cont.isActive) cont.resume(false) }
+                    })
+                }
+            } ?: false
+        } finally { probe.destroy() }
+    }
+
+    private suspend fun listenWith(r: SpeechRecognizer, silenceMs: Long, bias: List<String>, onPartial: (String) -> Unit): Heard =
         coroutineScope {
             var began = false
             var endAt = 0L
@@ -84,7 +133,9 @@ class Voice(private val ctx: Context) {
             })
             r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, LANG)
+                // 지금 화면 글자·앱 이름 쪽으로 알아듣게(온디바이스 인식이 따름)
+                if (bias.isNotEmpty()) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(bias))
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 // 반응 속도: 기기 안 인식을 먼저 쓰고, 말이 끝난 뒤 기다리는 시간을 짧게(지원하는 인식기만 따름)
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
@@ -94,7 +145,6 @@ class Voice(private val ctx: Context) {
             val timer = launch { delay(silenceMs); if (!began) { r.cancel(); done.complete(Heard(null, 0, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) } }
             try { done.await() } finally { timer.cancel(); if (!done.isCompleted) r.cancel() }
         }
-    }
 
     /** 지금 듣는 중이면 끊는다. recognizer.cancel() 은 콜백을 안 불러 듣기가 끝나지 않으므로 직접 '못 들음'으로 끝낸다 */
     @Volatile private var listening: CompletableDeferred<Heard>? = null
@@ -102,6 +152,24 @@ class Voice(private val ctx: Context) {
     fun acceptPartial(text: String) { listening?.complete(Heard(text, 0)); recognizer?.cancel() }
 
     fun cancelListening() { recognizer?.cancel(); listening?.complete(Heard(null, 0, SpeechRecognizer.ERROR_CLIENT)) }
+
+    companion object {
+        private const val TAG = "FST_LIVE"
+        private const val LANG = "ko-KR"
+        /** 이 오류면 온디바이스를 포기하고 기본 인식으로(말이 없거나 못 알아들은 것은 제외) */
+        private val FALLBACK_ERRORS = setOf(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+            SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT, SpeechRecognizer.ERROR_SERVER, SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_TOO_MANY_REQUESTS, -1)
+
+        /**
+         * 인식 힌트: 화면 글자 먼저, 그다음 묻는 카드 버튼·자주 쓰는 명령·앱 이름. 1~20자, 같은 것 한 번, 최대 max 개.
+         */
+        fun biasList(screen: List<String>, extra: List<String>, apps: List<String>, max: Int = 100): List<String> =
+            (screen + extra + apps).asSequence().map { it.trim().replace(Regex("\\s+"), " ") }
+                .filter { it.length in 1..20 && it.any(Char::isLetterOrDigit) }.distinct().take(max).toList()
+
+        val COMMANDS = listOf("뒤로", "홈", "위로 스와이프", "아래로 스와이프", "다음 영상", "맨 아래로", "조금 더", "멈춰", "끝", "다른 거", "맞아", "번호 보여줘")
+    }
 
     fun destroy() {
         recognizer?.destroy(); recognizer = null

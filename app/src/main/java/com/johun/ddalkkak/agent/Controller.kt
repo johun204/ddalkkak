@@ -17,6 +17,7 @@ import com.johun.ddalkkak.service.AgentService
 import com.johun.ddalkkak.service.FstAccessibilityService
 import com.johun.ddalkkak.service.Unlocker
 import com.johun.ddalkkak.voice.Voice
+import com.johun.ddalkkak.service.AppResolver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -139,13 +140,26 @@ class Controller(private val app: App) {
         var accept: Job? = null
         var first = true
         try {
-            voice.listen(silenceMs) { part ->
+            voice.listen(silenceMs, biasStrings()) { part ->
                 svc?.overlay?.subtitle(part)
                 if (first) { first = false; scope.launch { svc?.let { prefetched = it.readScreen(withShot = false) to System.currentTimeMillis() } } }
                 accept?.cancel()
                 if (early != null && early(part)) accept = scope.launch { delay(300); voice.acceptPartial(part) }
             }.also { svc?.overlay?.subtitle(it.text) }
         } finally { accept?.cancel(); svc?.overlay?.listening(false); listening.value = false }
+    }
+
+    /** 설치된 앱 이름(인식 힌트용, 한 번만 읽음) */
+    private val appLabels by lazy { AppResolver.installed(app).map { it.label } }
+
+    /**
+     * 인식 힌트: 지금 화면 글자(0.15초 안에 읽히면, 읽은 화면은 바로 쓰게 남겨 둠) + 묻는 카드 버튼 + 자주 쓰는 명령 + 앱 이름.
+     */
+    private suspend fun biasStrings(): List<String> {
+        val screen = svc?.let { s -> withTimeoutOrNull(150) { s.readScreen(withShot = false) } }
+        screen?.let { prefetched = it to System.currentTimeMillis() }
+        val buttons = prompt.value?.buttons.orEmpty().filter { it.length > 1 }
+        return Voice.biasList(screen?.elements?.filter { !it.covered }?.map { it.label }.orEmpty(), buttons + Voice.COMMANDS, appLabels)
     }
 
     private suspend fun freshScreen(s: FstAccessibilityService): ScreenState =
