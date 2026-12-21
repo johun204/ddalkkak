@@ -17,6 +17,8 @@ object Lines {
         data class Ask(val question: String) : Cmd
         data class Done(val result: String) : Cmd
         data class Find(val marks: List<Int>) : Cmd
+        /** 계획대로 할 수 없음(앱이 없음·계획과 다른 화면) → 이유를 들고 다시 설계 */
+        data class Replan(val why: String) : Cmd
     }
 
     val SYSTEM = """
@@ -30,6 +32,7 @@ type 번호 글 enter  (입력칸에 글 입력. 엔터까지면 끝에 enter. �
 scroll up|down|left|right   (내용 쪽: 아래 내용을 보려면 down)
 swipe up|down|left|right    (손가락 쪽: 쇼츠·릴스 다음 영상은 swipe up)
 back / home / open 앱이름 / notifications(알림창 내리기) / recents(최근 앱) / wait
+replan 이유          (계획대로는 안 될 때: 필요한 앱이 없음, 계획과 다른 앱·화면에 와 있음 등. 앱이 계획을 다시 세운다)
 setting 키           (설정 화면 바로 열기. 키: wifi, bluetooth, display, sound, battery, location, apps, storage, about … 계획에 설정 화면이 있으면 설정 앱을 헤매지 말고 이것부터)
 point 번호 짧은설명 (묻기만 한 말: 누르지 말고 가리키기)
 find 번호 번호 …    (누를 것이 확실하지 않을 때: 그럴듯한 후보 2~4개를 그럴듯한 순서로. 앱이 번호를 붙여 보여 주고 사용자가 고른다)
@@ -44,31 +47,42 @@ done 결과           (말한 일이 이 줄들로 끝나면 마지막 줄에. �
 
     /** 끝 확인 질문(모델이 done 을 빼먹을 때) */
     val VERIFY = """
-너는 폰 조작이 끝났는지 판정한다. 사용자의 말, 끝 조건, 지금까지 한 일, 지금 화면을 보고
-끝 조건이 지금 화면에서 이미 이뤄졌으면 '예', 아직 해야 할 동작이 남았으면 '아니오' 한 단어만 답한다.
-말한 것보다 더 하지 않는다: 앱을 열라는 말이면 그 앱이 열린 것으로 끝이고, 화면을 열라는 말이면 그 화면이 보이면 끝이다.
-화면 이름은 영어·한글이 섞일 수 있다(Bluetooth=블루투스, Display=디스플레이). 뜻이 같으면 같은 것이다.
-예시: [끝 조건] 블루투스 설정 화면이 보임 / [지금 화면] 설정: Bluetooth → 예
-예시: [끝 조건] 고양이 검색 결과가 보임 / [지금 화면] YouTube: 홈 → 아니오
+너는 폰 조작의 '점검' 담당이다. 사용자의 말, 계획(목표·단계·끝), 지금까지 한 일, 지금 화면을 보고 셋 중 하나로만 답한다:
+예           — 계획의 끝 조건이 지금 화면에서 이뤄졌다(말한 것보다 더 하지 않는다: 앱을 열라면 열린 것으로, 화면을 열라면 그 화면이 보이면 끝)
+아니오       — 아직이지만 계획대로 가고 있다
+다시 이유    — 계획에서 어긋났다(계획과 다른 앱·엉뚱한 곳에 와 있음, 계획대로는 안 되는 걸 알게 됨). 이유는 짧게
+화면 이름은 영어·한글이 섞일 수 있다(Bluetooth=블루투스). 뜻이 같으면 같은 것이다.
+예시: 끝 조건 "블루투스 설정 화면이 보임", 지금 화면 "설정: Bluetooth" → 예
+예시: 끝 조건 "고양이 검색 결과가 보임", 지금 화면 "YouTube: 홈" → 아니오
+예시: 계획 "Chrome 에서 주소 입력", 지금 화면 "Home: 홈에 물어보기"(다른 앱) → 다시 Chrome 이 아니라 Google Home 이 열림
 """.trim()
 
-    /** 끝 확인 입력: 말·끝 조건·최근 한 일·지금 화면(요소 목록 전체), 맨 끝에 질문 */
-    fun verifyUser(goal: String, end: String, history: List<String>, where: String, list: String) = buildString {
+    /** 점검 입력: 말·계획·최근 한 일·지금 화면(요소 목록 전체), 맨 끝에 질문 */
+    fun verifyUser(goal: String, plan: String, history: List<String>, where: String, list: String) = buildString {
         appendLine("[말] $goal")
-        if (end.isNotBlank()) appendLine("[끝 조건] $end")
+        if (plan.isNotBlank()) { appendLine("[계획]"); appendLine(plan) }
         if (history.isNotEmpty()) { appendLine("[지금까지]"); history.takeLast(5).forEach { appendLine(it) } }
         appendLine("[지금 화면] $where")
         appendLine("요소:")
         appendLine(list.ifBlank { "(요소 없음)" })
-        append("질문: 끝 조건이 지금 화면에서 이뤄졌나요? 예 또는 아니오로만 답하세요.")
+        append("질문: 끝 조건이 이뤄졌나요? 예 / 아니오 / 다시 이유 중 하나로만 답하세요.")
     }
 
-    /** '예'면 true, '아니오'면 false, 알아듣지 못하면 null */
-    fun verdict(raw: String): Boolean? {
-        val t = raw.trim().trimStart('*', '"', '[', '`').lowercase()
+    /** 점검 결과: 끝남 / 아직(계획대로) / 어긋남(이유) */
+    sealed interface Verdict {
+        data object Done : Verdict
+        data object NotYet : Verdict
+        data class Off(val why: String) : Verdict
+    }
+
+    /** 모델 답 읽기. 알아듣지 못하면 null */
+    fun verdict(raw: String): Verdict? {
+        val t = raw.trim().trimStart('*', '"', '[', '`').trim()
+        val l = t.lowercase()
         return when {
-            t.startsWith("예") || t.startsWith("네") || t.startsWith("yes") || t.startsWith("끝") -> true
-            t.startsWith("아니") || t.startsWith("no") -> false
+            l.startsWith("다시") -> Verdict.Off(t.removePrefix("다시").trim().removePrefix("이유").trim().trimStart(':', '-', '—', ' ').ifBlank { "계획에서 어긋남" })
+            l.startsWith("아니") || l.startsWith("no") -> Verdict.NotYet
+            l.startsWith("예") || l.startsWith("네") || l.startsWith("yes") || l.startsWith("끝") -> Verdict.Done
             else -> null
         }
     }
@@ -112,6 +126,7 @@ done 결과           (말한 일이 이 줄들로 끝나면 마지막 줄에. �
             "say" -> rest.takeIf { it.isNotBlank() }?.let { Cmd.Say(it) }
             "ask" -> rest.takeIf { it.isNotBlank() }?.let { Cmd.Ask(it) }
             "done" -> Cmd.Done(rest)
+            "replan" -> Cmd.Replan(rest.ifBlank { "계획대로 할 수 없음" })
             else -> null
         }
     }

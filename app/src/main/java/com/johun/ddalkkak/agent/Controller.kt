@@ -48,6 +48,11 @@ class Turn(val goal: String, val startedAt: Long) {
     var firstActionMs: Long? = null
     /** 행동 설계(말을 이해한 계획). 실행·끝 확인은 이것을 기준으로 */
     var plan: Plan = Plan.fallback(goal)
+    /** 계획을 (다시) 세워야 함 — 처음, 또는 중간에 어긋난 걸 발견했을 때 */
+    var needPlan = true
+    /** 다시 세운 횟수와 그 이유(다음 계획에 피드백으로) */
+    var replans = 0
+    var replanWhy: String? = null
 }
 
 data class Result(val status: String, val text: String, val steps: Int = 0, val modelCalls: Int = 0)
@@ -177,7 +182,7 @@ class Controller(private val app: App) {
         val e = app.store.log.value.firstOrNull()?.takeIf { it.time > before } ?: return Result("막힘", "처리 기록 없음")
         val status = e.result.substringBefore(": ", "").takeIf { it in setOf("막힘", "부분 완료", "확인 필요") }
             ?: if (e.result.contains("실패") || e.result.contains("못")) "막힘" else "완료"
-        return Result(status, e.result, e.steps.count { !it.startsWith("계획:") }) // 단계 = 실제 동작 수(계획 줄 제외)
+        return Result(status, e.result, e.steps.count { !it.startsWith("계획") }) // 단계 = 실제 동작 수(계획 줄 제외)
     }
 
     /**
@@ -265,9 +270,10 @@ class Controller(private val app: App) {
             val appName = appName(screen.pkg)
             progress(t, "")
 
-            // 첫 단계: 행동 설계(계획) → 계획의 시작 위치로 이동. 화면 요소 목록 없이 말만 보고 설계한다
-            if (t.step == 1) {
-                progress(t, "계획 세우는 중")
+            // 행동 설계(계획) → 계획의 시작 위치로 이동. 처음과, 중간에 어긋나 다시 세울 때. 화면 요소 목록 없이 말만 보고 설계한다
+            if (t.needPlan) {
+                t.needPlan = false
+                progress(t, if (t.replans == 0) "계획 세우는 중" else "계획 다시 세우는 중")
                 t.plan = makePlan(t, screen, appName)
                 steps += "계획: ${t.plan.summary()}"
                 Log.i("FST_LIVE", "계획 '${t.goal}': ${t.plan.text().replace('\n', '⏎')} · 시작 ${t.plan.start}")
@@ -281,13 +287,17 @@ class Controller(private val app: App) {
                 if (a != null) {
                     val err = act(s, a, screen, null, t)
                     t.history += "${t.step}. ${a.describe()} → ${err ?: "열림"}"; steps += a.describe() + (err?.let { " → $it" } ?: "")
+                    // 시작 위치로 못 감(앱이 없음 등) → 그 이유를 들고 다시 설계
+                    if (err != null && err != CANCELLED) { replan(t, "시작 '${a.describe()}' 실패: $err", steps)?.let { return it }; continue }
                     s.settle(maxMs = 3000)
                     // 새 화면이 다 뜰 때까지(앱·제목이 바뀌고 요소가 보일 때까지, 최대 3초) — 덜 뜬 화면('?')으로 끝 확인하던 것
                     var now = s.readScreen(withShot = false)
                     repeat(15) { if (now.pkg != null && now.elements.isNotEmpty() && !(now.pkg == screen.pkg && now.title == screen.title)) return@repeat; delay(200); now = s.readScreen(withShot = false) }
                     // 시작 위치로 간 것만으로 끝났을 수 있다("와이파이 설정 열어 줘", "유튜브 켜 줘") → 바로 끝 확인
                     cached = now
-                    if (err == null && finished(t, now)) return Result("완료", "끝났어요 (${Judge.whereText(appName(now.pkg), now.title, now.elements.map { it.label })})")
+                    // 시작 위치로 간 직후엔 '끝났나'만 본다. 아직 아무 동작도 안 했으니 '어긋남'은 '아직'으로(다시 설계 기회를 헛쓰지 않게, 12-21)
+                    if (err == null && check(t, now) == Lines.Verdict.Done)
+                        return Result("완료", "끝났어요 (${Judge.whereText(appName(now.pkg), now.title, now.elements.map { it.label })})")
                     continue
                 }
             }
@@ -304,6 +314,7 @@ class Controller(private val app: App) {
             var question: String? = null
             var err: String? = null
             var lastEl: UiElement? = null
+            var wantReplan: String? = null
             val t0 = System.currentTimeMillis()
             // 줄은 이 작업의 자식에서 실행: 멈춤(작업 취소)·실패면 남은 줄은 실행하지 않는다(예전엔 전역 scope 라 '멈춤' 뒤에도 실행될 수 있었음)
             val raw = try {
@@ -314,6 +325,7 @@ class Controller(private val app: App) {
                     if (err != null || result != null || question != null) return@onLine
                     when (val c = Lines.parse(l) ?: return@onLine) {
                         is Lines.Cmd.Done -> result = c.result
+                        is Lines.Cmd.Replan -> wantReplan = c.why
                         is Lines.Cmd.Say -> said = (said + " " + c.text).trim()
                         is Lines.Cmd.Ask -> question = c.question
                         is Lines.Cmd.Find -> {
@@ -374,11 +386,20 @@ class Controller(private val app: App) {
             t.history += "${t.step}. ${done.joinToString(", ") { it.describe() + (if (it.mark != null) " '${screen.element(it.mark)?.label?.take(15).orEmpty()}'" else "") }} → $outcome"
             val last = done.lastOrNull() ?: Action("wait")
             // 끝 판정은 모델에게 따로 묻는다(글자 규칙 대신, 정확도 우선 — 사용자 12-21)
-            if (err == null && changed && finished(t, after)) return Result("완료", "끝났어요 (${Judge.whereText(appName(after.pkg), after.title, after.elements.map { it.label })})")
+            if (wantReplan != null) { replan(t, "실행 중 발견: $wantReplan", steps)?.let { return it }; continue }
+            if (err == null && changed) when (val v = check(t, after)) {
+                Lines.Verdict.Done -> return Result("완료", "끝났어요 (${Judge.whereText(appName(after.pkg), after.title, after.elements.map { it.label })})")
+                is Lines.Verdict.Off -> { replan(t, v.why, steps)?.let { return it }; recovered = false; stuckSig = null; detector.reset(); continue }
+                Lines.Verdict.NotYet -> {}
+            }
             val sig = Judge.sig(last, lastEl)
-            if (stuckSig != null && sig == stuckSig) return Result("막힘", "같은 곳에서 막혔어요(${last.describe()})")
+            // 막힘(같은 동작 되풀이·두 화면 오가기) → 끝내지 않고 이유를 들고 다시 설계(최대 MAX_REPLANS 번)
+            if (stuckSig != null && sig == stuckSig) {
+                replan(t, "같은 곳에서 막힘(${last.describe()})", steps)?.let { return it }
+                recovered = false; stuckSig = null; detector.reset(); continue
+            }
             detector.record(screen.sig, sig, changed)?.let { why ->
-                if (recovered) return Result("막힘", why)
+                if (recovered) { replan(t, why, steps)?.let { return it }; recovered = false; stuckSig = null; detector.reset(); return@let }
                 recovered = true; stuckSig = sig
                 val closed = Executor(s).closePopup(after)
                 t.history += "※ 막힘: $why. ${if (closed) "팝업을 닫았어요. " else ""}다른 방법(스크롤, 뒤로, 검색)을 쓰세요."
@@ -394,7 +415,7 @@ class Controller(private val app: App) {
      */
     private suspend fun act(s: FstAccessibilityService, a: Action, screen: ScreenState, el0: UiElement?, t: Turn?): String? {
         val el = el0 ?: if (a.type == "type") screen.elements.firstOrNull { it.editable && !it.covered } else null
-        val appPkg = if (a.type == "open_app") (s.resolveApp(a.app.orEmpty())?.first ?: return "'${a.app}' 앱을 찾지 못했어요") else null
+        val appPkg = if (a.type == "open_app") (s.resolveApp(a.app.orEmpty())?.first ?: return "'${a.app}' 앱이 설치돼 있지 않거나 꺼져 있어요") else null
         val texts = if (a.type in setOf("tap", "long_press", "type")) screen.elements.map { it.label } + com.johun.ddalkkak.screen.ScreenReader.allText(s.rootInActiveWindow) else emptyList()
         if (readOnly && el?.checked != null && a.type in setOf("tap", "long_press")) return "시험 중(읽기 전용)이라 스위치는 누르지 않아요"
         when (val v = Guardrails.check(a, el, screen.pkg, appPkg, app.prefs.rules(), texts)) {
@@ -477,23 +498,36 @@ class Controller(private val app: App) {
     private suspend fun makePlan(t: Turn, screen: ScreenState, appName: String): Plan {
         val raw = runCatching {
             t.modelCalls++
-            engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal, Judge.whereText(appName, screen.title, screen.elements.map { it.label }), appLabels), maxOutputTokens = 120, timeoutMs = 12_000))
+            val feedback = t.replanWhy?.let { why -> Plan.feedback(t.plan, t.history, why) }.orEmpty()
+            engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal, Judge.whereText(appName, screen.title, screen.elements.map { it.label }), appLabels) + feedback, maxOutputTokens = 160, timeoutMs = 12_000))
         }.getOrNull().orEmpty()
         return Plan.parse(raw, t.goal) ?: Plan.fallback(t.goal).also { Log.i("FST_LIVE", "계획 틀 못 지킴: ${raw.replace('\n', '⏎').take(120)}") }
     }
 
     /**
-     * 끝 확인: 말한 일이 지금 화면에서 다 이뤄졌는지 모델에게 '예/아니오'로 묻는다(짧은 답이라 빠름).
-     * "인스타 켜봐"에 앱을 연 뒤 팔로잉·게시물을 누르며 헤매던 것처럼 모델이 done 을 빼먹을 때를 막는다. 모르면 '아니오'로.
+     * 점검: 지금 화면이 계획의 끝 조건을 이뤘는지(끝남) / 아직인지 / 계획에서 어긋났는지(다른 앱·엉뚱한 곳, 이유와 함께) 모델에게 묻는다.
+     * 어긋남이면 다시 설계한다(크롬 대신 Google Home 이 열리고도 그 안에서 이것저것 시도하던 것, 12-21). 알아듣지 못하면 '아직'.
      */
-    private suspend fun finished(t: Turn, now: ScreenState): Boolean {
+    private suspend fun check(t: Turn, now: ScreenState): Lines.Verdict {
+        val where = Judge.whereText(appName(now.pkg), now.title, now.elements.map { it.label })
         val raw = runCatching {
             t.modelCalls++
-            engine.call(EngineRequest(Lines.VERIFY, Lines.verifyUser(t.goal, t.plan.end, t.history, Judge.whereText(appName(now.pkg), now.title, now.elements.map { it.label }),
-                Elements.compact(now.elements, now.w, now.h)), maxOutputTokens = 4, timeoutMs = 9000))
+            engine.call(EngineRequest(Lines.VERIFY, Lines.verifyUser(t.goal, t.plan.text(), t.history, where, Elements.compact(now.elements, now.w, now.h)),
+                maxOutputTokens = 40, timeoutMs = 9000))
         }.getOrNull().orEmpty()
-        Log.i("FST_LIVE", "끝 확인 '${t.goal}' (${Judge.whereText(appName(now.pkg), now.title, now.elements.map { it.label })}): ${raw.trim().take(20)}")
-        return Lines.verdict(raw) == true
+        Log.i("FST_LIVE", "점검 '${t.goal}' ($where): ${raw.trim().take(60)}")
+        return Lines.verdict(raw) ?: Lines.Verdict.NotYet
+    }
+
+    /** 다시 설계 표시: 이유를 피드백으로 남기고 다음 단계에서 새 계획. 이미 MAX_REPLANS 번 했으면 막힘으로 끝(null 이 아니면 그 결과로 끝) */
+    private fun replan(t: Turn, why: String, steps: MutableList<String>): Result? {
+        if (t.replans >= MAX_REPLANS) return Result("막힘", why)
+        t.replans++; t.needPlan = true; t.replanWhy = why
+        t.history += "(계획 다시 ${t.replans}: $why)"
+        steps += "계획 다시: ${why.take(60)}"
+        Log.i("FST_LIVE", "계획 다시 ${t.replans} '${t.goal}': $why")
+        say("계획을 다시 세울게요: ${why.take(40)}", quiet = true)
+        return null
     }
 
     /** 대신 하지 않고 안내: 그 요소를 3초 가리키고 설명을 자막으로 */
@@ -632,6 +666,8 @@ class Controller(private val app: App) {
         const val CANCELLED = "취소했어요"
         private const val DIR_BASE = 100
         private const val FIRST_LISTEN_MS = 7000L
+        /** 한 작업에서 다시 설계하는 최대 횟수(끝없이 돌지 않게) */
+        private const val MAX_REPLANS = 2
         private const val AFTER_DONE_MS = 5000L
         private val DIRS = listOf("up", "down", "left", "right")
     }

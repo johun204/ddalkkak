@@ -143,11 +143,20 @@ class FlowTest {
     @Test fun finishedVerdict() {
         // 끝 판정은 모델의 예/아니오 답으로(글자 규칙 대신)
         val L = com.johun.ddalkkak.agent.Lines
-        listOf("예", "네.", "Yes", "**예**", "끝났어요").forEach { assertEquals(it, true, L.verdict(it)) }
-        listOf("아니오", "아니요, 더 해야 함", "No").forEach { assertEquals(it, false, L.verdict(it)) }
+        listOf("예", "네.", "Yes", "**예**", "끝났어요").forEach { assertEquals(it, com.johun.ddalkkak.agent.Lines.Verdict.Done, L.verdict(it)) }
+        listOf("아니오", "아니요, 더 해야 함", "No").forEach { assertEquals(it, com.johun.ddalkkak.agent.Lines.Verdict.NotYet, L.verdict(it)) }
+        assertEquals(com.johun.ddalkkak.agent.Lines.Verdict.Off("Chrome 이 아니라 Google Home 이 열림"), L.verdict("다시 Chrome 이 아니라 Google Home 이 열림"))
+        assertEquals(com.johun.ddalkkak.agent.Lines.Verdict.Off("계획에서 어긋남"), L.verdict("다시"))
+        assertEquals(com.johun.ddalkkak.agent.Lines.Verdict.Off("github.com 이 열림"), L.verdict("다시 이유 — github.com 이 열림"))
         assertNull(L.verdict("tap 3")); assertNull(L.verdict(""))
-        val u = L.verifyUser("인스타 켜 봐", "Instagram 홈 화면이 보임", listOf("1. 앱 열기 Instagram → 앱 열림"), "Instagram: 홈", "[1] 버튼 \"홈\"")
-        assertTrue(u.contains("[말] 인스타 켜 봐") && u.contains("[지금 화면] Instagram: 홈") && u.contains("앱 열림") && u.contains("[끝 조건] Instagram 홈 화면이 보임") && u.contains("[1] 버튼") && u.trimEnd().endsWith("답하세요."))
+        // 실행 모델이 계획대로 안 된다고 알리면 다시 설계
+        assertEquals(com.johun.ddalkkak.agent.Lines.Cmd.Replan("Chrome 이 없음"), L.parse("replan Chrome 이 없음"))
+        // 다시 설계할 때 이전 계획·일어난 일·문제를 함께 준다
+        val P = com.johun.ddalkkak.agent.Plan
+        val fb = P.feedback(P.fallback("크롬으로 naver.com 들어가 줘"), listOf("1. 앱 열기 Chrome → 'Chrome' 앱이 설치돼 있지 않거나 꺼져 있어요"), "시작 실패")
+        assertTrue(fb.contains("[이전 계획]") && fb.contains("[일어난 일]") && fb.contains("[문제] 시작 실패"))
+        val u = L.verifyUser("인스타 켜 봐", "끝: Instagram 홈 화면이 보임", listOf("1. 앱 열기 Instagram → 앱 열림"), "Instagram: 홈", "[1] 버튼 \"홈\"")
+        assertTrue(u.contains("[말] 인스타 켜 봐") && u.contains("[지금 화면] Instagram: 홈") && u.contains("앱 열림") && u.contains("[계획]") && u.contains("끝: Instagram 홈 화면이 보임") && u.contains("[1] 버튼") && u.trimEnd().endsWith("답하세요."))
     }
 
     @Test fun updateVersions() {
@@ -219,5 +228,16 @@ class FlowTest {
         assertEquals(com.johun.ddalkkak.agent.Plan.Start.App("설정"), P.start("설정:없는키")); assertEquals(com.johun.ddalkkak.agent.Plan.Start.Home, P.start("홈")); assertEquals(com.johun.ddalkkak.agent.Plan.Start.Here, P.start("지금"))
         // 설정 바로가기는 계획 안내문에 모두 실려 모델이 고를 수 있다
         assertTrue(P.SETTINGS.keys.all { P.SYSTEM.contains("$it=") })
+    }
+
+    @Test fun appPickIsStrict() {
+        val R = com.johun.ddalkkak.service.AppResolver
+        // Chrome 이 꺼진 폰: 패키지 이름에 'chrome' 이 든 Google Home 을 고르면 안 된다(다시 설계로 넘어가야 함)
+        val noChrome = listOf(com.johun.ddalkkak.service.AppResolver.AppInfo("com.google.android.apps.chromecast.app", "Google Home"), com.johun.ddalkkak.service.AppResolver.AppInfo("com.sec.android.app.sbrowser", "인터넷"))
+        assertNull(R.pick(noChrome, "chrome")); assertNull(R.pick(noChrome, "크롬"))
+        assertEquals("com.sec.android.app.sbrowser", R.pick(noChrome, "인터넷")?.pkg)
+        // 이름 안에 든 글자는 하나뿐일 때만
+        val two = listOf(com.johun.ddalkkak.service.AppResolver.AppInfo("a.b", "삼성 노트"), com.johun.ddalkkak.service.AppResolver.AppInfo("c.d", "노트 정리"))
+        assertNull(R.pick(two, "트"))
     }
 }

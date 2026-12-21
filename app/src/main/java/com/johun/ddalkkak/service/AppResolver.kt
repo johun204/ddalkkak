@@ -96,12 +96,13 @@ object AppResolver {
     fun pick(apps: List<AppInfo>, name: String): AppInfo? {
         val q = norm(name)
         if (q.isEmpty()) return null
+        // 정확한 패키지·이름·앞부분, 이름 안에 든 것은 하나뿐일 때만. 패키지 이름에 글자가 '들어 있기만' 한 앱은 고르지 않는다
+        // ('chrome' 이 비활성인 폰에서 com.google.android.apps.chromecast.app = Google Home 을 열던 것, 12-21). 없으면 null → 다시 설계
         for (c in (ALIAS[q].orEmpty() + q).map(::norm).distinct()) {
             (apps.firstOrNull { it.pkg.lowercase() == c }
                 ?: apps.firstOrNull { norm(it.label) == c }
                 ?: apps.firstOrNull { norm(it.label).startsWith(c) }
-                ?: apps.firstOrNull { norm(it.label).contains(c) }
-                ?: apps.firstOrNull { it.pkg.lowercase().contains(c) })?.let { return it }
+                ?: apps.filter { c.length >= 2 && norm(it.label).contains(c) }.singleOrNull())?.let { return it }
         }
         return null
     }

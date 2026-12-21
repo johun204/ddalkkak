@@ -67,6 +67,7 @@ data class Plan(
 위험 없음 | 보내기 | 결제 | 삭제
 폰을 만질 필요 없는 질문·인사일 때만 대신 한 줄: 답 짧은 답 ("열어/보여 줘/해 줘"는 답이 아니라 행동으로 설계)
 규칙: 시킨 것만 한다(앱을 열라면 여는 것으로 끝). 지금 화면과 상관없는 일이면 '지금'을 고르지 않는다. 설정 화면이 목적지면 시작에 설정:키, 앱이 필요하면 홈을 거치지 말고 앱:이름(설치된 앱 목록의 이름 그대로).
+[문제]가 있으면 이전 계획이 어긋난 것이다: 그 문제를 피하는 다른 길로 다시 설계한다(예: 필요한 앱이 없으면 같은 일을 하는 다른 설치된 앱으로).
 예시 1
 [말] 블루투스 켜 줘
 목표 블루투스 켜기
@@ -112,6 +113,13 @@ data class Plan(
                 t.startsWith("홈") -> Start.Home
                 else -> Start.Here
             }
+        }
+
+        /** 다시 설계할 때 붙이는 피드백: 이전 계획, 일어난 일(최근 6줄), 문제 */
+        fun feedback(prev: Plan, history: List<String>, why: String) = buildString {
+            appendLine(); appendLine("[이전 계획]"); append(prev.text())
+            if (history.isNotEmpty()) { appendLine(); appendLine("[일어난 일]"); append(history.takeLast(6).joinToString(System.lineSeparator())) }
+            appendLine(); append("[문제] ").append(why)
         }
 
         /** 모델이 틀을 못 지켰을 때: 말 그대로 지금 화면에서 */
