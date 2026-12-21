@@ -122,7 +122,7 @@ class Controller(private val app: App) {
         if (live) { endVoice(); return }
         live = true; liveOn.value = true
         svc?.overlay?.onStopTap = { stopNow() }
-        svc?.overlay?.onTextTap = { openTextInput() }
+        svc?.overlay?.let(::wireTyping)
         svc?.overlay?.showVoiceBanner("말씀하세요 · 끝내려면 '끝'")
         scope.launch { app.prefs.server()?.let { runCatching { com.johun.ddalkkak.engine.RemoteApiEngine.listModels(it) } } }
         if (uiForeground) stepAside.tryEmit(Unit)
@@ -146,23 +146,15 @@ class Controller(private val app: App) {
     }
 
     /**
-     * 배너의 '입력': 듣기를 멈추고 키보드 입력창을 띄운다. 보낸 말은 말한 것과 똑같이 처리하고,
-     * 그 말로 시작한(또는 고쳐 말한) 작업이 끝날 때까지 음성 입력을 받지 않는다. 끝나면 5초만 더 듣는다.
+     * 통합 창의 입력칸: 누르면 듣기를 멈추고(입력 중엔 음성 인식 안 함), 보낸 말은 말한 것과 똑같이 처리한다.
+     * 그 말로 시작한(또는 고쳐 말한) 작업이 끝날 때까지 음성 입력을 받지 않고, 끝나면 정한 시간만큼 더 듣는다.
      */
-    fun openTextInput() {
-        val s = svc ?: return
-        typing = true
-        voice.cancelListening()
-        s.overlay.banner("입력하세요 · 입력하는 동안 음성은 꺼요")
-        s.overlay.prompt("말 대신 입력", "", listOf("보내기", "취소"), input = true) { i, v ->
-            val text = v?.trim().orEmpty()
-            if (i != 0 || text.isEmpty()) {
-                typing = false; idleUntil = System.currentTimeMillis() + afterDoneMs
-                if (turn == null && live) s.overlay.banner("말씀하세요 · 끝내려면 '끝'")
-                return@prompt
-            }
+    private fun wireTyping(o: com.johun.ddalkkak.service.Overlay) {
+        o.onTypingStart = { typing = true; voice.cancelListening(); o.banner("입력하세요 · 입력하는 동안 음성은 꺼요") }
+        o.onTypingEnd = { typing = false; idleUntil = System.currentTimeMillis() + afterDoneMs; if (turn == null && live) o.banner("말씀하세요 · 끝내려면 '끝'") }
+        o.onSend = { text ->
             scope.launch {
-                try { lastAlts = emptyList(); lastScores = emptyList(); handle(text, 0); turnJob?.join() } // 이 말로 시작한 작업이 끝날 때까지 음성 입력 안 받음
+                try { lastAlts = emptyList(); lastScores = emptyList(); handle(text, 0); turnJob?.join() }
                 finally { typing = false; idleUntil = System.currentTimeMillis() + afterDoneMs }
             }
         }
@@ -179,11 +171,11 @@ class Controller(private val app: App) {
         var first = true
         try {
             // '듣는 중' 표시(테두리 빛)는 인식기가 준비된 뒤에 켠다 — 먼저 켜면 그걸 보고 말한 첫 낱말이 잘렸다("릴스 켜 줘" → "켜 줘", 12-22)
-            voice.listen(silenceMs, biasStrings(), onReady = { svc?.overlay?.listening(true); listening.value = true }) { part ->
+            voice.listen(silenceMs, biasStrings(), onReady = { svc?.overlay?.listening(true); listening.value = true }, onRms = { svc?.overlay?.wave(it) }) { part ->
                 svc?.overlay?.subtitle(part)
                 if (first) { first = false; scope.launch { svc?.let { prefetched = it.readScreen(withShot = false) to System.currentTimeMillis() } } }
             }.also { svc?.overlay?.subtitle(it.text) }
-        } finally { svc?.overlay?.listening(false); listening.value = false }
+        } finally { svc?.overlay?.listening(false); svc?.overlay?.waveClear(); listening.value = false }
     }
 
     /** 설치된 앱 이름(인식 힌트용, 한 번만 읽음) */
@@ -254,7 +246,7 @@ class Controller(private val app: App) {
         val t = Turn(goal, start)
         turn = t
         s0.overlay.onStopTap = { stopNow() }
-        s0.overlay.onTextTap = { openTextInput() }
+        wireTyping(s0.overlay)
         s0.overlay.onUserTouch = { info -> t.lastTouch = info; t.userTouched = true }
         @Suppress("DEPRECATION")
         val wake = app.getSystemService(android.os.PowerManager::class.java)

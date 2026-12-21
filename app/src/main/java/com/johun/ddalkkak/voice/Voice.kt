@@ -34,6 +34,8 @@ class Voice(private val ctx: Context) {
     @Volatile var speaking = false
         private set
     private var recognizer: SpeechRecognizer? = null
+    /** 마이크 소리 크기 → 파형 */
+    @Volatile private var onRms: (Float) -> Unit = {}
     /** 온디바이스 인식을 쓰는지(null = 아직 확인 전) */
     @Volatile var onDevice: Boolean? = null
         private set
@@ -73,7 +75,8 @@ class Voice(private val ctx: Context) {
      * sttMs = 말이 끝난 뒤 결과가 나오기까지 걸린 시간.
      */
     /** onReady = 인식기가 실제로 들을 준비가 된 순간(이때 '듣는 중' 표시를 켜야 첫 낱말이 안 잘린다) */
-    suspend fun listen(silenceMs: Long = 5000, bias: List<String> = emptyList(), onReady: () -> Unit = {}, onPartial: (String) -> Unit = {}): Heard = withContext(Dispatchers.Main) {
+    suspend fun listen(silenceMs: Long = 5000, bias: List<String> = emptyList(), onReady: () -> Unit = {}, onRms: (Float) -> Unit = {}, onPartial: (String) -> Unit = {}): Heard = withContext(Dispatchers.Main) {
+        this@Voice.onRms = onRms
         val h = listenWith(engine(), silenceMs, bias, onReady, onPartial)
         // 온디바이스가 언어·모델 문제로 실패하면 이번 앱 실행 동안 기본 인식으로 바꾸고 바로 다시 듣는다
         if (onDevice == true && h.error in FALLBACK_ERRORS) {
@@ -125,7 +128,7 @@ class Voice(private val ctx: Context) {
             r.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(p: Bundle?) { onReady() }
                 override fun onBeginningOfSpeech() { began = true }
-                override fun onRmsChanged(v: Float) {}
+                override fun onRmsChanged(v: Float) { onRms(v) }
                 override fun onBufferReceived(b: ByteArray?) {}
                 override fun onEndOfSpeech() { endAt = System.currentTimeMillis() }
                 override fun onError(e: Int) { done.complete(Heard(null, 0, e)) }

@@ -121,9 +121,19 @@ class FstAccessibilityService : AccessibilityService() {
     private fun pt(x: Int, y: Int) = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
     private fun line(x1: Int, y1: Int, x2: Int, y2: Int) = Path().apply { moveTo(x1.toFloat(), y1.toFloat()); lineTo(x2.toFloat(), y2.toFloat()) }
 
-    suspend fun tap(x: Int, y: Int) = run { overlay.tapMark(x, y); gesture(GestureDescription.Builder().addStroke(stroke(pt(x, y), 0, 60)).build(), 60) }
-    suspend fun longPress(x: Int, y: Int) = run { overlay.tapMark(x, y); gesture(GestureDescription.Builder().addStroke(stroke(pt(x, y), 0, 900)).build(), 900) }
-    suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long = 350) = gesture(GestureDescription.Builder().addStroke(stroke(line(x1, y1, x2, y2), 0, ms)).build(), ms)
+    // 누르기·끌기 전에 작은 마우스가 그 자리로 미끄러져 간다(이전 자리에서 직선, 가속·감속 — 사용자 12-22)
+    suspend fun tap(x: Int, y: Int): Boolean { overlay.moveCursor(x, y); overlay.cursorClick(); return gesture(GestureDescription.Builder().addStroke(stroke(pt(x, y), 0, 60)).build(), 60) }
+    suspend fun longPress(x: Int, y: Int): Boolean { overlay.moveCursor(x, y); overlay.cursorClick(900); return gesture(GestureDescription.Builder().addStroke(stroke(pt(x, y), 0, 900)).build(), 900) }
+    suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long = 350): Boolean {
+        overlay.moveCursor(x1, y1); overlay.dragCursor(x2, y2, ms)
+        return gesture(GestureDescription.Builder().addStroke(stroke(line(x1, y1, x2, y2), 0, ms)).build(), ms)
+    }
+
+    /** 입력칸 같은 대상(노드)으로 마우스만 옮긴다 */
+    suspend fun cursorTo(n: AccessibilityNodeInfo) {
+        val r = android.graphics.Rect().also(n::getBoundsInScreen)
+        if (!r.isEmpty) overlay.moveCursor(r.centerX(), r.centerY())
+    }
 
     /** 여러 점을 잇는 한 번의 끌기(잠금 패턴) */
     suspend fun trace(pts: List<Pair<Int, Int>>, ms: Long): Boolean {

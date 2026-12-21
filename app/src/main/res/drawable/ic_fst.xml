@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 알림·타일용 단색 아이콘(앱 아이콘과 같은 모양) -->
+<!-- 알림·타일용 단색 아이콘(앱 아이콘과 같은 마우스 모양) -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="62" android:viewportHeight="62">
-    <group android:translateX="-22" android:translateY="-24">
-    <path android:pathData="M62,64 m-19,0 a19,19 0 1,0 38,0 a19,19 0 1,0 -38,0" android:strokeWidth="4" android:strokeColor="#FFFFFFFF" />
-    <path android:pathData="M36,64 L25,64 M43.6,45.6 L35.8,37.8 M62,38 L62,27" android:strokeWidth="6" android:strokeLineCap="round" android:strokeColor="#FFFFFFFF" />
-    <path android:pathData="M62,64 m-11,0 a11,11 0 1,0 22,0 a11,11 0 1,0 -22,0" android:fillColor="#FFFFFFFF" />
+    <group android:translateX="-23" android:translateY="-24">
+    <path android:pathData="M37,33 L29.5,33 M38.6,27.6 L33.3,22.3 M44,26.5 L44,21" android:strokeWidth="5" android:strokeLineCap="round" android:strokeColor="#FFFFFFFF" />
+    <path android:pathData="M44,33 L44,79 L55.5,68.65 L63.78,85.9 L70.68,82.68 L62.86,66.12 L77.58,66.12 Z" android:fillColor="#FFFFFFFF" />
     </group>
 </vector>

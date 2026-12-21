@@ -40,6 +40,7 @@ class Executor(private val svc: FstAccessibilityService) {
                 val target = node?.takeIf { it.isEditable } ?: svc.focusedInput()
                     ?: s.elements.firstOrNull { it.editable && !it.covered }?.let { s.nodes[it.mark] }
                     ?: return "입력칸을 찾지 못했어요"
+                svc.cursorTo(target); svc.overlay.cursorClick()
                 val typed = svc.setText(target, text) || run { svc.clickNode(target); delay(300); svc.setText(target, text) }
                 when {
                     !typed -> "입력하지 못했어요"
