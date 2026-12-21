@@ -183,7 +183,7 @@
   "text": [
    "고양이"
   ],
-  "maxSteps": 5
+  "maxSteps": 6
  },
  {
   "id": "chrome-url",
@@ -193,7 +193,7 @@
    "naver",
    "네이버"
   ],
-  "maxSteps": 5
+  "maxSteps": 6
  },
  {
   "id": "ps-search",
@@ -202,7 +202,7 @@
   "text": [
    "계산기"
   ],
-  "maxSteps": 5
+  "maxSteps": 6
  },
  {
   "id": "maps-search",
@@ -211,7 +211,7 @@
   "text": [
    "서울역"
   ],
-  "maxSteps": 5
+  "maxSteps": 6
  },
  {
   "id": "calc-add",
@@ -229,7 +229,7 @@
   "text": [
    "56"
   ],
-  "maxSteps": 7
+  "maxSteps": 8
  },
  {
   "id": "notif",

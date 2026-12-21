@@ -23,13 +23,13 @@ object Lines {
 너는 사용자가 폰에 말로 시킨 일을 대신 하는 조수의 '실행' 담당이다. 이미 세운 [계획]을 따라 지금 화면에서 할 동작을 고른다.
 입력: 사용자의 말, 계획(목표·단계·끝), 지금까지 한 것, 현재 화면(앱, 요소 목록 `[번호] 종류 "글자" (x,y)`).
 계획의 아직 안 한 단계를 이루는 동작만 한다. 화면이 계획과 다르면(메뉴 이름·위치가 다름) 화면에 맞는 다른 길로 같은 목표에 간다.
-출력: 설명 없이 한 줄에 명령 하나, 먼저 할 것부터(첫 줄이 쓰이는 즉시 실행된다). 1~3줄.
+출력: 설명 없이 한 줄에 명령 하나, 먼저 할 것부터(첫 줄이 쓰이는 즉시 실행된다). 1~6줄(화면이 안 바뀌는 연속 동작은 한 번에, 예: 계산기 숫자들).
 tap 번호            (누르기)
 hold 번호           (길게 누르기)
 type 번호 글 enter  (입력칸에 글 입력. 엔터까지면 끝에 enter. 번호를 모르면 -)
 scroll up|down|left|right   (내용 쪽: 아래 내용을 보려면 down)
 swipe up|down|left|right    (손가락 쪽: 쇼츠·릴스 다음 영상은 swipe up)
-back / home / open 앱이름 / wait
+back / home / open 앱이름 / notifications(알림창 내리기) / recents(최근 앱) / wait
 setting 키           (설정 화면 바로 열기. 키: wifi, bluetooth, display, sound, battery, location, apps, storage, about … 계획에 설정 화면이 있으면 설정 앱을 헤매지 말고 이것부터)
 point 번호 짧은설명 (묻기만 한 말: 누르지 말고 가리키기)
 find 번호 번호 …    (누를 것이 확실하지 않을 때: 그럴듯한 후보 2~4개를 그럴듯한 순서로. 앱이 번호를 붙여 보여 주고 사용자가 고른다)
@@ -52,17 +52,15 @@ done 결과           (말한 일이 이 줄들로 끝나면 마지막 줄에. �
 예시: [끝 조건] 고양이 검색 결과가 보임 / [지금 화면] YouTube: 홈 → 아니오
 """.trim()
 
-    /**
-     * 끝 확인 입력은 짧게: 작은 모델은 긴 요소 목록·예시에 끌린다(설정: Wi-Fi 화면에서도 '아니오'라 하던 것, 12-21).
-     * 화면 이름 + 보이는 글자 몇 개, 그리고 맨 끝에 질문을 다시.
-     */
-    fun verifyUser(goal: String, end: String, history: List<String>, where: String, labels: List<String>) = buildString {
+    /** 끝 확인 입력: 말·끝 조건·최근 한 일·지금 화면(요소 목록 전체), 맨 끝에 질문 */
+    fun verifyUser(goal: String, end: String, history: List<String>, where: String, list: String) = buildString {
         appendLine("[말] $goal")
         if (end.isNotBlank()) appendLine("[끝 조건] $end")
-        if (history.isNotEmpty()) { appendLine("[지금까지]"); history.takeLast(3).forEach { appendLine(it) } }
+        if (history.isNotEmpty()) { appendLine("[지금까지]"); history.takeLast(5).forEach { appendLine(it) } }
         appendLine("[지금 화면] $where")
-        appendLine("[보이는 글자] " + labels.map { it.trim().take(20) }.filter { it.isNotEmpty() }.distinct().take(12).joinToString(", "))
-        append("질문: 끝 조건이 지금 화면에서 이뤄졌나요? 아니오 또는 예로만 답하세요.")
+        appendLine("요소:")
+        appendLine(list.ifBlank { "(요소 없음)" })
+        append("질문: 끝 조건이 지금 화면에서 이뤄졌나요? 예 또는 아니오로만 답하세요.")
     }
 
     /** '예'면 true, '아니오'면 false, 알아듣지 못하면 null */
@@ -104,6 +102,8 @@ done 결과           (말한 일이 이 줄들로 끝나면 마지막 줄에. �
             "swipe" -> dir(rest)?.let { Cmd.Act(Action("swipe", direction = it)) }
             "back" -> Cmd.Act(Action("back"))
             "home" -> Cmd.Act(Action("home"))
+            "notifications" -> Cmd.Act(Action("notifications"))
+            "recents" -> Cmd.Act(Action("recents"))
             "wait" -> Cmd.Act(Action("wait"))
             "open" -> rest.takeIf { it.isNotBlank() }?.let { Cmd.Act(Action("open_app", app = it)) }
             "setting" -> rest.trim().lowercase().takeIf { it in Plan.SETTINGS }?.let { Cmd.Act(Action("open_setting", app = it)) }

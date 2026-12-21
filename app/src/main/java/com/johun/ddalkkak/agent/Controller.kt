@@ -79,6 +79,8 @@ class Controller(private val app: App) {
 
     /** FST 화면이 전체 화면으로 앞에 있음(작은 창 아님) → 화면 작업은 기다린다 */
     @Volatile var uiForeground = false
+    /** 시험용 읽기 전용(adb --ez readonly true): 켜고 끄는 스위치·체크 상자는 절대 누르지 않는다(사용자 12-21: 시험 때 설정을 바꾸지 말 것) */
+    @Volatile var readOnly = false
     @Volatile var locked = false
 
     @Volatile private var live = false
@@ -175,7 +177,7 @@ class Controller(private val app: App) {
         val e = app.store.log.value.firstOrNull()?.takeIf { it.time > before } ?: return Result("막힘", "처리 기록 없음")
         val status = e.result.substringBefore(": ", "").takeIf { it in setOf("막힘", "부분 완료", "확인 필요") }
             ?: if (e.result.contains("실패") || e.result.contains("못")) "막힘" else "완료"
-        return Result(status, e.result, e.steps.size)
+        return Result(status, e.result, e.steps.count { !it.startsWith("계획:") }) // 단계 = 실제 동작 수(계획 줄 제외)
     }
 
     /**
@@ -394,6 +396,7 @@ class Controller(private val app: App) {
         val el = el0 ?: if (a.type == "type") screen.elements.firstOrNull { it.editable && !it.covered } else null
         val appPkg = if (a.type == "open_app") (s.resolveApp(a.app.orEmpty())?.first ?: return "'${a.app}' 앱을 찾지 못했어요") else null
         val texts = if (a.type in setOf("tap", "long_press", "type")) screen.elements.map { it.label } + com.johun.ddalkkak.screen.ScreenReader.allText(s.rootInActiveWindow) else emptyList()
+        if (readOnly && el?.checked != null && a.type in setOf("tap", "long_press")) return "시험 중(읽기 전용)이라 스위치는 누르지 않아요"
         when (val v = Guardrails.check(a, el, screen.pkg, appPkg, app.prefs.rules(), texts)) {
             is Guardrails.Verdict.Blocked -> return v.reason
             Guardrails.Verdict.Password -> {
@@ -474,7 +477,7 @@ class Controller(private val app: App) {
     private suspend fun makePlan(t: Turn, screen: ScreenState, appName: String): Plan {
         val raw = runCatching {
             t.modelCalls++
-            engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal, Judge.whereText(appName, screen.title, screen.elements.map { it.label })), maxOutputTokens = 120, timeoutMs = 12_000))
+            engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal, Judge.whereText(appName, screen.title, screen.elements.map { it.label }), appLabels), maxOutputTokens = 120, timeoutMs = 12_000))
         }.getOrNull().orEmpty()
         return Plan.parse(raw, t.goal) ?: Plan.fallback(t.goal).also { Log.i("FST_LIVE", "계획 틀 못 지킴: ${raw.replace('\n', '⏎').take(120)}") }
     }
@@ -487,7 +490,7 @@ class Controller(private val app: App) {
         val raw = runCatching {
             t.modelCalls++
             engine.call(EngineRequest(Lines.VERIFY, Lines.verifyUser(t.goal, t.plan.end, t.history, Judge.whereText(appName(now.pkg), now.title, now.elements.map { it.label }),
-                now.elements.filter { !it.covered }.map { it.label }), maxOutputTokens = 4, timeoutMs = 6000))
+                Elements.compact(now.elements, now.w, now.h)), maxOutputTokens = 4, timeoutMs = 9000))
         }.getOrNull().orEmpty()
         Log.i("FST_LIVE", "끝 확인 '${t.goal}' (${Judge.whereText(appName(now.pkg), now.title, now.elements.map { it.label })}): ${raw.trim().take(20)}")
         return Lines.verdict(raw) == true

@@ -146,8 +146,8 @@ class FlowTest {
         listOf("예", "네.", "Yes", "**예**", "끝났어요").forEach { assertEquals(it, true, L.verdict(it)) }
         listOf("아니오", "아니요, 더 해야 함", "No").forEach { assertEquals(it, false, L.verdict(it)) }
         assertNull(L.verdict("tap 3")); assertNull(L.verdict(""))
-        val u = L.verifyUser("인스타 켜 봐", "Instagram 홈 화면이 보임", listOf("1. 앱 열기 Instagram → 앱 열림"), "Instagram: 홈", listOf("홈", "검색", "홈"))
-        assertTrue(u.contains("[말] 인스타 켜 봐") && u.contains("[지금 화면] Instagram: 홈") && u.contains("앱 열림") && u.contains("[끝 조건] Instagram 홈 화면이 보임") && u.contains("[보이는 글자] 홈, 검색") && u.trimEnd().endsWith("답하세요."))
+        val u = L.verifyUser("인스타 켜 봐", "Instagram 홈 화면이 보임", listOf("1. 앱 열기 Instagram → 앱 열림"), "Instagram: 홈", "[1] 버튼 \"홈\"")
+        assertTrue(u.contains("[말] 인스타 켜 봐") && u.contains("[지금 화면] Instagram: 홈") && u.contains("앱 열림") && u.contains("[끝 조건] Instagram 홈 화면이 보임") && u.contains("[1] 버튼") && u.trimEnd().endsWith("답하세요."))
     }
 
     @Test fun updateVersions() {
