@@ -85,7 +85,7 @@ class PointerView(ctx: Context, private val density: Float) : FrameLayout(ctx) {
 
     companion object {
         /**
-         * 입체 커서 한 장(흰 테두리 없음): 흐린 그림자 + 위→아래 하늘빛→짙은 파랑 + 빛 받는 왼쪽 면(밝게) + 그늘진 오른쪽 면(어둡게) + 얇은 짙은 윤곽.
+         * 커서 한 장: 단색 하늘빛 몸통 + 테두리만 입체(왼쪽 위 밝게 → 오른쪽 아래 짙게) + 옅은 그림자.
          * 화살표 끝은 그림의 (margin, margin).
          */
         fun cursorBitmap(d: Float): Bitmap {
@@ -98,22 +98,17 @@ class PointerView(ctx: Context, private val density: Float) : FrameLayout(ctx) {
                 lineTo(11.6f, 21.6f); lineTo(8.2f, 14.4f); lineTo(14.6f, 14.4f); close()
             }
             c.translate(m, m); c.scale(d, d)
-            // 그림자(아래 오른쪽으로 흐리게)
-            c.save(); c.translate(1.3f, 2.2f)
-            c.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#66000000"); maskFilter = BlurMaskFilter(2.2f, BlurMaskFilter.Blur.NORMAL) })
+            // 옅은 그림자(화면에서 살짝 뜬 느낌)
+            c.save(); c.translate(0.8f, 1.4f)
+            c.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#40000000"); maskFilter = BlurMaskFilter(1.6f, BlurMaskFilter.Blur.NORMAL) })
             c.restore()
-            // 몸통: 위 밝은 하늘빛 → 아래 짙은 파랑
+            // 몸통: 단색(음영 없음)
+            c.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Brand.AZURE })
+            // 테두리만 입체: 빛 받는 왼쪽 위는 밝게, 오른쪽 아래는 짙게(사용자 12-22)
             c.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(0f, 0f, 9f, 23f, intArrayOf(Color.parseColor("#BAE6FD"), Brand.AZURE, Color.parseColor("#0369A1")), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+                style = Paint.Style.STROKE; strokeWidth = 1.4f; strokeJoin = Paint.Join.ROUND
+                shader = LinearGradient(0f, 0f, 12f, 21f, intArrayOf(Color.parseColor("#E0F2FE"), Color.parseColor("#7DD3FC"), Color.parseColor("#075985")), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
             })
-            // 빛 받는 왼쪽 면
-            c.drawPath(Path().apply { moveTo(0f, 0f); lineTo(0f, 20f); lineTo(2.6f, 17.6f); lineTo(2.2f, 4f); close() },
-                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#55FFFFFF") })
-            // 그늘진 오른쪽 아래 면
-            c.drawPath(Path().apply { moveTo(0f, 0f); lineTo(14.6f, 14.4f); lineTo(8.2f, 14.4f); lineTo(11.6f, 21.6f); lineTo(8.6f, 23f); lineTo(7f, 16f); close() },
-                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#33003355") })
-            // 얇은 짙은 윤곽(흰 테두리 대신, 밝은 화면에서도 모양이 보이게)
-            c.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 0.7f; strokeJoin = Paint.Join.ROUND; color = Color.parseColor("#CC075985") })
             return bmp
         }
     }

@@ -165,8 +165,8 @@ class Overlay(private val ctx: Context) {
         })
     }
 
-    /** 통합 창 위치(아래에서): 키보드가 있으면 그 바로 위 */
-    private fun panelY() = if (imeH > 0) imeH + dp(8) else dp(28)
+    /** 통합 창 위치(아래에서): 키보드가 있으면 그 바로 위, 없으면 앱 하단 탭 막대를 덜 가리게 살짝 띄운다(사용자 12-22) */
+    private fun panelY() = if (imeH > 0) imeH + dp(8) else dp(92)
 
     private fun setPanelFocusable(on: Boolean) {
         val v = banner ?: return

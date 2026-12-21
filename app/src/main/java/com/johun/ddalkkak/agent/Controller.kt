@@ -55,6 +55,8 @@ class Turn(goal: String, val startedAt: Long) {
     /** 다시 세운 횟수와 그 이유(다음 계획에 피드백으로) */
     var replans = 0
     var replanWhy: String? = null
+    /** 작업 중 사용자가 새로 말해 다시 설계하는 중(다시 세운 횟수에 세지 않고, 새 계획의 목표로 바꾼다) */
+    var userSaid = false
 }
 
 data class Result(val status: String, val text: String, val steps: Int = 0, val modelCalls: Int = 0)
@@ -221,7 +223,7 @@ class Controller(private val app: App) {
         pending?.let { p -> answer(p, t); return }
         val cmd = QuickCommand.parse(t)
         turn?.let { running ->
-            if (cmd == QuickCommand.Cmd.Stop) stopNow() else { running.mailbox += t; say("반영할게요", quiet = true) }
+            if (cmd == QuickCommand.Cmd.Stop) stopNow() else if (cmd == null) { running.mailbox += t; svc?.overlay?.banner("새로 말한 것 반영 중 · “$t”") }
             return
         }
         when (cmd) {
@@ -291,7 +293,15 @@ class Controller(private val app: App) {
             }
             if (!awaitResumable(t)) return Result("부분 완료", "멈췄어요")
             val s = svc ?: return Result("막힘", "접근성 서비스 연결이 끊겼어요")
-            while (true) t.mailbox.poll()?.let { t.amendments += it } ?: break
+            // 작업 중 새로 말함 → 이어서 하기 전에 그 말로 다시 설계(고치는 말이면 지금 일에 반영, 새 일이면 그 일로). 바로 다음 동작부터 반영된다(사용자 12-22)
+            val news = generateSequence { t.mailbox.poll() }.toList()
+            if (news.isNotEmpty()) {
+                val said = news.joinToString(" / ")
+                t.amendments += news
+                t.history += "(사용자가 작업 중에 새로 말함: $said)"; steps += "새 말: $said"
+                t.replanWhy = "작업 중에 사용자가 새로 말했다: \"$said\". 이전 계획을 고치거나 덧붙이는 말이면 지금까지 한 것에 이어서(대개 시작 지금) 반영하고, 다른 일이면 그 일로 설계한다. 목표는 새 말을 반영해 다시 쓴다"
+                t.goal = said; t.needPlan = true; t.userSaid = true
+            }
             while (true) t.events.poll()?.let { t.history += "(${it})" } ?: break
             var screen = cached ?: s.readScreen(withShot = false)
             cached = null
@@ -304,9 +314,17 @@ class Controller(private val app: App) {
             // 행동 설계(계획) → 계획의 시작 위치로 이동. 처음과, 중간에 어긋나 다시 세울 때. 화면 요소 목록 없이 말만 보고 설계한다
             if (t.needPlan) {
                 t.needPlan = false
-                progress(t, if (t.replans == 0) "계획 세우는 중" else "계획 다시 세우는 중")
+                progress(t, if (t.userSaid) "새 말 반영해 계획 중" else if (t.replans == 0) "계획 세우는 중" else "계획 다시 세우는 중")
                 t.plan = Judge.ambiguous(lastAlts, lastScores)?.takeIf { t.replans == 0 }
                     ?.let { Plan(t.goal, Plan.Start.Here, emptyList(), "", choices = it) } ?: makePlan(t, screen, appName)
+                // 새 말로 다시 세운 계획의 목표(이전 일 + 새 말)가 이제 이 작업의 목표
+                if (t.userSaid) {
+                    t.userSaid = false
+                    if (t.plan.choices.isEmpty() && t.plan.answer == null) t.goal = t.plan.goal
+                    // 이어서 하는 일이면 이미 열린 앱을 새로 열지 않는다(하던 화면을 잃지 않게)
+                    (t.plan.start as? Plan.Start.App)?.let { st -> if (s.resolveApp(st.name)?.first == screen.pkg) t.plan = t.plan.copy(start = Plan.Start.Here) }
+                }
+                if (t.mailbox.isNotEmpty()) continue // 계획 세우는 사이 또 말함 → 그 말까지 넣어 다시
                 steps += "계획: ${t.plan.summary()}"
                 Log.i("FST_LIVE", "계획 '${t.goal}': ${t.plan.text().replace('\n', '⏎')} · 시작 ${t.plan.start}")
                 t.plan.answer?.let { return Result("완료", it) }
@@ -336,7 +354,7 @@ class Controller(private val app: App) {
                     // 시작 위치로 간 것만으로 끝났을 수 있다("와이파이 설정 열어 줘", "유튜브 켜 줘") → 바로 끝 확인
                     cached = now
                     // 시작 위치로 간 직후엔 '끝났나'만 본다. 아직 아무 동작도 안 했으니 '어긋남'은 '아직'으로(다시 설계 기회를 헛쓰지 않게, 12-21)
-                    if (err == null && check(t, now) == Lines.Verdict.Done)
+                    if (err == null && check(t, now) == Lines.Verdict.Done && t.mailbox.isEmpty())
                         return Result("완료", "끝났어요 (${Judge.whereText(appName(now.pkg), now.title, now.elements.map { it.label })})")
                     continue
                 }
@@ -362,7 +380,8 @@ class Controller(private val app: App) {
                     t.modelCalls++
                     engine.call(req, onDelta)
                 }) onLine@{ l ->
-                    if (err != null || result != null || question != null) return@onLine
+                    // 새 말이 들어오면 이전 계획의 남은 줄은 실행하지 않는다
+                    if (err != null || result != null || question != null || t.mailbox.isNotEmpty()) return@onLine
                     when (val c = Lines.parse(l) ?: return@onLine) {
                         is Lines.Cmd.Done -> result = c.result
                         is Lines.Cmd.Replan -> wantReplan = c.why
@@ -401,6 +420,10 @@ class Controller(private val app: App) {
             progress(t, "${engine.label} ${System.currentTimeMillis() - t0}ms")
             Log.i("FST_LIVE", "'${t.goal}' ${t.step}단계 · 말끝→모델 끝 ${System.currentTimeMillis() - t.startedAt}ms · ${engine.label} · 동작 ${done.size}개 · ${err ?: "성공"}")
             if (err == CANCELLED) return Result("확인 필요", "취소했어요")
+            if (t.mailbox.isNotEmpty()) {
+                if (done.isNotEmpty()) t.history += "${t.step}. ${done.joinToString(", ") { it.describe() }} (새 말을 듣고 멈춤)"
+                continue
+            }
             if (done.isEmpty() && err == null) {
                 question?.let { q ->
                     val a = ask("딸깍이 묻습니다", q, listOf("답하기", "멈춤"), input = true)
@@ -428,7 +451,7 @@ class Controller(private val app: App) {
             // 끝 판정은 모델에게 따로 묻는다(글자 규칙 대신, 정확도 우선 — 사용자 12-21)
             if (wantReplan != null) { replan(t, "실행 중 발견: $wantReplan", steps)?.let { return it }; continue }
             if (err == null && changed) when (val v = check(t, after)) {
-                Lines.Verdict.Done -> return Result("완료", "끝났어요 (${Judge.whereText(appName(after.pkg), after.title, after.elements.map { it.label })})")
+                Lines.Verdict.Done -> if (t.mailbox.isEmpty()) return Result("완료", "끝났어요 (${Judge.whereText(appName(after.pkg), after.title, after.elements.map { it.label })})")
                 is Lines.Verdict.Off -> { replan(t, v.why, steps)?.let { return it }; recovered = false; stuckSig = null; detector.reset(); continue }
                 Lines.Verdict.NotYet -> {}
             }
