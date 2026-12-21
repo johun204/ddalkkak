@@ -275,11 +275,14 @@ class Overlay(private val ctx: Context) {
         prompt = FrameLayout(ctx).apply { addView(box); setPadding(dp(12), 0, dp(12), 0) }
         val focus = password || input
         val flags = if (focus) 0 else LP.FLAG_NOT_FOCUSABLE
-        wm.addView(prompt, lp(LP.MATCH_PARENT, LP.WRAP_CONTENT, flags or LP.FLAG_NOT_TOUCH_MODAL, Gravity.BOTTOM).apply {
-            y = dp(48)
+        // 키보드를 쓰는 카드는 위쪽(상태 창 바로 아래): 오버레이 창은 키보드가 와도 밀려 올라가지 않아 아래에 두면 가려진다(12-22)
+        wm.addView(prompt, lp(LP.MATCH_PARENT, LP.WRAP_CONTENT, flags or LP.FLAG_NOT_TOUCH_MODAL, if (focus) Gravity.TOP else Gravity.BOTTOM).apply {
+            y = if (focus) subtitleY() else dp(48)
             if (focus) softInputMode = LP.SOFT_INPUT_STATE_VISIBLE or LP.SOFT_INPUT_ADJUST_RESIZE
         })
         pw?.requestFocus()
+        // 오버레이 창은 키보드가 저절로 안 올라온다(실기기 12-22) → 창이 붙은 뒤 직접 부른다
+        pw?.postDelayed({ ctx.getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(pw, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }, 200)
     }
 
     fun dismissPrompt() = ui { prompt?.let { runCatching { wm.removeView(it) } }; prompt = null }
