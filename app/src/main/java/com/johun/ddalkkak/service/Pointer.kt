@@ -103,7 +103,7 @@ class PointerView(ctx: Context, private val density: Float) : FrameLayout(ctx) {
             c.restore()
             // 몸통: 단색 + 같은 계열의 얇은 짙은 윤곽(밝은 화면에서도 모양이 보이게)
             c.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Brand.AZURE })
-            c.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 0.9f; strokeJoin = Paint.Join.ROUND; color = Color.parseColor("#0284C7") })
+            c.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 0.9f; strokeJoin = Paint.Join.ROUND; color = Color.parseColor("#1FA6E0") })
             return bmp
         }
     }

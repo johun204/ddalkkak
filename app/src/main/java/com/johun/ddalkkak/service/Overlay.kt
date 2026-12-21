@@ -169,6 +169,7 @@ class Overlay(private val ctx: Context) {
         wm.addView(banner, lp(LP.MATCH_PARENT, LP.WRAP_CONTENT, LP.FLAG_NOT_FOCUSABLE, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             y = panelY(); width = (ctx.resources.displayMetrics.widthPixels * 0.94).toInt()
         })
+        main.removeCallbacks(trackIme); main.post(trackIme)
     }
 
     /** 통합 창 위치(아래에서): 키보드가 있으면 그 바로 위, 없으면 앱 하단 탭 막대를 덜 가리게 살짝 띄운다(사용자 12-22) */
@@ -191,7 +192,6 @@ class Overlay(private val ctx: Context) {
             f.requestFocus()
             f.postDelayed({ ctx.getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(f, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }, 150)
         }
-        main.post(trackIme)
     }
 
     /** 보내기: 입력칸 글을 넘기고 키보드를 닫는다 */
@@ -214,20 +214,21 @@ class Overlay(private val ctx: Context) {
 
     /**
      * 키보드 높이 따라가기: 오버레이 창은 키보드가 와도 밀려 올라가지 않아, 접근성으로 보이는 키보드 창의 위치를 읽어 통합 창을 그 위로 옮긴다.
-     * 보내지 않고 키보드를 내리면(뒤로) 입력을 그만둔 것으로 본다.
+     * 통합 창이 떠 있는 동안 늘 — 다른 앱(예: 유튜브 검색창)의 키보드가 올라와도 가리지 않게(사용자 12-22).
+     * 우리 입력칸에서 보내지 않고 키보드를 내리면(뒤로) 입력을 그만둔 것으로 본다.
      */
     private val trackIme: Runnable = object : Runnable {
         override fun run() {
-            if (!typing) return
+            if (banner == null) return
             val r = android.graphics.Rect()
             val ime = (ctx as? android.accessibilityservice.AccessibilityService)?.windows
                 ?.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }?.also { it.getBoundsInScreen(r) }
             val screenH = runCatching { wm.currentWindowMetrics.bounds.height() }.getOrDefault(ctx.resources.displayMetrics.heightPixels)
             val h = if (ime != null && r.height() > 0) (screenH - r.top).coerceAtLeast(0) else 0
-            if (h > 0) imeSeenAt = SystemClock.uptimeMillis()
-            if (h != imeH) { imeH = h; setPanelFocusable(true); placePrompt() }
-            if (h == 0 && imeSeenAt > 0 && SystemClock.uptimeMillis() - imeSeenAt > 600) { stopTyping(); onTypingEnd(); return }
-            main.postDelayed(this, 120)
+            if (typing && h > 0) imeSeenAt = SystemClock.uptimeMillis()
+            if (h != imeH) { imeH = h; setPanelFocusable(typing); placePrompt() }
+            if (typing && h == 0 && imeSeenAt > 0 && SystemClock.uptimeMillis() - imeSeenAt > 600) { stopTyping(); onTypingEnd() }
+            main.postDelayed(this, 150)
         }
     }
 

@@ -6,5 +6,5 @@
     <group android:translateX="2.8" android:translateY="3.6">
         <path android:pathData="M44,33 L44,79 L55.5,68.65 L63.78,85.9 L70.68,82.68 L62.86,66.12 L77.58,66.12 Z" android:fillColor="#47000000" android:strokeColor="#1F000000" android:strokeWidth="3" android:strokeLineJoin="round" />
     </group>
-    <path android:pathData="M44,33 L44,79 L55.5,68.65 L63.78,85.9 L70.68,82.68 L62.86,66.12 L77.58,66.12 Z" android:fillColor="#FF38BDF8" android:strokeColor="#FF0284C7" android:strokeWidth="2" android:strokeLineJoin="round" />
+    <path android:pathData="M44,33 L44,79 L55.5,68.65 L63.78,85.9 L70.68,82.68 L62.86,66.12 L77.58,66.12 Z" android:fillColor="#FF38BDF8" android:strokeColor="#FF1FA6E0" android:strokeWidth="2" android:strokeLineJoin="round" />
 </vector>
