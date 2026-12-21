@@ -1,18 +1,10 @@
 package com.johun.ddalkkak.ui
 
 import android.Manifest
-import android.app.PendingIntent
-import android.app.PictureInPictureParams
-import android.app.RemoteAction
-import android.content.BroadcastReceiver
-import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.graphics.drawable.Icon
 import android.os.Bundle
-import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.LinearEasing
@@ -47,9 +39,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.johun.ddalkkak.App
 import com.johun.ddalkkak.Entry
-import com.johun.ddalkkak.Prefs
 import com.johun.ddalkkak.R
-import com.johun.ddalkkak.agent.Controller
 import com.johun.ddalkkak.service.AgentService
 import com.johun.ddalkkak.service.FstAccessibilityService
 import kotlinx.coroutines.launch
@@ -57,98 +47,38 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 최근 기록과 큰 '말하기' 버튼. Gemini 방식이면 작업 중 작은 창(Gemini 는 FST 창이 보일 때만 동작). */
+/** 최근 기록과 큰 '말하기' 버튼. 작업이 시작되면 조작할 화면이 보이게 뒤로 비켜 준다. */
 class MainActivity : ComponentActivity() {
     private val app get() = App.get(this)
-    private var inPip by mutableStateOf(false)
-
-    private val pipActions = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) {
-            when (i.action) {
-                ACT_STOP -> app.controller.stopNow()
-                ACT_OPEN -> startActivity(Intent(this@MainActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-            }
-        }
-    }
+    /** 설정에서 돌아올 때마다 다시 읽는 서버 */
+    private var server by mutableStateOf<com.johun.ddalkkak.Profile?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val need = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 1)
-        registerReceiver(pipActions, IntentFilter().apply { addAction(ACT_STOP); addAction(ACT_OPEN) }, RECEIVER_NOT_EXPORTED)
         lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch { app.controller.pipRequest.collect { if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) stepAside() } }
-                // 조작이 끝나면 작은 창을 닫는다(Gemini 를 부를 때만 다시 띄움)
-                launch { app.controller.pipClose.collect { if (isInPictureInPictureMode) finish() } }
-            }
+            repeatOnLifecycle(Lifecycle.State.RESUMED) { app.controller.stepAside.collect { moveTaskToBack(true) } }
         }
         setContent {
-            MaterialTheme(colorScheme = fstColors()) {
-                Surface(Modifier.fillMaxSize()) { if (inPip) PipView(app.controller) else Home(app) }
-            }
+            MaterialTheme(colorScheme = fstColors()) { Surface(Modifier.fillMaxSize()) { Home(app, server) } }
         }
-    }
-
-    private fun pipParams(auto: Boolean): PictureInPictureParams {
-        val flags = PendingIntent.FLAG_IMMUTABLE
-        val open = RemoteAction(Icon.createWithResource(this, R.drawable.ic_fst), "열기", "전체 화면",
-            PendingIntent.getBroadcast(this, 10, Intent(ACT_OPEN).setPackage(packageName), flags))
-        val stop = RemoteAction(Icon.createWithResource(this, R.drawable.ic_stop), "멈춤", "작업 멈춤",
-            PendingIntent.getBroadcast(this, 11, Intent(ACT_STOP).setPackage(packageName), flags))
-        // 가로로 긴 얇은 띠(Android 가 허락하는 가장 납작한 비율)라 화면을 덜 가린다. 크기·위치는 Android 가 정한다
-        return PictureInPictureParams.Builder().setAspectRatio(Rational(239, 100)).setActions(listOf(open, stop)).setAutoEnterEnabled(auto).build()
-    }
-
-    /**
-     * 조작할 화면이 보이게 비켜 준다: 뒤로 숨는다. 작은 창(PiP)은 Gemini 를 실제로 부를 때만(EXTRA_PIP 로 띄움)
-     * — 모델 없이 끝나는 말이나 서버 모드에선 작은 창이 뜨지 않는다.
-     */
-    private fun stepAside(pip: Boolean = false) {
-        if (!pip || !runCatching { enterPictureInPictureMode(pipParams(true)) }.getOrDefault(false)) moveTaskToBack(true)
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
     }
 
     override fun onResume() {
         super.onResume()
-        if (intent?.getBooleanExtra(EXTRA_PIP, false) == true && !isInPictureInPictureMode) {
-            intent.removeExtra(EXTRA_PIP)
-            stepAside(pip = true) // Gemini 가 동작하도록 띄운 창
+        server = app.prefs.server()
+        // 작업 중 딸깍 자신의 동작('뒤로' 등) 때문에 이 화면이 앞으로 나왔으면 바로 비켜 준다
+        if ((app.controller.task.value != null || app.controller.liveOn.value) && FstAccessibilityService.instance?.overlay?.ownActionRecent() == true) {
+            moveTaskToBack(true)
             return
         }
-        // 작업 중 FST 자신의 동작('뒤로' 등) 때문에 이 화면이 앞으로 나왔으면 바로 비켜 준다
-        if (!isInPictureInPictureMode && (app.controller.task.value != null || app.controller.liveOn.value) && FstAccessibilityService.instance?.overlay?.ownActionRecent() == true) {
-            stepAside()
-            return
-        }
-        app.controller.uiForeground = !isInPictureInPictureMode
+        app.controller.uiForeground = true
     }
 
     override fun onPause() {
         super.onPause()
         app.controller.uiForeground = false
-    }
-
-    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        inPip = isInPictureInPictureMode
-        app.controller.uiForeground = !isInPictureInPictureMode && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-    }
-
-    override fun onDestroy() {
-        unregisterReceiver(pipActions)
-        super.onDestroy()
-    }
-
-    companion object {
-        const val ACT_STOP = "com.johun.ddalkkak.PIP_STOP"
-        const val ACT_OPEN = "com.johun.ddalkkak.PIP_OPEN"
-        /** 띄우자마자 작은 창으로(Gemini 가 동작하도록 FST 창을 보이게 할 때) */
-        const val EXTRA_PIP = "pip"
     }
 }
 
@@ -172,37 +102,10 @@ fun fstColors(): ColorScheme {
 private val Azure = Color(0xFF38BDF8)
 private val Sky = Color(0xFF7DD3FC)
 private val Ink = Color(0xFF0A1018)
-private val Glow = listOf(Azure, Sky, Azure, Color(0xFF60A5FA))
-
-/** 작은 창(가로로 긴 띠): 상태 점 · 지금 하는 일 · 단계. 듣는 중이면 테두리 빛이 돈다. */
-@Composable
-fun PipView(c: Controller) {
-    val t by c.task.collectAsState()
-    val hearing by c.listening.collectAsState()
-    val turn by rememberInfiniteTransition(label = "glow").animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "turn")
-    val shape = RoundedCornerShape(14.dp)
-    Box(Modifier.fillMaxSize().background(Ink).padding(2.dp)
-        .border(if (hearing) 2.dp else 1.dp, if (hearing) rotatingSweep(turn) else Brush.linearGradient(listOf(Azure.copy(alpha = .6f), Sky.copy(alpha = .6f))), shape)
-        .clip(shape).background(Color(0xFF10171F)).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(if (t != null) Azure else if (hearing) Sky else Color(0xFF6B7886)))
-            Text("  " + (t?.goal ?: if (hearing) "듣고 있어요…" else "딸깍"), color = Color.White, fontSize = 11.sp, maxLines = 1,
-                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            t?.let { Text("${it.step}", color = Azure, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-        }
-    }
-}
-
-/** 색 위치를 phase 만큼 돌린 원형 그라데이션(테두리 빛이 도는 효과) */
-private fun rotatingSweep(phase: Float): Brush {
-    val stops = Glow.mapIndexed { i, col -> ((i.toFloat() / Glow.size + phase) % 1f) to col }.sortedBy { it.first }
-    val edge = stops.last().second
-    return Brush.sweepGradient(*(listOf(0f to edge) + stops + listOf(1f to edge)).toTypedArray())
-}
 
 /** 첫 화면: 큰 제목·상태 · 접근성 경고(필요할 때만) · 최근 기록 · 둥근 말하기 버튼 */
 @Composable
-fun Home(app: App) {
+fun Home(app: App, server: com.johun.ddalkkak.Profile?) {
     val c = app.controller
     val ctx = LocalContext.current
     val log by app.store.log.collectAsState()
@@ -217,12 +120,20 @@ fun Home(app: App) {
             Column(Modifier.weight(1f)) {
                 Text("딸깍", fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (a11y) cs.primary else cs.error))
-                    Text("  " + (if (app.prefs.aiMode == Prefs.MODE_GEMINI) "폰 Gemini" else "내 서버") + (if (a11y) " · 준비됨" else " · 권한 필요"),
-                        fontSize = 13.sp, color = cs.onSurfaceVariant)
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (a11y && server != null) cs.primary else cs.error))
+                    Text("  " + (server?.let { "${android.net.Uri.parse(it.baseUrl).host ?: it.baseUrl} · ${it.model}" } ?: "AI 서버 필요") + (if (a11y) "" else " · 권한 필요"),
+                        fontSize = 13.sp, color = cs.onSurfaceVariant, maxLines = 1)
                 }
             }
             IconButton(onClick = { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) }) { Icon(Icons.Default.Settings, "설정", tint = cs.onSurfaceVariant) }
+        }
+        if (server == null) Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(cs.primaryContainer)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("AI 서버를 넣어 주세요", fontWeight = FontWeight.Bold)
+                Text("OpenAI 호환 서버 주소·모델(키·헤더는 필요하면)", fontSize = 13.sp)
+                TextButton(onClick = { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) }, contentPadding = PaddingValues(0.dp)) { Text("설정 열기") }
+            }
         }
         if (!a11y) Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(cs.errorContainer)) {

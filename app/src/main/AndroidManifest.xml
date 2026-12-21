@@ -40,7 +40,6 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:resizeableActivity="true"
-            android:supportsPictureInPicture="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboardHidden"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -73,7 +72,6 @@
             android:name=".ui.SettingsActivity"
             android:exported="false"
             android:label="딸깍 설정"
-            android:supportsPictureInPicture="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboardHidden" />
 
         <receiver android:name=".Updater$InstallResult" android:exported="false" />

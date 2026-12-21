@@ -13,8 +13,7 @@ data class EngineRequest(
     val timeoutMs: Long = 9_000,
 )
 
-/** background = Gemini Nano 가 FST 창이 안 보여 거부함(작은 창을 띄우고 다시) */
-class EngineException(msg: String, val background: Boolean = false, val retry: Boolean = true) : Exception(msg)
+class EngineException(msg: String, val retry: Boolean = true) : Exception(msg)
 
 /** 폰 기본 Gemini(Nano) 또는 내 AI 서버. 글이 나오는 대로 조각을 넘긴다(줄이 끝나는 대로 실행하려고). */
 interface Engine {

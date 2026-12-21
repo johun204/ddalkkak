@@ -35,7 +35,7 @@ object Eval {
         running = true
         try {
             val list = cases(app.assets.open("eval_tasks.json").bufferedReader().use { it.readText() }).filter { only == null || it.id in only }
-            Log.i(TAG, "시작: ${list.size}개 · AI ${app.prefs.aiMode}")
+            Log.i(TAG, "시작: ${list.size}개 · 모델 ${app.prefs.server()?.model}")
             var ok = 0
             for (c in list) {
                 val svc = FstAccessibilityService.instance ?: return Log.i(TAG, "접근성 서비스 꺼짐 — 중단").let { }

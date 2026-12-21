@@ -12,7 +12,7 @@ import kotlinx.coroutines.launch
  *   --es text "로그인 눌러"   말한 것처럼 처리(logcat FST_LIVE 에 시간)
  *   --ez dump true            최근 기록(logcat FST_DUMP)
  *   --es eval all|id,id       자동 채점(logcat FST_EVAL)
- *   --es mode gemini|server   --es model 이름   (바꾸기 전 값을 FST_DUMP 에)
+ *   --es model 이름   (바꾸기 전 값을 FST_DUMP 에)
  *   --ei answer N             화면 카드 N번 버튼     --ez voice true   듣기 시작     --ez faketouch true   사용자 터치 흉내
  */
 class ShellCommandReceiver : BroadcastReceiver() {
@@ -22,12 +22,12 @@ class ShellCommandReceiver : BroadcastReceiver() {
         when {
             i.getBooleanExtra("dump", false) -> {
                 Log.i(TAG, "확인 대기: ${ctl.prompt.value?.title ?: "없음"} · 진행 중: ${ctl.task.value?.goal ?: "없음"}")
+                Log.i(TAG, "서버: ${app.prefs.server()?.let { "${android.net.Uri.parse(it.baseUrl).host} · ${it.model} · 키 ${if (it.apiKey.isBlank()) "없음" else "있음"} · 헤더 ${it.headers.size}개" } ?: "없음"}") // 키 값은 남기지 않음
                 val code = app.prefs.unlockCode // 값은 남기지 않고 종류만
                 Log.i(TAG, "잠금 풀기: ${if (app.prefs.unlockEnabled) "켜짐" else "꺼짐"} · 코드: ${if (code.isEmpty()) "없음" else if (code.startsWith("P:")) "패턴" else "PIN·비밀번호"}")
                 app.store.log.value.take(5).forEach { e -> Log.i(TAG, "기록 '${e.said}' → ${e.result} · ${e.ms}ms · ${e.steps.joinToString(" / ")}") }
             }
             i.hasExtra("eval") -> ctl.scope.launch { com.johun.ddalkkak.agent.Eval.run(app, i.getStringExtra("eval")?.takeIf { it != "all" }?.split(',')?.toSet()) }
-            i.hasExtra("mode") -> { Log.i(TAG, "mode ${app.prefs.aiMode} → ${i.getStringExtra("mode")}"); app.prefs.aiMode = i.getStringExtra("mode")!! }
             i.hasExtra("model") -> app.prefs.server()?.let { p -> Log.i(TAG, "model ${p.model} → ${i.getStringExtra("model")}"); app.prefs.setServer(p.copy(model = i.getStringExtra("model")!!)) }
             i.getBooleanExtra("faketouch", false) -> FstAccessibilityService.instance?.overlay?.onUserTouch?.invoke("adb 시험")
             i.getBooleanExtra("voice", false) -> ctl.startLive()

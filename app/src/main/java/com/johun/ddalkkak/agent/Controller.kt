@@ -74,10 +74,8 @@ class Controller(private val app: App) {
     val prompt = MutableStateFlow<PromptUi?>(null)
     val listening = MutableStateFlow(false)
     val liveOn = MutableStateFlow(false)
-    /** 화면 작업 시작 → FST 화면을 비켜 준다(Gemini 면 작은 창, 아니면 뒤로) */
-    val pipRequest = MutableSharedFlow<Boolean>(extraBufferCapacity = 4)
-    /** 조작이 끝남 → 작은 창 닫기 */
-    val pipClose = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    /** 화면 작업 시작 → 딸깍 화면이 앞에 있으면 뒤로 비켜 준다 */
+    val stepAside = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
 
     /** FST 화면이 전체 화면으로 앞에 있음(작은 창 아님) → 화면 작업은 기다린다 */
     @Volatile var uiForeground = false
@@ -95,8 +93,8 @@ class Controller(private val app: App) {
     @Volatile private var prefetched: Pair<ScreenState, Long>? = null
 
     private val svc get() = FstAccessibilityService.instance
-    private val gemini get() = app.prefs.aiMode == Prefs.MODE_GEMINI
-    private val engine get() = if (gemini) app.nano else app.remote
+    /** AI 는 내 서버(OpenAI 호환) 하나. 폰 Gemini 는 판단이 약해 뺐다(12-21: 끝 확인이 같은 화면에 다른 답) */
+    private val engine get() = app.remote
 
     // ---------------- 듣기 ----------------
 
@@ -107,8 +105,8 @@ class Controller(private val app: App) {
         live = true; liveOn.value = true
         svc?.overlay?.onStopTap = { stopNow() }
         svc?.overlay?.showVoiceBanner("말씀하세요 · 끝내려면 '끝'")
-        scope.launch { if (gemini) app.nano.warm() else app.prefs.server()?.let { runCatching { com.johun.ddalkkak.engine.RemoteApiEngine.listModels(it) } } }
-        if (uiForeground) pipRequest.tryEmit(true)
+        scope.launch { app.prefs.server()?.let { runCatching { com.johun.ddalkkak.engine.RemoteApiEngine.listModels(it) } } }
+        if (uiForeground) stepAside.tryEmit(Unit)
         // 듣기: 처음엔 7초 안에 말을 기다리고, 작업·질문 중엔 계속 듣고(멈춤·고쳐 말하기), 끝나면 5초만 더 듣는다(사용자 12-21).
         // 계속 열어 두면 주변 말을 명령으로 듣는다(공항에서 Wi-Fi 를 네 번 누른 일, 12-20).
         idleUntil = System.currentTimeMillis() + FIRST_LISTEN_MS
@@ -211,6 +209,7 @@ class Controller(private val app: App) {
     suspend fun runGoal(goal: String, start: Long = System.currentTimeMillis(), firstScreen: ScreenState? = null): Result {
         if (turn != null) return Result("막힘", "이미 다른 일을 하고 있어요")
         val s0 = svc ?: return Result("막힘", "접근성 서비스가 꺼져 있어요")
+        if (app.prefs.server() == null) return Result("막힘", "설정에서 AI 서버를 먼저 넣어 주세요")
         val t = Turn(goal, start)
         turn = t
         s0.overlay.onStopTap = { stopNow() }
@@ -221,7 +220,7 @@ class Controller(private val app: App) {
             .apply { setReferenceCounted(false); acquire(30 * 60_000L) }
         if (!live) AgentService.start(app, mic = false)
         s0.overlay.showOperating()
-        pipRequest.tryEmit(true)
+        if (uiForeground) stepAside.tryEmit(Unit)
         val steps = mutableListOf<String>()
         val r = try { loop(t, firstScreen, steps) }
         catch (e: CancellationException) { Result("부분 완료", "멈췄어요") }
@@ -232,8 +231,6 @@ class Controller(private val app: App) {
             turn = null
             task.value = null
             svc?.overlay?.let { if (live) it.showVoiceBanner("말씀하세요") else it.hideOperating(); it.dismissPrompt() }
-            // 조작이 끝나면 작은 창을 닫는다. 연속 듣기 중엔 다음 말에 바로 쓰도록 두고 듣기가 끝날 때 닫는다(endVoice)
-            if (!live) pipClose.tryEmit(Unit)
             idleUntil = System.currentTimeMillis() + AFTER_DONE_MS // 작업이 끝나면 5초만 더 듣는다
         }
         val res = r.copy(steps = t.step, modelCalls = t.modelCalls)
@@ -260,8 +257,8 @@ class Controller(private val app: App) {
             while (true) t.events.poll()?.let { t.history += "(${it})" } ?: break
             var screen = cached ?: s.readScreen(withShot = false)
             cached = null
-            // 이미지는 서버가 볼 수 있고, 화면 글자가 빈약하거나 막혔을 때만(글만이면 Gemini 0.4초·서버 0.5초, 이미지면 3.5~5초 — 실기기 12-19)
-            if (!gemini && engine.vision && (!Elements.isRich(screen.elements) || stuckSig != null)) screen = screen.withShot(s.screenshot().first)
+            // 이미지는 서버가 볼 수 있을 때, 화면 글자가 빈약하거나 막혔을 때만(글만이면 서버 0.5초, 이미지면 3.5~5초 — 실기기 12-19)
+            if (engine.vision && (!Elements.isRich(screen.elements) || stuckSig != null)) screen = screen.withShot(s.screenshot().first)
             t.lastPkg = screen.pkg; t.lastTitle = screen.title
             val appName = appName(screen.pkg)
             progress(t, "")
@@ -309,13 +306,8 @@ class Controller(private val app: App) {
             // 줄은 이 작업의 자식에서 실행: 멈춤(작업 취소)·실패면 남은 줄은 실행하지 않는다(예전엔 전역 scope 라 '멈춤' 뒤에도 실행될 수 있었음)
             val raw = try {
                 streamLines({ onDelta ->
-                    ensureVisibleForGemini()
                     t.modelCalls++
-                    try { engine.call(req, onDelta) } catch (e: EngineException) {
-                        if (!e.background) throw e
-                        // Gemini: 창이 안 보여 거부 → 작은 창을 띄우고 한 번 더
-                        ensureVisibleForGemini(force = true); engine.call(req, onDelta)
-                    }
+                    engine.call(req, onDelta)
                 }) onLine@{ l ->
                     if (err != null || result != null || question != null) return@onLine
                     when (val c = Lines.parse(l) ?: return@onLine) {
@@ -481,7 +473,6 @@ class Controller(private val app: App) {
     /** 행동 설계: 말과 지금 앱만 보고 짧은 계획을 받는다. 틀을 못 지키면 말 그대로 지금 화면에서(fallback) */
     private suspend fun makePlan(t: Turn, screen: ScreenState, appName: String): Plan {
         val raw = runCatching {
-            ensureVisibleForGemini()
             t.modelCalls++
             engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal, Judge.whereText(appName, screen.title, screen.elements.map { it.label })), maxOutputTokens = 120, timeoutMs = 12_000))
         }.getOrNull().orEmpty()
@@ -494,7 +485,6 @@ class Controller(private val app: App) {
      */
     private suspend fun finished(t: Turn, now: ScreenState): Boolean {
         val raw = runCatching {
-            ensureVisibleForGemini()
             t.modelCalls++
             engine.call(EngineRequest(Lines.VERIFY, Lines.verifyUser(t.goal, t.plan.end, t.history, Judge.whereText(appName(now.pkg), now.title, now.elements.map { it.label }),
                 now.elements.filter { !it.covered }.map { it.label }), maxOutputTokens = 4, timeoutMs = 6000))
@@ -515,14 +505,6 @@ class Controller(private val app: App) {
         if (!app.prefs.unlockEnabled) { say("잠금을 풀어 주시면 할게요"); return false }
         Unlocker.unlock(s, app.prefs.unlockCode.ifEmpty { null })?.let { say("잠금을 풀지 못했어요: $it"); return false }
         return true
-    }
-
-    /** Gemini 는 FST 창이 보일 때만 동작(폴드8 실측) → 안 보이면 작은 창을 띄우고 뜰 때까지 기다린다. */
-    private suspend fun ensureVisibleForGemini(force: Boolean = false) {
-        if (!gemini || (!force && app.startedActivities > 0)) return
-        app.startActivity(android.content.Intent(app, com.johun.ddalkkak.ui.MainActivity::class.java)
-            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(com.johun.ddalkkak.ui.MainActivity.EXTRA_PIP, true))
-        repeat(20) { if (app.startedActivities > 0) { delay(800); return }; delay(100) }
     }
 
     // ---------------- 묻기·멈추기 ----------------
@@ -609,7 +591,6 @@ class Controller(private val app: App) {
         svc?.overlay?.let { it.hideOperating(); it.dismissPrompt() }
         turn = null
         task.value = null
-        pipClose.tryEmit(Unit)
     }
 
     fun endVoice() {
@@ -619,11 +600,12 @@ class Controller(private val app: App) {
         voice.stopSpeaking()
         svc?.overlay?.subtitle(null)
         svc?.overlay?.listening(false)
-        if (turn == null) { svc?.overlay?.hideOperating(); AgentService.stop(app); pipClose.tryEmit(Unit) }
+        if (turn == null) { svc?.overlay?.hideOperating(); AgentService.stop(app) }
     }
 
     /** 자막으로 보여 주고, 듣는 중이면 소리로도(quiet 면 자막만 — 동작만 한 '했어요'는 말하지 않아 다음 말을 바로 받는다). */
     private fun say(text: String, quiet: Boolean = false) {
+        Log.i("FST_LIVE", "말함: $text")
         svc?.overlay?.subtitle(text.take(80))
         if (live && !quiet) speakJob = scope.launch { voice.speak(text) }
     }

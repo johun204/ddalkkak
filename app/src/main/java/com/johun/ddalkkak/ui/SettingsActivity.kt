@@ -36,7 +36,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.google.mlkit.genai.common.FeatureStatus
 import com.johun.ddalkkak.App
 import com.johun.ddalkkak.Header
 import com.johun.ddalkkak.Prefs
@@ -88,11 +87,7 @@ private fun Home(app: App, open: (Page) -> Unit) {
     val a11y by FstAccessibilityService.connected.collectAsState()
     val mic = remember(tick) { ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
     val battery = remember(tick) { ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName) }
-    var mode by remember { mutableStateOf(app.prefs.aiMode) }
-    var nano by remember { mutableStateOf<Int?>(null) }
-    var progress by remember { mutableStateOf("") }
-    LaunchedEffect(mode, tick / 4) { nano = app.nano.status() }
-    val server = remember(mode, tick / 4) { app.prefs.server() }
+    val server = remember(tick / 4) { app.prefs.server() }
     var speed by remember { mutableIntStateOf(app.prefs.actionSpeed) }
     var unlock by remember { mutableStateOf(app.prefs.unlockEnabled) }
 
@@ -104,25 +99,8 @@ private fun Home(app: App, open: (Page) -> Unit) {
         Check("마이크", mic, "허용") { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) }
         Check("배터리 절전 예외(꺼지지 않게)", battery, "열기") { ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))) }
 
-        Section("AI")
-        Choice(mode == Prefs.MODE_GEMINI, "폰 기본 Gemini", "설정할 것 없음 · 무료 · 말 하나에 0.4초 안팎") { mode = Prefs.MODE_GEMINI; app.prefs.aiMode = mode }
-        if (mode == Prefs.MODE_GEMINI) when (nano) {
-            null -> {}
-            FeatureStatus.AVAILABLE -> Text("✅ 이 폰에서 쓸 수 있어요", fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp))
-            FeatureStatus.DOWNLOADABLE, FeatureStatus.DOWNLOADING -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 12.dp)) {
-                Button(onClick = { scope.launch {
-                    progress = "내려받는 중…"
-                    progress = runCatching { app.nano.download { progress = "내려받는 중 ${(it * 100).toInt()}%" }; "준비됨" }.getOrElse { "실패: ${it.message}" }
-                    nano = app.nano.status()
-                } }) { Text("Gemini 내려받기") }
-                Text("  $progress", fontSize = 12.sp)
-            }
-            else -> Text("⚠ 이 폰은 Gemini Nano 를 지원하지 않아요", color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp))
-        }
-        Choice(mode == Prefs.MODE_SERVER, "내 AI 서버", server?.let { "${Uri.parse(it.baseUrl).host ?: it.baseUrl} · ${it.model.ifBlank { "모델 고르기 필요" }}" } ?: "OpenAI 호환 서버 주소 필요") {
-            mode = Prefs.MODE_SERVER; app.prefs.aiMode = mode
-        }
-        if (mode == Prefs.MODE_SERVER) TextButton(onClick = { open(Page.SERVER) }, Modifier.padding(start = 4.dp)) { Text(if (server == null) "서버 넣기 ›" else "서버 바꾸기·연결 확인 ›") }
+        Section("AI 서버")
+        Nav(server?.let { "${Uri.parse(it.baseUrl).host ?: it.baseUrl}" } ?: "서버 넣기", server?.let { "${it.model.ifBlank { "모델 고르기 필요" }} · 바꾸기·연결 확인" } ?: "OpenAI 호환 서버 주소·모델(키·헤더는 필요하면)") { open(Page.SERVER) }
 
         Section("동작")
         Text("동작 속도", fontWeight = FontWeight.Bold)
@@ -156,17 +134,6 @@ private fun Check(title: String, ok: Boolean, action: String, onClick: () -> Uni
         Text(if (ok) "✅" else "⬜", fontSize = 18.sp)
         Text(title, Modifier.weight(1f).padding(horizontal = 10.dp))
         if (!ok) FilledTonalButton(onClick = onClick) { Text(action) }
-    }
-}
-
-@Composable
-private fun Choice(selected: Boolean, title: String, sub: String, onClick: () -> Unit) {
-    OutlinedCard(onClick = onClick, Modifier.fillMaxWidth(),
-        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(selected, onClick)
-            Column { Text(title, fontWeight = FontWeight.Bold); Text(sub, fontSize = 12.sp) }
-        }
     }
 }
 
@@ -229,7 +196,7 @@ private fun Server(app: App, done: () -> Unit) {
         Row {
             FilledTonalButton(onClick = { test = "연결 확인 중…"; scope.launch { test = RemoteApiEngine.test(p) } }, enabled = p.baseUrl.isNotBlank()) { Text("연결 확인") }
             Spacer(Modifier.width(8.dp))
-            Button(onClick = { app.prefs.setServer(p); app.prefs.aiMode = Prefs.MODE_SERVER; done() }, enabled = p.baseUrl.isNotBlank() && p.model.isNotBlank()) { Text("저장") }
+            Button(onClick = { app.prefs.setServer(p); done() }, enabled = p.baseUrl.isNotBlank() && p.model.isNotBlank()) { Text("저장") }
         }
         if (test.isNotBlank()) Text(test, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
     }

@@ -29,11 +29,6 @@ data class Profile(
 }
 
 class Prefs(ctx: Context) {
-    companion object {
-        const val MODE_GEMINI = "gemini"
-        const val MODE_SERVER = "server"
-    }
-
     private val sp = ctx.getSharedPreferences("fst", Context.MODE_PRIVATE)
 
     /** 내 AI 서버. 예전 여러 프로필 목록이 있으면 메인(없으면 첫) 프로필을 옮겨 온다. */
@@ -46,10 +41,6 @@ class Prefs(ctx: Context) {
 
     fun setServer(p: Profile?) = sp.edit().apply { if (p == null) remove("server") else putString("server", p.toJson(Secret::seal).toString()) }.remove("profiles").apply()
 
-    /** AI 연결: 폰 기본 Gemini(기본, 설정 없음) 또는 내 AI 서버 */
-    var aiMode: String
-        get() = sp.getString("aiMode", MODE_GEMINI)!!
-        set(v) = sp.edit().putString("aiMode", v).apply()
 
     var blockedApps: Set<String>
         get() = sp.getStringSet("blockedApps", emptySet())!!
