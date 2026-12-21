@@ -248,4 +248,18 @@ class FlowTest {
         assertEquals("", P.context(emptyList(), "", emptyList()))
         assertTrue(P.SYSTEM.contains("음성 인식은 틀릴 수 있다"))
     }
+
+    @Test fun askWhenHeardIsAmbiguous() {
+        val P = com.johun.ddalkkak.agent.Plan
+        val q = P.parse("되묻기 카메라 켜 줘 | 캘린더 켜 줘", "카메라 켜 줘")!!
+        assertEquals(listOf("카메라 켜 줘", "캘린더 켜 줘"), q.choices); assertTrue(q.steps.isEmpty())
+        assertNull(P.parse("되묻기 카메라 켜 줘", "x")) // 후보 하나뿐이면 되묻기 아님(틀 못 지킴)
+        assertTrue(P.SYSTEM.contains("되묻기"))
+        // 인식 점수가 비슷하고 뜻이 다르면 되묻기, 차이가 크거나 같은 말이면 아님, 점수 없으면 모델에 맡김
+        assertEquals(listOf("카메라 켜 줘", "캘린더 켜 줘"), Judge.ambiguous(listOf("카메라 켜 줘", "캘린더 켜 줘"), listOf(0.51f, 0.49f)))
+        assertNull(Judge.ambiguous(listOf("카메라 켜 줘", "캘린더 켜 줘"), listOf(0.9f, 0.3f)))
+        assertNull(Judge.ambiguous(listOf("카메라 켜 줘", "카메라 켜줘"), listOf(0.5f, 0.49f)))
+        assertNull(Judge.ambiguous(listOf("카메라 켜 줘", "캘린더 켜 줘"), emptyList()))
+        assertEquals(listOf("릴스 눌러 (0.58)", "뉴스"), Judge.altsText(listOf("릴스 눌러", "뉴스"), listOf(0.58f)))
+    }
 }

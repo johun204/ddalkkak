@@ -224,6 +224,21 @@ object Judge {
         return app + (t?.take(20)?.let { ": $it" } ?: "")
     }
 
+    /**
+     * 들린 말이 애매한지(사용자 12-22 "후보 확률이 고르기 애매하면 되물어"): 인식기가 준 확신 점수에서 1·2위 차가 작고(<0.15)
+     * 뜻이 다른 말이면 그 둘을 돌려준다. 점수가 없으면 null(그땐 계획 모델이 화면·맥락으로 판단).
+     */
+    fun ambiguous(alts: List<String>, scores: List<Float>): List<String>? {
+        if (alts.size < 2 || scores.size < 2) return null
+        val top = alts.indices.sortedByDescending { scores.getOrElse(it) { 0f } }.take(2)
+        val (a, b) = top[0] to top[1]
+        if (scores[a] - scores[b] >= 0.15f || norm(alts[a]) == norm(alts[b])) return null
+        return listOf(alts[a], alts[b])
+    }
+
+    /** 계획에 넘길 후보 글: 점수가 있으면 뒤에 붙인다("릴스 눌러 (0.58)") */
+    fun altsText(alts: List<String>, scores: List<Float>) = alts.mapIndexed { i, t -> t + (scores.getOrNull(i)?.let { " (%.2f)".format(it) } ?: "") }
+
     /** 같은 동작 판정은 실제 대상으로(번호가 달라도 같은 버튼이면 같은 동작) */
     fun sig(a: Action, el: UiElement?): String =
         "${a.type}:${el?.let { "${it.label.take(20)}@${it.box.cx / 24},${it.box.cy / 24}" }.orEmpty()}:${a.direction.orEmpty()}:${a.text.orEmpty()}:${a.app.orEmpty()}"

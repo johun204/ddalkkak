@@ -39,7 +39,7 @@ class Voice(private val ctx: Context) {
         private set
 
     /** alts = 인식 후보(첫째가 text). "릴스"를 "뉴스"로 듣는 일이 있어 후보를 모두 계획 모델에 넘긴다 */
-    data class Heard(val text: String?, val sttMs: Long, val error: Int? = null, val alts: List<String> = emptyList())
+    data class Heard(val text: String?, val sttMs: Long, val error: Int? = null, val alts: List<String> = emptyList(), val scores: List<Float> = emptyList())
 
     init {
         tts = TextToSpeech(ctx) { st ->
@@ -129,8 +129,12 @@ class Voice(private val ctx: Context) {
                 override fun onEndOfSpeech() { endAt = System.currentTimeMillis() }
                 override fun onError(e: Int) { done.complete(Heard(null, 0, e)) }
                 override fun onResults(b: Bundle?) {
-                    val all = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-                    done.complete(Heard(all.firstOrNull(), if (endAt > 0) System.currentTimeMillis() - endAt else 0, alts = all.take(5)))
+                    val texts = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().map { it.trim() }
+                    val scores = b?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+                    // 인식기가 확신 점수를 주면 후보 뒤에 붙인다("릴스 눌러 (0.58)") — 계획 모델이 애매한지 판단하게
+                    val n = texts.size.coerceAtMost(5)
+                    done.complete(Heard(texts.firstOrNull { it.isNotEmpty() }, if (endAt > 0) System.currentTimeMillis() - endAt else 0,
+                        alts = texts.take(n), scores = scores?.take(n)?.takeIf { it.all { f -> f >= 0f } }.orEmpty()))
                 }
                 override fun onPartialResults(b: Bundle?) { b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(onPartial) }
                 override fun onEvent(t: Int, b: Bundle?) {}

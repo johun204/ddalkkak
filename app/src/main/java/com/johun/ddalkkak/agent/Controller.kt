@@ -34,7 +34,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /** 말 하나를 끝까지 하는 동안의 상태. 사용자가 끼어든 말은 mailbox 로 들어와 다음 단계에 반영된다. */
-class Turn(val goal: String, val startedAt: Long) {
+class Turn(goal: String, val startedAt: Long) {
+    /** 하려는 말. 애매해서 사용자에게 되물어 고르면 바뀐다 */
+    @Volatile var goal: String = goal
     val mailbox = ConcurrentLinkedQueue<String>()
     val amendments = mutableListOf<String>()
     val events = ConcurrentLinkedQueue<String>()
@@ -100,6 +102,7 @@ class Controller(private val app: App) {
     private val recent = ArrayDeque<String>()
     /** 마지막으로 들은 말의 인식 후보들(계획 모델이 화면과 맞춰 바로잡게) */
     @Volatile private var lastAlts: List<String> = emptyList()
+    @Volatile private var lastScores: List<Float> = emptyList()
     /** 이 시각까지 말이 없으면 듣기를 끝낸다(작업·질문 중엔 무시) */
     @Volatile private var idleUntil = 0L
     @Volatile private var pending: CompletableDeferred<Answer>? = null
@@ -135,7 +138,7 @@ class Controller(private val app: App) {
                 val h = listenOnce(left.coerceAtMost(7000))
                 if (!live) break
                 val t = h?.text?.trim().orEmpty()
-                if (t.isNotEmpty()) { lastAlts = h!!.alts; handle(t, h.sttMs) }
+                if (t.isNotEmpty()) { lastAlts = h!!.alts; lastScores = h.scores; handle(t, h.sttMs) }
                 if (pending == null && turn == null && t.isNotEmpty()) idleUntil = System.currentTimeMillis() + afterDoneMs
             }
             if (live) endVoice()
@@ -159,7 +162,7 @@ class Controller(private val app: App) {
                 return@prompt
             }
             scope.launch {
-                try { lastAlts = emptyList(); handle(text, 0); turnJob?.join() } // 이 말로 시작한 작업이 끝날 때까지 음성 입력 안 받음
+                try { lastAlts = emptyList(); lastScores = emptyList(); handle(text, 0); turnJob?.join() } // 이 말로 시작한 작업이 끝날 때까지 음성 입력 안 받음
                 finally { typing = false; idleUntil = System.currentTimeMillis() + afterDoneMs }
             }
         }
@@ -201,7 +204,7 @@ class Controller(private val app: App) {
         prefetched?.takeIf { System.currentTimeMillis() - it.second < 1500 }?.first?.also { prefetched = null } ?: s.readScreen(withShot = false)
 
     /** 들은 말(또는 시험용 adb 글) 하나 처리. */
-    fun hear(text: String, alts: List<String> = emptyList()) { lastAlts = alts; scope.launch { handle(text.trim(), 0) } }
+    fun hear(text: String, alts: List<String> = emptyList(), scores: List<Float> = emptyList()) { lastAlts = alts; lastScores = scores; scope.launch { handle(text.trim(), 0) } }
 
     /**
      * 자동 채점용: 사람이 말한 것과 똑같은 길(바로 명령 → 화면 글자 → 후보 → 모델)로 처리하고 끝날 때까지 기다린다.
@@ -311,10 +314,19 @@ class Controller(private val app: App) {
             if (t.needPlan) {
                 t.needPlan = false
                 progress(t, if (t.replans == 0) "계획 세우는 중" else "계획 다시 세우는 중")
-                t.plan = makePlan(t, screen, appName)
+                t.plan = Judge.ambiguous(lastAlts, lastScores)?.takeIf { t.replans == 0 }
+                    ?.let { Plan(t.goal, Plan.Start.Here, emptyList(), "", choices = it) } ?: makePlan(t, screen, appName)
                 steps += "계획: ${t.plan.summary()}"
                 Log.i("FST_LIVE", "계획 '${t.goal}': ${t.plan.text().replace('\n', '⏎')} · 시작 ${t.plan.start}")
                 t.plan.answer?.let { return Result("완료", it) }
+                // 들린 말이 애매하면 실행하지 않고 되묻는다 → 고른 말로 다시 설계
+                if (t.plan.choices.isNotEmpty()) {
+                    val a = ask("이 말이 맞아요?", "어느 쪽인지 애매해요. 고르거나 번호를 말해 주세요.", t.plan.choices + "멈춤", numbered = t.plan.choices.size)
+                    if (a.index !in t.plan.choices.indices) return Result("부분 완료", "멈췄어요")
+                    t.goal = t.plan.choices[a.index]; lastAlts = emptyList(); lastScores = emptyList(); t.needPlan = true
+                    t.history += "(사용자가 고름: ${t.goal})"; steps += "고름: ${t.goal}"
+                    continue
+                }
                 val a = when (val st = t.plan.start) {
                     Plan.Start.Here -> null
                     Plan.Start.Home -> Action("home")
@@ -536,9 +548,9 @@ class Controller(private val app: App) {
         val raw = runCatching {
             t.modelCalls++
             val feedback = t.replanWhy?.let { why -> Plan.feedback(t.plan, t.history, why) }.orEmpty()
-            val ctx = Plan.context(lastAlts.filter { it != t.goal }, Elements.compact(screen.elements, screen.w, screen.h), synchronized(recent) { recent.toList() })
+            val ctx = Plan.context(Judge.altsText(lastAlts, lastScores).filter { it != t.goal }, Elements.compact(screen.elements, screen.w, screen.h), synchronized(recent) { recent.toList() })
             Log.i("FST_LIVE", "계획 맥락: " + ctx.replace('\n', '⏎').take(400))
-            engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal + lastAlts.filter { it != t.goal }.takeIf { it.isNotEmpty() }?.let { "   (음성 인식, 다른 후보: ${it.joinToString(" / ")})" }.orEmpty(),
+            engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal + Judge.altsText(lastAlts, lastScores).filter { it != t.goal }.takeIf { it.isNotEmpty() }?.let { "   (음성 인식, 다른 후보: ${it.joinToString(" / ")})" }.orEmpty(),
                 Judge.whereText(appName, screen.title, screen.elements.map { it.label }), appLabels) + ctx + feedback, maxOutputTokens = 160, timeoutMs = 12_000))
         }.getOrNull().orEmpty()
         return Plan.parse(raw, t.goal) ?: Plan.fallback(t.goal).also { Log.i("FST_LIVE", "계획 틀 못 지킴: ${raw.replace('\n', '⏎').take(120)}") }
@@ -616,6 +628,9 @@ class Controller(private val app: App) {
             cmd == QuickCommand.Cmd.Stop -> { p.complete(Answer(buttons.lastIndex, null)); stopNow() }
             n > 0 && Pick.number(t, n) != null -> p.complete(Answer(Pick.number(t, n)!!, null))
             n > 0 && Regex("^(아니|아냐|없어|다른|그거 말고)").containsMatchIn(t) -> p.complete(Answer(n, null))
+            // 되묻기처럼 버튼이 말 자체인 카드: 그 말(의 일부)을 말해도 고른다("캘린더" → '캘린더 켜 줘')
+            n > 0 && Judge.norm(t).length >= 2 && buttons.take(n).count { Judge.norm(it).contains(Judge.norm(t)) || Judge.norm(t).contains(Judge.norm(it)) } == 1 ->
+                p.complete(Answer(buttons.take(n).indexOfFirst { Judge.norm(it).contains(Judge.norm(t)) || Judge.norm(t).contains(Judge.norm(it)) }, null))
             n > 0 -> {} // 번호 카드에선 '1' 같은 버튼 이름 부분 일치로 고르지 않는다
             dir != null -> p.complete(Answer(DIR_BASE + DIRS.indexOf(dir), null))
             pr?.focus == true && Regex("^(아니|아냐|다른|다음|그거 말고)").containsMatchIn(t) -> p.complete(Answer(1, null))
