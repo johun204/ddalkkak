@@ -72,13 +72,14 @@ class Voice(private val ctx: Context) {
      * 한 번 듣기. silenceMs 안에 말이 시작되지 않으면 null(무응답).
      * sttMs = 말이 끝난 뒤 결과가 나오기까지 걸린 시간.
      */
-    suspend fun listen(silenceMs: Long = 5000, bias: List<String> = emptyList(), onPartial: (String) -> Unit = {}): Heard = withContext(Dispatchers.Main) {
-        val h = listenWith(engine(), silenceMs, bias, onPartial)
+    /** onReady = 인식기가 실제로 들을 준비가 된 순간(이때 '듣는 중' 표시를 켜야 첫 낱말이 안 잘린다) */
+    suspend fun listen(silenceMs: Long = 5000, bias: List<String> = emptyList(), onReady: () -> Unit = {}, onPartial: (String) -> Unit = {}): Heard = withContext(Dispatchers.Main) {
+        val h = listenWith(engine(), silenceMs, bias, onReady, onPartial)
         // 온디바이스가 언어·모델 문제로 실패하면 이번 앱 실행 동안 기본 인식으로 바꾸고 바로 다시 듣는다
         if (onDevice == true && h.error in FALLBACK_ERRORS) {
             Log.w(TAG, "온디바이스 인식 실패(${h.error}) → 기본 인식으로")
             recognizer?.destroy(); recognizer = null; onDevice = false
-            return@withContext listenWith(engine(), silenceMs, bias, onPartial)
+            return@withContext listenWith(engine(), silenceMs, bias, onReady, onPartial)
         }
         h
     }
@@ -115,14 +116,14 @@ class Voice(private val ctx: Context) {
         } catch (e: Exception) { Log.w(TAG, "온디바이스 확인 실패 $e"); false }
     }
 
-    private suspend fun listenWith(r: SpeechRecognizer, silenceMs: Long, bias: List<String>, onPartial: (String) -> Unit): Heard =
+    private suspend fun listenWith(r: SpeechRecognizer, silenceMs: Long, bias: List<String>, onReady: () -> Unit, onPartial: (String) -> Unit): Heard =
         coroutineScope {
             var began = false
             var endAt = 0L
             val done = CompletableDeferred<Heard>()
             listening = done
             r.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(p: Bundle?) {}
+                override fun onReadyForSpeech(p: Bundle?) { onReady() }
                 override fun onBeginningOfSpeech() { began = true }
                 override fun onRmsChanged(v: Float) {}
                 override fun onBufferReceived(b: ByteArray?) {}

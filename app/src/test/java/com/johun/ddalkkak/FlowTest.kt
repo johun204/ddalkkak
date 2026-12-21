@@ -261,5 +261,11 @@ class FlowTest {
         assertNull(Judge.ambiguous(listOf("카메라 켜 줘", "카메라 켜줘"), listOf(0.5f, 0.49f)))
         assertNull(Judge.ambiguous(listOf("카메라 켜 줘", "캘린더 켜 줘"), emptyList()))
         assertEquals(listOf("릴스 눌러 (0.58)", "뉴스"), Judge.altsText(listOf("릴스 눌러", "뉴스"), listOf(0.58f)))
+        // 실사용 로그(12-22): 이 폰의 인식 점수는 모두 0.00 → 점수로 되묻지 않고 붙이지도 않는다
+        assertNull(Judge.ambiguous(listOf("릴스 눌러", "그냥 눌러"), listOf(0f, 0f)))
+        assertEquals(listOf("릴스 눌러", "그냥 눌러"), Judge.altsText(listOf("릴스 눌러", "그냥 눌러"), listOf(0f, 0f)))
+        // 모델이 예시를 베껴 들린 적 없는 후보로 되묻으면 버린다
+        assertEquals(emptyList<String>(), Judge.realChoices(listOf("카메라 켜 줘", "캘린더 켜 줘"), listOf("켜 줘")).filter { it.contains("캘린더") })
+        assertEquals(listOf("릴스 눌러", "뉴스 눌러"), Judge.realChoices(listOf("릴스 눌러", "뉴스 눌러", "카메라 켜 줘"), listOf("뉴스 눌러", "릴스 눌러")))
     }
 }

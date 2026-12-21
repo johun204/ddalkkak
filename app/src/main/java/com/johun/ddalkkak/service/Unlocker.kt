@@ -34,6 +34,9 @@ object Unlocker {
                 svc.swipe(w / 2, h * 85 / 100, w / 2, h * 30 / 100, 250)
                 waitInput(svc, 2000)
             }
+            // 삼성 '오동작 방지 필터'(근접 센서가 가려짐: 주머니·가방·엎어 둠) — 가려진 폰을 대신 조작하지 않고 이유를 알린다(12-22)
+            if (svc.windows.mapNotNull { it.root }.flatMap { all(it) }.any { label(it).contains("오동작 방지") })
+                return "폰 화면이 가려져 있어요(오동작 방지 화면). 꺼내거나 화면이 위로 오게 두면 풀 수 있어요"
             Pattern.parse(code)?.let { cells -> return drawPattern(svc, km, cells) }
 
             val nodes = svc.windows.mapNotNull { it.root }.flatMap { all(it) }

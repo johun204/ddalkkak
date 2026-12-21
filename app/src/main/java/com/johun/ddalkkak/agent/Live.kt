@@ -230,14 +230,27 @@ object Judge {
      */
     fun ambiguous(alts: List<String>, scores: List<Float>): List<String>? {
         if (alts.size < 2 || scores.size < 2) return null
+        // 의미 없는 점수(이 폰의 온디바이스 인식은 모두 0.00 — 실사용 로그 12-22)는 쓰지 않는다
+        if (scores.any { it <= 0f || it > 1f } || scores.distinct().size == 1) return null
         val top = alts.indices.sortedByDescending { scores.getOrElse(it) { 0f } }.take(2)
         val (a, b) = top[0] to top[1]
         if (scores[a] - scores[b] >= 0.15f || norm(alts[a]) == norm(alts[b])) return null
         return listOf(alts[a], alts[b])
     }
 
-    /** 계획에 넘길 후보 글: 점수가 있으면 뒤에 붙인다("릴스 눌러 (0.58)") */
-    fun altsText(alts: List<String>, scores: List<Float>) = alts.mapIndexed { i, t -> t + (scores.getOrNull(i)?.let { " (%.2f)".format(it) } ?: "") }
+    /** 계획에 넘길 후보 글: 의미 있는 점수가 있으면 뒤에 붙인다("릴스 눌러 (0.58)") */
+    fun altsText(alts: List<String>, scores: List<Float>): List<String> {
+        val ok = scores.isNotEmpty() && scores.all { it > 0f && it <= 1f }
+        return alts.mapIndexed { i, t -> t + (scores.getOrNull(i)?.takeIf { ok }?.let { " (%.2f)".format(it) } ?: "") }
+    }
+
+    /** 모델이 낸 되묻기 후보가 실제로 들린 후보들 안에 있는지(예시를 베끼거나 지어낸 후보로 묻지 않게). 맞는 것만 남긴다 */
+    fun realChoices(choices: List<String>, heard: List<String>): List<String> {
+        val h = heard.map(::norm).filter { it.isNotEmpty() }
+        // 같은 말이거나, 한쪽이 다른 쪽을 품되 길이가 거의 같을 때만("켜 줘" 는 "캘린더 켜 줘" 가 아니다)
+        fun close(a: String, b: String) = a == b || ((a.contains(b) || b.contains(a)) && minOf(a.length, b.length) * 10 >= maxOf(a.length, b.length) * 7)
+        return choices.filter { c -> norm(c).let { n -> n.isNotEmpty() && h.any { close(it, n) } } }.distinct()
+    }
 
     /** 같은 동작 판정은 실제 대상으로(번호가 달라도 같은 버튼이면 같은 동작) */
     fun sig(a: Action, el: UiElement?): String =

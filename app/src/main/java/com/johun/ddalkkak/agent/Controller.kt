@@ -176,11 +176,10 @@ class Controller(private val app: App) {
 
     /** 한 번 듣기(말이 끝날 때까지). 말이 시작되면 화면을 미리 읽어 둔다. */
     private suspend fun listenOnce(silenceMs: Long): Voice.Heard? = listenLock.withLock {
-        svc?.overlay?.listening(true)
-        listening.value = true
         var first = true
         try {
-            voice.listen(silenceMs, biasStrings()) { part ->
+            // '듣는 중' 표시(테두리 빛)는 인식기가 준비된 뒤에 켠다 — 먼저 켜면 그걸 보고 말한 첫 낱말이 잘렸다("릴스 켜 줘" → "켜 줘", 12-22)
+            voice.listen(silenceMs, biasStrings(), onReady = { svc?.overlay?.listening(true); listening.value = true }) { part ->
                 svc?.overlay?.subtitle(part)
                 if (first) { first = false; scope.launch { svc?.let { prefetched = it.readScreen(withShot = false) to System.currentTimeMillis() } } }
             }.also { svc?.overlay?.subtitle(it.text) }
@@ -553,7 +552,19 @@ class Controller(private val app: App) {
             engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal + Judge.altsText(lastAlts, lastScores).filter { it != t.goal }.takeIf { it.isNotEmpty() }?.let { "   (음성 인식, 다른 후보: ${it.joinToString(" / ")})" }.orEmpty(),
                 Judge.whereText(appName, screen.title, screen.elements.map { it.label }), appLabels) + ctx + feedback, maxOutputTokens = 160, timeoutMs = 12_000))
         }.getOrNull().orEmpty()
-        return Plan.parse(raw, t.goal) ?: Plan.fallback(t.goal).also { Log.i("FST_LIVE", "계획 틀 못 지킴: ${raw.replace('\n', '⏎').take(120)}") }
+        val plan = Plan.parse(raw, t.goal) ?: return Plan.fallback(t.goal).also { Log.i("FST_LIVE", "계획 틀 못 지킴: ${raw.take(120)}") }
+        if (plan.choices.isEmpty()) return plan
+        // 되묻기는 실제로 들린 후보가 둘 이상이고, 고른 후보가 그 안에 있을 때만. 아니면(예시 베낌·지어낸 후보) 되묻지 말고 계획하라고 한 번 더
+        val real = Judge.realChoices(plan.choices, (lastAlts + t.goal).distinct())
+        if (lastAlts.size >= 2 && real.size >= 2) return plan.copy(choices = real)
+        Log.i("FST_LIVE", "되묻기 무시(들린 후보 아님): ${plan.choices}")
+        val again = runCatching {
+            t.modelCalls++
+            engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal, Judge.whereText(appName, screen.title, screen.elements.map { it.label }), appLabels) +
+                System.lineSeparator() + "[문제] 되묻지 말고 계획을 세운다(들린 말은 하나뿐이다). 대상이 불분명하면 지금 화면·[최근 작업]으로 짐작하고, 정말 모르면 답 한 줄로 무엇을 할지 묻는다.",
+                maxOutputTokens = 160, timeoutMs = 12_000))
+        }.getOrNull().orEmpty()
+        return Plan.parse(again, t.goal)?.takeIf { it.choices.isEmpty() } ?: Plan.fallback(t.goal)
     }
 
     /**
