@@ -38,7 +38,8 @@ class Voice(private val ctx: Context) {
     @Volatile var onDevice: Boolean? = null
         private set
 
-    data class Heard(val text: String?, val sttMs: Long, val error: Int? = null)
+    /** alts = 인식 후보(첫째가 text). "릴스"를 "뉴스"로 듣는 일이 있어 후보를 모두 계획 모델에 넘긴다 */
+    data class Heard(val text: String?, val sttMs: Long, val error: Int? = null, val alts: List<String> = emptyList())
 
     init {
         tts = TextToSpeech(ctx) { st ->
@@ -128,8 +129,8 @@ class Voice(private val ctx: Context) {
                 override fun onEndOfSpeech() { endAt = System.currentTimeMillis() }
                 override fun onError(e: Int) { done.complete(Heard(null, 0, e)) }
                 override fun onResults(b: Bundle?) {
-                    val t = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                    done.complete(Heard(t, if (endAt > 0) System.currentTimeMillis() - endAt else 0))
+                    val all = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                    done.complete(Heard(all.firstOrNull(), if (endAt > 0) System.currentTimeMillis() - endAt else 0, alts = all.take(5)))
                 }
                 override fun onPartialResults(b: Bundle?) { b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(onPartial) }
                 override fun onEvent(t: Int, b: Bundle?) {}
@@ -140,6 +141,7 @@ class Voice(private val ctx: Context) {
                 // 지금 화면 글자·앱 이름 쪽으로 알아듣게(온디바이스 인식이 따름)
                 if (bias.isNotEmpty()) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(bias))
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5) // 후보 여러 개
                 // 반응 속도: 기기 안 인식을 먼저 쓰고, 말이 끝난 뒤 기다리는 시간을 짧게(지원하는 인식기만 따름)
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)

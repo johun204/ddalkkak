@@ -46,7 +46,8 @@ class ShellCommandReceiver : BroadcastReceiver() {
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ if (listen) o.listening(false) else o.hideOperating() }, 3000)
             }
             i.hasExtra("answer") -> ctl.answerPrompt(i.getIntExtra("answer", 0))
-            else -> i.getStringExtra("text")?.let { ctl.hear(it) }
+            // --es alts '후보1|후보2' 로 음성 인식 후보도 함께(인식이 틀린 경우 시험)
+            else -> i.getStringExtra("text")?.let { ctl.hear(it, i.getStringExtra("alts")?.split('|')?.map { a -> a.trim() }?.filter { a -> a.isNotEmpty() }.orEmpty()) }
         }
     }
 

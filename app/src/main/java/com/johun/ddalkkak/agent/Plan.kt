@@ -66,7 +66,8 @@ data class Plan(
 끝 다 됐을 때 화면이 어떤 상태인지
 위험 없음 | 보내기 | 결제 | 삭제
 폰을 만질 필요 없는 질문·인사일 때만 대신 한 줄: 답 짧은 답 ("열어/보여 줘/해 줘"는 답이 아니라 행동으로 설계)
-규칙: 시킨 것만 한다(앱을 열라면 여는 것으로 끝). 지금 화면과 상관없는 일이면 '지금'을 고르지 않는다. 설정 화면이 목적지면 시작에 설정:키, 앱이 필요하면 홈을 거치지 말고 앱:이름(설치된 앱 목록의 이름 그대로).
+규칙: 시킨 것만 한다(앱을 열라면 여는 것으로 끝). 말이 [지금 화면 항목]에 있는 것(이름이 같거나 발음이 비슷)을 가리키면 지금 화면에서 하는 일이니 시작은 '지금'. 지금 화면과 상관없는 일이면 '지금'을 고르지 않는다.
+음성 인식은 틀릴 수 있다(예: 릴스→뉴스). 말에 나온 대상이 [지금 화면 항목]에 없고 [인식 후보]의 대상이 화면에 있으면 후보가 맞는 말이다 — 목표를 후보 쪽으로 바로잡아 쓴다. [최근 작업]도 함께 본다. [최근 작업]에 이어지는 말이면 그 맥락으로 이해한다. 설정 화면이 목적지면 시작에 설정:키, 앱이 필요하면 홈을 거치지 말고 앱:이름(설치된 앱 목록의 이름 그대로).
 [문제]가 있으면 이전 계획이 어긋난 것이다: 그 문제를 피하는 다른 길로 다시 설계한다(예: 필요한 앱이 없으면 같은 일을 하는 다른 설치된 앱으로).
 예시 1
 [말] 블루투스 켜 줘
@@ -83,6 +84,13 @@ data class Plan(
 끝 강아지 검색 결과가 보임
 위험 없음
 예시 3
+[말] 뉴스 눌러   [인식 후보] 릴스 눌러   [지금 화면 항목]에 "릴스" 탭이 있음
+목표 릴스 탭 누르기
+시작 지금
+단계 릴스 탭 누르기
+끝 릴스 화면이 보임
+위험 없음
+예시 4
 [말] 고마워
 답 천만에요
 설정 키: ${SETTINGS.entries.joinToString(", ") { "${it.key}=${it.value.second}" }}
@@ -113,6 +121,13 @@ data class Plan(
                 t.startsWith("홈") -> Start.Home
                 else -> Start.Here
             }
+        }
+
+        /** 계획에 함께 주는 맥락: 인식 후보(다른 들린 말), 지금 화면 항목, 최근 작업 */
+        fun context(alts: List<String>, screenList: String, recent: List<String>) = buildString {
+            if (alts.isNotEmpty()) { appendLine(); append("[인식 후보] ").append(alts.joinToString(" / ")) }
+            if (recent.isNotEmpty()) { appendLine(); appendLine("[최근 작업]"); append(recent.joinToString(System.lineSeparator())) }
+            if (screenList.isNotBlank()) { appendLine(); appendLine("[지금 화면 항목]"); append(screenList.lines().take(40).joinToString(System.lineSeparator())) }
         }
 
         /** 다시 설계할 때 붙이는 피드백: 이전 계획, 일어난 일(최근 6줄), 문제 */

@@ -94,6 +94,12 @@ class Controller(private val app: App) {
     private var turnJob: Job? = null
     /** 키보드 입력 중이거나, 입력으로 시작한 작업이 끝나기 전 — 이 동안은 음성 인식을 하지 않는다(사용자 12-21) */
     @Volatile private var typing = false
+    /** 작업이 끝난 뒤 더 듣는 시간(설정) */
+    private val afterDoneMs get() = app.prefs.afterDoneSec * 1000L
+    /** 최근 작업(말·결과·끝 화면) 3개 — 이어지는 말의 맥락("인스타 켜 줘" 다음 "릴스 눌러") */
+    private val recent = ArrayDeque<String>()
+    /** 마지막으로 들은 말의 인식 후보들(계획 모델이 화면과 맞춰 바로잡게) */
+    @Volatile private var lastAlts: List<String> = emptyList()
     /** 이 시각까지 말이 없으면 듣기를 끝낸다(작업·질문 중엔 무시) */
     @Volatile private var idleUntil = 0L
     @Volatile private var pending: CompletableDeferred<Answer>? = null
@@ -129,8 +135,8 @@ class Controller(private val app: App) {
                 val h = listenOnce(left.coerceAtMost(7000))
                 if (!live) break
                 val t = h?.text?.trim().orEmpty()
-                if (t.isNotEmpty()) handle(t, h!!.sttMs)
-                if (pending == null && turn == null && t.isNotEmpty()) idleUntil = System.currentTimeMillis() + AFTER_DONE_MS
+                if (t.isNotEmpty()) { lastAlts = h!!.alts; handle(t, h.sttMs) }
+                if (pending == null && turn == null && t.isNotEmpty()) idleUntil = System.currentTimeMillis() + afterDoneMs
             }
             if (live) endVoice()
         }
@@ -148,13 +154,13 @@ class Controller(private val app: App) {
         s.overlay.prompt("말 대신 입력", "", listOf("보내기", "취소"), input = true) { i, v ->
             val text = v?.trim().orEmpty()
             if (i != 0 || text.isEmpty()) {
-                typing = false; idleUntil = System.currentTimeMillis() + AFTER_DONE_MS
+                typing = false; idleUntil = System.currentTimeMillis() + afterDoneMs
                 if (turn == null && live) s.overlay.banner("말씀하세요 · 끝내려면 '끝'")
                 return@prompt
             }
             scope.launch {
-                try { handle(text, 0); turnJob?.join() } // 이 말로 시작한 작업이 끝날 때까지 음성 입력 안 받음
-                finally { typing = false; idleUntil = System.currentTimeMillis() + AFTER_DONE_MS }
+                try { lastAlts = emptyList(); handle(text, 0); turnJob?.join() } // 이 말로 시작한 작업이 끝날 때까지 음성 입력 안 받음
+                finally { typing = false; idleUntil = System.currentTimeMillis() + afterDoneMs }
             }
         }
     }
@@ -195,7 +201,7 @@ class Controller(private val app: App) {
         prefetched?.takeIf { System.currentTimeMillis() - it.second < 1500 }?.first?.also { prefetched = null } ?: s.readScreen(withShot = false)
 
     /** 들은 말(또는 시험용 adb 글) 하나 처리. */
-    fun hear(text: String) { scope.launch { handle(text.trim(), 0) } }
+    fun hear(text: String, alts: List<String> = emptyList()) { lastAlts = alts; scope.launch { handle(text.trim(), 0) } }
 
     /**
      * 자동 채점용: 사람이 말한 것과 똑같은 길(바로 명령 → 화면 글자 → 후보 → 모델)로 처리하고 끝날 때까지 기다린다.
@@ -265,9 +271,13 @@ class Controller(private val app: App) {
             turn = null
             task.value = null
             svc?.overlay?.let { if (live) it.showVoiceBanner("말씀하세요") else it.hideOperating(); it.dismissPrompt() }
-            idleUntil = System.currentTimeMillis() + AFTER_DONE_MS // 작업이 끝나면 5초만 더 듣는다
+            idleUntil = System.currentTimeMillis() + afterDoneMs // 작업이 끝나면 5초만 더 듣는다
         }
         val res = r.copy(steps = t.step, modelCalls = t.modelCalls)
+        synchronized(recent) {
+            recent.addLast("'$goal' → ${res.status}${res.text.takeIf { it.isNotBlank() }?.let { ": ${it.take(60)}" }.orEmpty()}")
+            while (recent.size > 3) recent.removeFirst()
+        }
         app.store.add(Entry(said = goal, result = (if (res.status == "완료") "" else "${res.status}: ") + res.text.ifBlank { "했어요" }, steps = steps, ms = t.firstActionMs ?: -1))
         return res
     }
@@ -526,7 +536,10 @@ class Controller(private val app: App) {
         val raw = runCatching {
             t.modelCalls++
             val feedback = t.replanWhy?.let { why -> Plan.feedback(t.plan, t.history, why) }.orEmpty()
-            engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal, Judge.whereText(appName, screen.title, screen.elements.map { it.label }), appLabels) + feedback, maxOutputTokens = 160, timeoutMs = 12_000))
+            val ctx = Plan.context(lastAlts.filter { it != t.goal }, Elements.compact(screen.elements, screen.w, screen.h), synchronized(recent) { recent.toList() })
+            Log.i("FST_LIVE", "계획 맥락: " + ctx.replace('\n', '⏎').take(400))
+            engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal + lastAlts.filter { it != t.goal }.takeIf { it.isNotEmpty() }?.let { "   (음성 인식, 다른 후보: ${it.joinToString(" / ")})" }.orEmpty(),
+                Judge.whereText(appName, screen.title, screen.elements.map { it.label }), appLabels) + ctx + feedback, maxOutputTokens = 160, timeoutMs = 12_000))
         }.getOrNull().orEmpty()
         return Plan.parse(raw, t.goal) ?: Plan.fallback(t.goal).also { Log.i("FST_LIVE", "계획 틀 못 지킴: ${raw.replace('\n', '⏎').take(120)}") }
     }
@@ -671,7 +684,7 @@ class Controller(private val app: App) {
     private fun say(text: String, quiet: Boolean = false) {
         Log.i("FST_LIVE", "말함: $text")
         svc?.overlay?.subtitle(text.take(80))
-        if (live && !quiet) speakJob = scope.launch { voice.speak(text) }
+        if (live && !quiet && app.prefs.speakResults) speakJob = scope.launch { voice.speak(text) }
     }
 
     private fun progress(t: Turn, note: String) {
@@ -695,7 +708,6 @@ class Controller(private val app: App) {
         private const val FIRST_LISTEN_MS = 7000L
         /** 한 작업에서 다시 설계하는 최대 횟수(끝없이 돌지 않게) */
         private const val MAX_REPLANS = 2
-        private const val AFTER_DONE_MS = 5000L
         private val DIRS = listOf("up", "down", "left", "right")
     }
 }

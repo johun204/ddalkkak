@@ -106,6 +106,12 @@ private fun Home(app: App, open: (Page) -> Unit) {
         Text("동작 속도", fontWeight = FontWeight.Bold)
         Row { listOf("신중", "보통", "빠름").forEachIndexed { i, label -> FilterChip(speed == i, { speed = i; app.prefs.actionSpeed = i }, { Text(label) }, Modifier.padding(end = 8.dp)) } }
         Text("누를 곳을 ${listOf("0.6초", "0.3초", "바로")[speed]} 보여 준 뒤 눌러요. 그 사이 화면을 만지면 멈춰요.", fontSize = 12.sp)
+        var speak by remember { mutableStateOf(app.prefs.speakResults) }
+        Row(verticalAlignment = Alignment.CenterVertically) { Switch(speak, { speak = it; app.prefs.speakResults = it }); Text(" 작업 결과 소리로 읽기", fontWeight = FontWeight.Bold) }
+        Text("끄면 결과는 자막으로만 보여요. '보낼까요?' 같은 확인 질문은 늘 읽어요.", fontSize = 12.sp)
+        var after by remember { mutableIntStateOf(app.prefs.afterDoneSec) }
+        Text("작업이 끝난 뒤 더 듣기", fontWeight = FontWeight.Bold)
+        Row { listOf(0, 3, 5, 10, 20).forEach { sec -> FilterChip(after == sec, { after = sec; app.prefs.afterDoneSec = sec }, { Text(if (sec == 0) "안 함" else "${sec}초") }, Modifier.padding(end = 6.dp)) } }
         Row(verticalAlignment = Alignment.CenterVertically) { Switch(unlock, { unlock = it; app.prefs.unlockEnabled = it }); Text(" 잠겨 있어도 작업(잠금 풀기)", fontWeight = FontWeight.Bold) }
         if (unlock) UnlockCode(app)
         Nav("측면 버튼으로 부르기", "디지털 어시스턴트 앱을 딸깍으로 고르면 측면 버튼 길게로 바로 들어요") {

@@ -64,6 +64,16 @@ class Prefs(ctx: Context) {
     val settleQuietMs: Long get() = when (actionSpeed) { 0 -> 400L; 1 -> 250L; else -> 150L }
 
     /** 화면이 잠기면 저장된 PIN/비밀번호로 풀고 이어감(기본 꺼짐) */
+    /** 작업 결과를 소리로 읽기(끄면 자막만). 확인 질문은 늘 읽는다 */
+    var speakResults: Boolean
+        get() = sp.getBoolean("speakResults", true)
+        set(v) = sp.edit().putBoolean("speakResults", v).apply()
+
+    /** 작업이 끝난 뒤 더 듣는 시간(초) */
+    var afterDoneSec: Int
+        get() = sp.getInt("afterDoneSec", 5)
+        set(v) = sp.edit().putInt("afterDoneSec", v).apply()
+
     var unlockEnabled: Boolean
         get() = sp.getBoolean("unlockEnabled", false)
         set(v) = sp.edit().putBoolean("unlockEnabled", v).apply()
