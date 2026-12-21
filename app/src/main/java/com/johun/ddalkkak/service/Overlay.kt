@@ -68,7 +68,14 @@ class Overlay(private val ctx: Context) {
     /** 키보드 높이(px). 키보드가 올라오면 통합 창을 그 위로 */
     private var imeH = 0
     private var imeSeenAt = 0L
+    /**
+     * 마우스는 따로 된 스레드에서 붙이고 움직인다: 메인 스레드가 화면 읽기·AI 응답 처리로 바쁘면 이동 프레임이 끊겼다(사용자 12-22).
+     * pointer 는 이 스레드에서만 만진다.
+     */
+    private val cursorThread = android.os.HandlerThread("ddalkkak-cursor", android.os.Process.THREAD_PRIORITY_DISPLAY).apply { start() }
+    private val cursorH = Handler(cursorThread.looper)
     private var pointer: PointerView? = null
+    private fun onCursor(f: () -> Unit) { cursorH.post(f) }
     private var marks: MarksView? = null
     private var subtitle: TextView? = null
     private var watcher: View? = null
@@ -98,14 +105,13 @@ class Overlay(private val ctx: Context) {
         tempMarks = false
         if (banner == null) makePanel()
         // 마우스는 통합 창보다 나중에 붙여 위에 그린다(아래쪽 탭을 누를 때 창 뒤로 가려지던 것)
-        if (pointer == null) pointer = PointerView(ctx, density).also { wm.addView(it, lp(LP.MATCH_PARENT, LP.MATCH_PARENT, passThrough)) }
+        onCursor { if (pointer == null) pointer = PointerView(ctx, density).also { wm.addView(it, lp(LP.MATCH_PARENT, LP.MATCH_PARENT, passThrough)) } }
         startWatcher()
     }
 
-    /** 요즘 앱 느낌의 유리판: 위가 살짝 밝은 짙은 남색(80% 불투명) + 머리카락 같은 밝은 윤곽 */
-    private fun glass(radius: Int = 28) = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.parseColor("#D91A2433"), Color.parseColor("#CC0B111A"))).apply {
-        cornerRadius = dp(radius).toFloat(); setStroke(dp(1), Color.parseColor("#26FFFFFF"))
-    }
+    /** 요즘 앱 느낌의 유리판: 위가 살짝 밝은 짙은 남색(기본 80% 불투명) + 하늘빛이 흐르는 그라데이션 테두리 */
+    private fun glass(radius: Int = 28, opaque: Boolean = false) = GlassBg(dp(radius).toFloat(), 1.5f * density,
+        Color.parseColor(if (opaque) "#F21A2433" else "#D91A2433"), Color.parseColor(if (opaque) "#F20B111A" else "#CC0B111A"))
     private val medium = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
 
     /** 동그란 아이콘 버튼 */
@@ -232,16 +238,14 @@ class Overlay(private val ctx: Context) {
     fun waveClear() = ui { wave?.clear() }
 
     /** 마우스를 (x,y)로 가속·감속하며 옮기고 도착을 기다린다. 표시 중이 아니면 바로 돌아온다 */
-    suspend fun moveCursor(x: Int, y: Int) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-        val p = pointer ?: return@withContext
-        kotlinx.coroutines.suspendCancellableCoroutine<Unit> { cont ->
-            p.moveTo(x.toFloat(), y.toFloat()) { if (cont.isActive) cont.resumeWith(Result.success(Unit)) }
-        }
+    suspend fun moveCursor(x: Int, y: Int) = kotlinx.coroutines.suspendCancellableCoroutine<Unit> { cont ->
+        val done = { if (cont.isActive) cont.resumeWith(Result.success(Unit)) }
+        onCursor { pointer?.moveTo(x.toFloat(), y.toFloat()) { done() } ?: done() }
     }
     /** 누르는 순간 물결 */
-    fun cursorClick(ms: Long = 450) = ui { pointer?.click(ms) }
+    fun cursorClick(ms: Long = 450) = onCursor { pointer?.click(ms) }
     /** 끌기(스와이프)하는 동안 마우스도 같은 속도로 따라간다 */
-    fun dragCursor(x: Int, y: Int, ms: Long) = ui { pointer?.moveTo(x.toFloat(), y.toFloat(), ms, linear = true) }
+    fun dragCursor(x: Int, y: Int, ms: Long) = onCursor { pointer?.moveTo(x.toFloat(), y.toFloat(), ms, linear = true) }
 
     /**
      * FST 가 제스처를 보내는 동안 배너를 터치 통과로 둔다.
@@ -257,8 +261,9 @@ class Overlay(private val ctx: Context) {
     fun hideOperating() = ui {
         border?.stop()
         stopTyping()
-        listOf(border, marks, banner, pointer).forEach { v -> v?.let { runCatching { wm.removeView(it) } } }
-        border = null; marks = null; banner = null; bannerText = null; wave = null; field = null; pointer = null
+        listOf(border, marks, banner).forEach { v -> v?.let { runCatching { wm.removeView(it) } } }
+        border = null; marks = null; banner = null; bannerText = null; wave = null; field = null
+        onCursor { pointer?.let { runCatching { wm.removeView(it) } }; pointer = null }
         stopWatcher()
     }
 
@@ -327,7 +332,11 @@ class Overlay(private val ctx: Context) {
     /** 스크린샷 직전에 잠깐 감춘다(요소 목록·화면에 오버레이가 섞이지 않게). */
     fun setCaptureHidden(hidden: Boolean) = ui {
         // 번호 표시층도 감춘다 → 화면 에이전트 스크린샷에는 사용자용 번호가 들어가지 않는다
-        listOf(border, marks, banner, subtitle, prompt, pointer).forEach { it?.alpha = if (hidden) 0f else 1f }
+        listOf(border, marks, banner, subtitle, prompt).forEach { it?.alpha = if (hidden) 0f else 1f }
+        // 마우스는 제 스레드에서 — 캡처 전에 확실히 숨도록 잠깐(최대 0.1초) 기다린다
+        val latch = java.util.concurrent.CountDownLatch(1)
+        onCursor { pointer?.alpha = if (hidden) 0f else 1f; latch.countDown() }
+        latch.await(100, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -361,7 +370,7 @@ class Overlay(private val ctx: Context) {
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(20), dp(22), dp(18))
-            background = glass().apply { colors = intArrayOf(Color.parseColor("#F21A2433"), Color.parseColor("#F20B111A")) }
+            background = glass(opaque = true)
         }
         box.addView(TextView(ctx).apply { text = title; setTextColor(Color.WHITE); textSize = 17f; typeface = medium })
         // 누를 대상 미리보기(버튼 주변 크롭). 캡처가 막힌 화면이면 이름만.
@@ -415,7 +424,7 @@ class Overlay(private val ctx: Context) {
 
     fun dismissPrompt() = ui { prompt?.let { runCatching { wm.removeView(it) } }; prompt = null }
 
-    fun destroy() { hideOperating(); subtitle(null); dismissPrompt() }
+    fun destroy() { hideOperating(); subtitle(null); dismissPrompt(); cursorThread.quitSafely() }
 
     /** 분석 영역, 탭 위치(잠깐), 누르기 전 가리키기(원 + 남은 시간 호). */
     private class MarksView(ctx: Context) : View(ctx) {
@@ -467,8 +476,8 @@ class Overlay(private val ctx: Context) {
 private class EdgeFrameView(ctx: Context, private val density: Float, private val spin: Boolean) : View(ctx) {
     private val colors = intArrayOf(Brand.AZURE, Brand.SKY, Brand.AZURE, Brand.BLUE, Brand.AZURE)
     private val band = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 12 * density
-        maskFilter = android.graphics.BlurMaskFilter(12 * density, android.graphics.BlurMaskFilter.Blur.NORMAL) }
+    /** 안쪽 번짐: 흐림 필터(소프트웨어로 매 프레임 전체 화면을 그려 앱 전체 프레임이 61ms 로 끊김, 12-22) 대신 굵기가 다른 선 셋을 옅게 겹친다 — GPU 로 그린다 */
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val frame = Path()
     private val inner = RectF()
     private val m = android.graphics.Matrix()
@@ -481,7 +490,7 @@ private class EdgeFrameView(ctx: Context, private val density: Float, private va
         addUpdateListener { t = it.animatedValue as Float; invalidate() }
     }
 
-    init { setLayerType(LAYER_TYPE_SOFTWARE, null); anim.start() }
+    init { anim.start() }
 
     fun stop() = anim.cancel()
 
@@ -507,10 +516,38 @@ private class EdgeFrameView(ctx: Context, private val density: Float, private va
 
     override fun onDraw(c: Canvas) {
         if (spin) { m.setRotate(t * 360f, width / 2f, height / 2f); band.shader?.setLocalMatrix(m); glow.shader?.setLocalMatrix(m) }
-        glow.alpha = if (spin) 150 else (70 + 90 * t).toInt()
-        c.drawRoundRect(inner, innerR, innerR, glow)
+        val base = if (spin) 150 else (70 + 90 * t).toInt()
+        for (i in 1..3) { glow.strokeWidth = i * 9 * density; glow.alpha = base / (i + 1); c.drawRoundRect(inner, innerR, innerR, glow) }
         c.drawPath(frame, band)
     }
+}
+
+/**
+ * 오버레이 창 바탕: 위→아래 그라데이션 채움 + 대각선으로 하늘빛이 밝았다 옅어지는 얇은 테두리(왼쪽 위·오른쪽 아래 모서리가 빛남).
+ * 반지름이 높이의 반보다 크면 알약 모양.
+ */
+private class GlassBg(private val r: Float, private val sw: Float, private val top: Int, private val bottom: Int) : android.graphics.drawable.Drawable() {
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = sw }
+    private val rect = RectF()
+
+    override fun onBoundsChange(b: android.graphics.Rect) {
+        rect.set(b); rect.inset(sw / 2, sw / 2)
+        fill.shader = android.graphics.LinearGradient(0f, b.top.toFloat(), 0f, b.bottom.toFloat(), top, bottom, android.graphics.Shader.TileMode.CLAMP)
+        edge.shader = android.graphics.LinearGradient(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(),
+            intArrayOf(Color.parseColor("#D97DD3FC"), Color.parseColor("#3338BDF8"), Color.parseColor("#1F60A5FA"), Color.parseColor("#B338BDF8")),
+            floatArrayOf(0f, 0.35f, 0.65f, 1f), android.graphics.Shader.TileMode.CLAMP)
+    }
+
+    override fun draw(c: Canvas) {
+        val rr = minOf(r, rect.height() / 2)
+        c.drawRoundRect(rect, rr, rr, fill)
+        c.drawRoundRect(rect, rr, rr, edge)
+    }
+
+    override fun setAlpha(a: Int) { fill.alpha = a; edge.alpha = a }
+    override fun setColorFilter(cf: android.graphics.ColorFilter?) { fill.colorFilter = cf; edge.colorFilter = cf }
+    @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
 /** 딸깍 색: 하늘·파랑(보라 AI 색은 쓰지 않음), 바탕은 짙은 잉크 */

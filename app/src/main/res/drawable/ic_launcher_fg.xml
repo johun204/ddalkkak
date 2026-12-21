@@ -1,19 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 딸깍 아이콘: 앱이 조작할 때 보이는 커서와 같은 모양 — 단색 하늘빛 몸통 + 테두리만 입체(왼쪽 위 밝게 → 오른쪽 아래 짙게) + 옅은 그림자 + 끝의 '딸깍' 선 셋 (안전 영역 66dp 안) -->
+<!-- 딸깍 아이콘: 앱이 조작할 때 보이는 커서와 같은 모양 — 단색 하늘빛 몸통 + 얇은 짙은 윤곽 + 오른쪽 아래로 옅은 그림자 + 끝의 '딸깍' 선 셋 (안전 영역 66dp 안) -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
     <path android:pathData="M37,33 L29.5,33 M38.6,27.6 L33.3,22.3 M44,26.5 L44,21" android:strokeWidth="4.5" android:strokeLineCap="round" android:strokeColor="#FF7DD3FC" />
-    <group android:translateX="2" android:translateY="3.2">
-        <path android:pathData="M44,33 L44,79 L55.5,68.65 L63.78,85.9 L70.68,82.68 L62.86,66.12 L77.58,66.12 Z" android:fillColor="#40000000" android:strokeColor="#1A000000" android:strokeWidth="3" android:strokeLineJoin="round" />
+    <group android:translateX="2.8" android:translateY="3.6">
+        <path android:pathData="M44,33 L44,79 L55.5,68.65 L63.78,85.9 L70.68,82.68 L62.86,66.12 L77.58,66.12 Z" android:fillColor="#47000000" android:strokeColor="#1F000000" android:strokeWidth="3" android:strokeLineJoin="round" />
     </group>
-    <path android:pathData="M44,33 L44,79 L55.5,68.65 L63.78,85.9 L70.68,82.68 L62.86,66.12 L77.58,66.12 Z" android:fillColor="#FF38BDF8" android:strokeWidth="3.2" android:strokeLineJoin="round">
-        <aapt:attr name="android:strokeColor">
-            <gradient android:type="linear" android:startX="44" android:startY="33" android:endX="71.6" android:endY="81.3">
-                <item android:offset="0" android:color="#FFE0F2FE" />
-                <item android:offset="0.45" android:color="#FF7DD3FC" />
-                <item android:offset="1" android:color="#FF075985" />
-            </gradient>
-        </aapt:attr>
-    </path>
+    <path android:pathData="M44,33 L44,79 L55.5,68.65 L63.78,85.9 L70.68,82.68 L62.86,66.12 L77.58,66.12 Z" android:fillColor="#FF38BDF8" android:strokeColor="#FF0284C7" android:strokeWidth="2" android:strokeLineJoin="round" />
 </vector>

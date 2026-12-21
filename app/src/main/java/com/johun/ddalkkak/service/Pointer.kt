@@ -7,14 +7,11 @@ import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.os.SystemClock
 import android.view.View
-import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
@@ -46,8 +43,10 @@ class PointerView(ctx: Context, private val density: Float) : FrameLayout(ctx) {
 
     private fun origin(): IntArray = IntArray(2).also(::getLocationOnScreen)
 
-    /** 이동 시간: 가까우면 짧게, 멀면 길게(0.22~0.6초) */
-    fun moveMs(tx: Float, ty: Float): Long = if (px.isNaN()) 280 else (220 + hypot(tx - px, ty - py) / density * 0.9f).toLong().coerceIn(220, 600)
+    /** 이동 시간: 가까우면 짧게, 멀면 길게(0.15~0.4초, 사용자 12-22: 1.5배 빠르게) */
+    fun moveMs(tx: Float, ty: Float): Long = if (px.isNaN()) 190 else (150 + hypot(tx - px, ty - py) / density * 0.6f).toLong().coerceIn(150, 400)
+    /** 부드러운 가감속(머티리얼 표준 곡선: 빨리 출발해 천천히 내려앉음) */
+    private val ease = android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f)
 
     /** (tx,ty)로 직선 이동. 가속·감속(처음 천천히 → 빨라짐 → 도착 때 느려짐). 끝나면 onEnd */
     fun moveTo(tx: Float, ty: Float, ms: Long = moveMs(tx, ty), linear: Boolean = false, onEnd: () -> Unit = {}) {
@@ -59,7 +58,7 @@ class PointerView(ctx: Context, private val density: Float) : FrameLayout(ctx) {
         img.animate().cancel()
         img.animate().alpha(1f) // 처음엔 움직이며 나타난다(따로 띄우면 바로 아래 cancel 에 지워져 안 보이던 것)
             .translationX(tx - o[0] - margin).translationY(ty - o[1] - margin)
-            .setDuration(ms).setInterpolator(if (linear) LinearInterpolator() else AccelerateDecelerateInterpolator())
+            .setDuration(ms).setInterpolator(if (linear) LinearInterpolator() else ease)
             .setListener(object : AnimatorListenerAdapter() {
                 private var cancelled = false
                 override fun onAnimationCancel(a: Animator) { cancelled = true }
@@ -85,7 +84,7 @@ class PointerView(ctx: Context, private val density: Float) : FrameLayout(ctx) {
 
     companion object {
         /**
-         * 커서 한 장: 단색 하늘빛 몸통 + 테두리만 입체(왼쪽 위 밝게 → 오른쪽 아래 짙게) + 옅은 그림자.
+         * 커서 한 장: 단색 하늘빛 몸통 + 얇은 짙은 윤곽 + 오른쪽 아래로 옅은 그림자.
          * 화살표 끝은 그림의 (margin, margin).
          */
         fun cursorBitmap(d: Float): Bitmap {
@@ -98,17 +97,13 @@ class PointerView(ctx: Context, private val density: Float) : FrameLayout(ctx) {
                 lineTo(11.6f, 21.6f); lineTo(8.2f, 14.4f); lineTo(14.6f, 14.4f); close()
             }
             c.translate(m, m); c.scale(d, d)
-            // 옅은 그림자(화면에서 살짝 뜬 느낌)
-            c.save(); c.translate(0.8f, 1.4f)
-            c.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#40000000"); maskFilter = BlurMaskFilter(1.6f, BlurMaskFilter.Blur.NORMAL) })
+            // 오른쪽 아래로만 살짝 그림자(사용자 12-22: 흰 하이라이트 없이 그림자만)
+            c.save(); c.translate(1.2f, 1.6f)
+            c.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#47000000"); maskFilter = BlurMaskFilter(1.4f, BlurMaskFilter.Blur.NORMAL) })
             c.restore()
-            // 몸통: 단색(음영 없음)
+            // 몸통: 단색 + 같은 계열의 얇은 짙은 윤곽(밝은 화면에서도 모양이 보이게)
             c.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Brand.AZURE })
-            // 테두리만 입체: 빛 받는 왼쪽 위는 밝게, 오른쪽 아래는 짙게(사용자 12-22)
-            c.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 1.4f; strokeJoin = Paint.Join.ROUND
-                shader = LinearGradient(0f, 0f, 12f, 21f, intArrayOf(Color.parseColor("#E0F2FE"), Color.parseColor("#7DD3FC"), Color.parseColor("#075985")), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
-            })
+            c.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 0.9f; strokeJoin = Paint.Join.ROUND; color = Color.parseColor("#0284C7") })
             return bmp
         }
     }
