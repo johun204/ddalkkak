@@ -59,9 +59,7 @@ class Overlay(private val ctx: Context) {
     private var subtitle: TextView? = null
     private var watcher: View? = null
     private var prompt: View? = null
-    private var labels: LabelsView? = null
     private var glow: EdgeFrameView? = null
-    private val hideLabels = Runnable { hideMarkLabels() }
 
     private fun lp(w: Int, h: Int, flags: Int, gravity: Int = Gravity.TOP or Gravity.START) =
         LP(w, h, LP.TYPE_ACCESSIBILITY_OVERLAY, flags or LP.FLAG_LAYOUT_IN_SCREEN or LP.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT).apply {
@@ -187,7 +185,7 @@ class Overlay(private val ctx: Context) {
     /** 스크린샷 직전에 잠깐 감춘다(요소 목록·화면에 오버레이가 섞이지 않게). */
     fun setCaptureHidden(hidden: Boolean) = ui {
         // 번호 표시층도 감춘다 → 화면 에이전트 스크린샷에는 사용자용 번호가 들어가지 않는다
-        listOf(border, marks, banner, subtitle, prompt, labels).forEach { it?.alpha = if (hidden) 0f else 1f }
+        listOf(border, marks, banner, subtitle, prompt).forEach { it?.alpha = if (hidden) 0f else 1f }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -268,39 +266,7 @@ class Overlay(private val ctx: Context) {
 
     fun dismissPrompt() = ui { prompt?.let { runCatching { wm.removeView(it) } }; prompt = null }
 
-    /** "번호 보여줘": 요소 번호를 띄운다(터치 통과). ms 뒤 자동으로 사라진다. */
-    fun showMarkLabels(items: List<Pair<Int, Box>>, ms: Long) = ui {
-        if (labels == null) {
-            labels = LabelsView(ctx)
-            wm.addView(labels, lp(LP.MATCH_PARENT, LP.MATCH_PARENT, passThrough))
-        }
-        labels!!.items = items
-        labels!!.invalidate()
-        main.removeCallbacks(hideLabels)
-        main.postDelayed(hideLabels, ms)
-    }
-
-    fun hideMarkLabels() = ui { labels?.let { runCatching { wm.removeView(it) } }; labels = null }
-
-    fun destroy() { hideOperating(); subtitle(null); dismissPrompt(); hideMarkLabels() }
-
-    /** 사용자에게 보여 주는 번호표 */
-    private class LabelsView(ctx: Context) : View(ctx) {
-        var items: List<Pair<Int, Box>> = emptyList()
-        private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E6FFB300") }
-        private val line = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 3f; color = Color.parseColor("#CCFFB300") }
-        private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 34f; isFakeBoldText = true }
-        override fun onDraw(c: Canvas) {
-            val loc = IntArray(2).also(::getLocationOnScreen) // 화면 좌표 → 이 창 좌표
-            for ((n, b) in items) {
-                val l = (b.l - loc[0]).toFloat(); val t = (b.t - loc[1]).toFloat()
-                c.drawRect(l, t, (b.r - loc[0]).toFloat(), (b.b - loc[1]).toFloat(), line)
-                val w = txt.measureText("$n") + 16
-                c.drawRoundRect(RectF(l, t, l + w, t + 42), 10f, 10f, bg)
-                c.drawText("$n", l + 8, t + 33, txt)
-            }
-        }
-    }
+    fun destroy() { hideOperating(); subtitle(null); dismissPrompt() }
 
     /** 분석 영역, 탭 위치(잠깐), 누르기 전 가리키기(원 + 남은 시간 호). */
     private class MarksView(ctx: Context) : View(ctx) {

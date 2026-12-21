@@ -63,64 +63,14 @@ class RulesTest {
     }
 
     @Test fun quickCommands() {
+        // 모델 없이 알아듣는 건 제어 말뿐: 화면을 움직이는 말은 모두 계획을 거친다
         assertEquals(Cmd.Stop, QuickCommand.parse("멈춰"))
         assertEquals(Cmd.Stop, QuickCommand.parse("그만!"))
         assertEquals(Cmd.Continue, QuickCommand.parse("계속해"))
         assertEquals(Cmd.Yes, QuickCommand.parse("보내"))
         assertEquals(Cmd.No, QuickCommand.parse("아니"))
         assertEquals(Cmd.NothingMore, QuickCommand.parse("없어"))
-        assertEquals("back", (QuickCommand.parse("뒤로 가줘") as Cmd.Do).action.type)
-        assertEquals("home", (QuickCommand.parse("홈") as Cmd.Do).action.type)
-        assertEquals("down", (QuickCommand.parse("스크롤") as Cmd.Do).action.direction)
-        assertEquals("up", (QuickCommand.parse("위로 스크롤해줘") as Cmd.Do).action.direction)
-        val open = (QuickCommand.parse("카카오톡 열어줘") as Cmd.Do).action
-        assertEquals("open_app", open.type); assertEquals("카카오톡", open.app)
-        assertEquals("유튜브", (QuickCommand.parse("유튜브 앱 실행해") as Cmd.Do).action.app)
-        assertNull(QuickCommand.parse("'곧 도착해'라고 입력해")) // 어느 칸인지는 모델이 판단
-        // 애매하면 메인으로
-        assertNull(QuickCommand.parse("엄마한테 곧 도착한다고 카톡 보내줘"))
-        assertNull(QuickCommand.parse("오늘 날씨 어때?"))
-        assertNull(QuickCommand.parse("검색창에 날씨 입력"))
-    }
-
-    @Test fun quickCommandsExtended() {
-        // 끝까지 스크롤
-        listOf("맨 위", "맨 위로", "맨위로 가줘", "최상단", "끝까지 올려", "scroll to top").forEach {
-            val a = (QuickCommand.parse(it) as Cmd.Do).action
-            assertEquals(it, "up", a.direction); assertEquals(it, "end", a.amount)
-        }
-        listOf("맨 아래", "맨 아래로", "끝까지 내려", "최하단", "Scroll to bottom").forEach {
-            val a = (QuickCommand.parse(it) as Cmd.Do).action
-            assertEquals(it, "down", a.direction); assertEquals(it, "end", a.amount)
-        }
-        assertNull((QuickCommand.parse("스크롤") as Cmd.Do).action.amount) // 보통 스크롤은 그대로
-        // "조금 더": 직전 즉시 스크롤 15초 안에만, 같은 방향으로 조금
-        val last = QuickCommand.LastScroll("up", 100_000)
-        listOf("조금 더", "조금만 더", "살짝 더", "더 내려", "a little more", "A bit more").forEach {
-            val a = (QuickCommand.parse(it, last, 100_000 + 15_000) as Cmd.Do).action
-            assertEquals(it, "up", a.direction); assertEquals(it, "small", a.amount)
-        }
-        assertNull(QuickCommand.parse("조금 더", last, 100_000 + 15_001)) // 만료 → 메인으로
-        assertNull(QuickCommand.parse("조금 더")) // 기록 없음 → 메인으로
-        assertNull(QuickCommand.parse("조금 더", last, 99_000)) // 시계가 거꾸로면 받지 않음
-        // 번호 숨기기·영어 즉시 명령
-        listOf("번호 숨겨", "번호 꺼", "숫자 지워", "hide numbers", "Hide numbers.").forEach { assertEquals(it, Cmd.HideMarks, QuickCommand.parse(it)) }
-        listOf("show numbers", "Show Numbers", "번호 보여줘").forEach { assertEquals(it, Cmd.ShowMarks, QuickCommand.parse(it)) }
-        assertEquals(Cmd.TapMark(2, false), QuickCommand.parse("click 2"))
-        assertEquals(Cmd.TapMark(12, false), QuickCommand.parse("tap 12"))
-        assertEquals(Cmd.TapMark(3, true), QuickCommand.parse("long press 3"))
-        assertEquals("down", (QuickCommand.parse("scroll down") as Cmd.Do).action.direction)
-        assertEquals("up", (QuickCommand.parse("Scroll up") as Cmd.Do).action.direction)
-        assertEquals("recents", (QuickCommand.parse("recent apps") as Cmd.Do).action.type)
-        assertEquals("back", (QuickCommand.parse("go back") as Cmd.Do).action.type)
-        val open = (QuickCommand.parse("open YouTube") as Cmd.Do).action
-        assertEquals("open_app", open.type); assertEquals("youtube", open.app)
-        assertEquals("kakao talk", (QuickCommand.parse("launch kakao talk app") as Cmd.Do).action.app)
-        // 애매한 문장은 그대로 메인으로
-        assertNull(QuickCommand.parse("검색창에 날씨 입력"))
-        assertNull(QuickCommand.parse("open the door and tell me what you see"))
-        assertNull(QuickCommand.parse("맨 위에 있는 글 읽어줘"))
-        assertNull(QuickCommand.parse("더 좋은 방법 없어?"))
+        listOf("뒤로 가줘", "홈", "스크롤", "카카오톡 열어줘", "위로 스와이프", "오늘 날씨 어때?").forEach { assertNull(it, QuickCommand.parse(it)) }
     }
 
     @Test fun appAliases() {

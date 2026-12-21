@@ -231,7 +231,15 @@ class FstAccessibilityService : AccessibilityService() {
 
     /** 앱 이름으로 실행할 앱 찾기. (패키지, 이름) */
     fun resolveApp(name: String): Pair<String, String>? = AppResolver.resolve(this, name)
-    fun goalApp(goal: String) = AppResolver.goalApp(AppResolver.installed(this), goal)
+
+    /** 설정 바로가기(Plan.SETTINGS 키) — 설정 안을 헤매지 않고 그 화면부터 */
+    fun openSetting(key: String): Boolean {
+        overlay.markOwnAction(2500)
+        val action = com.johun.ddalkkak.agent.Plan.SETTINGS[key]?.first ?: return false
+        return runCatching { startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); true }
+            .recoverCatching { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }
+            .getOrDefault(false)
+    }
 
     /** fresh 면 지난번 보던 화면이 아니라 앱 첫 화면부터(설정이 '무선 디버깅' 화면에서 열려 헤매던 것, 실기기 12-20) */
     fun launch(pkg: String, fresh: Boolean = false): Boolean {

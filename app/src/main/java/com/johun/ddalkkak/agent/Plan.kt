@@ -1,0 +1,119 @@
+package com.johun.ddalkkak.agent
+
+import android.provider.Settings
+
+/**
+ * 행동 설계: 말을 들으면 바로 누르지 않고, 먼저 모델이 짧은 계획(목표·시작 위치·단계·끝 조건·위험)을 쓴다.
+ * 계획 단계에선 화면 요소 목록을 주지 않는다 — 지금 화면에 끌려가 엉뚱한 걸 고르지 않게("와이파이 설정"에 브라우저를 고르던 것, 12-21).
+ * 실행은 이 계획을 들고 화면마다 한다. 출력이 짧을수록 빠르므로(폰 모델은 답 글자 하나가 비쌈) 틀은 짧게 고정.
+ */
+data class Plan(
+    val goal: String,
+    val start: Start,
+    val steps: List<String>,
+    val end: String,
+    val risk: String = "없음",
+    /** 화면 조작 없이 바로 답할 말(질문·대화). 있으면 실행하지 않는다 */
+    val answer: String? = null,
+) {
+    sealed interface Start {
+        /** 지금 화면에서 이어서 */
+        data object Here : Start
+        data object Home : Start
+        data class App(val name: String) : Start
+        data class Setting(val key: String) : Start
+    }
+
+    /** 사람에게 보여 줄 한 줄 */
+    fun summary() = "$goal · ${steps.size}단계"
+
+    /** 실행 모델에게 줄 글 */
+    fun text() = buildString {
+        appendLine("목표: $goal")
+        steps.forEachIndexed { i, s -> appendLine("${i + 1}) $s") }
+        append("끝: $end")
+    }
+
+    companion object {
+        /** 설정 바로가기: 모델이 고르는 도구(키 → Android 설정 화면). 설정 안을 헤매지 않고 그 화면부터 연다 */
+        val SETTINGS = linkedMapOf(
+            "wifi" to (Settings.ACTION_WIFI_SETTINGS to "Wi-Fi"),
+            "bluetooth" to (Settings.ACTION_BLUETOOTH_SETTINGS to "블루투스"),
+            "display" to (Settings.ACTION_DISPLAY_SETTINGS to "디스플레이·밝기·글자 크기"),
+            "sound" to (Settings.ACTION_SOUND_SETTINGS to "소리·진동·벨소리"),
+            "battery" to (Intent_BATTERY to "배터리"),
+            "location" to (Settings.ACTION_LOCATION_SOURCE_SETTINGS to "위치"),
+            "apps" to (Settings.ACTION_APPLICATION_SETTINGS to "애플리케이션"),
+            "storage" to (Settings.ACTION_INTERNAL_STORAGE_SETTINGS to "저장공간"),
+            "about" to (Settings.ACTION_DEVICE_INFO_SETTINGS to "휴대전화 정보·모델명"),
+            "accessibility" to (Settings.ACTION_ACCESSIBILITY_SETTINGS to "접근성"),
+            "date" to (Settings.ACTION_DATE_SETTINGS to "날짜·시간"),
+            "language" to (Settings.ACTION_LOCALE_SETTINGS to "언어"),
+            "security" to (Settings.ACTION_SECURITY_SETTINGS to "보안"),
+            "nfc" to (Settings.ACTION_NFC_SETTINGS to "NFC"),
+            "data" to (Settings.ACTION_DATA_USAGE_SETTINGS to "데이터 사용"),
+            "airplane" to (Settings.ACTION_AIRPLANE_MODE_SETTINGS to "비행기 탑승 모드"),
+            "settings" to (Settings.ACTION_SETTINGS to "설정 첫 화면"),
+        )
+        private const val Intent_BATTERY = "android.intent.action.POWER_USAGE_SUMMARY"
+
+        val SYSTEM = """
+너는 폰 화면을 대신 조작하는 조수의 '계획' 담당이다. 사용자의 말을 이해하고, 화면을 누르기 전에 할 일을 설계한다.
+아래 틀 그대로, 설명 없이 짧게 쓴다(각 줄 한 줄):
+목표 말한 일을 한 문장으로
+시작 어디서 시작할지: 지금 | 홈 | 앱:앱이름 | 설정:키
+단계 할 일을 순서대로, ' > ' 로 구분(1~5개)
+끝 다 됐을 때 화면이 어떤 상태인지
+위험 없음 | 보내기 | 결제 | 삭제
+화면 조작이 필요 없는 질문·대화면 대신 한 줄만: 답 짧은 답
+규칙: 시킨 것만 한다(앱을 열라면 여는 것으로 끝). 지금 화면과 상관없는 일이면 '지금'을 고르지 않는다. 설정 화면이 목적지면 시작에 설정:키를 쓴다.
+예시 1
+[말] 블루투스 켜 줘
+목표 블루투스 켜기
+시작 설정:bluetooth
+단계 블루투스 스위치 켜기
+끝 블루투스 스위치가 켜져 있음
+위험 없음
+예시 2
+[말] 유튜브에서 강아지 영상 찾아 줘
+목표 유튜브에서 강아지 영상 검색
+시작 앱:유튜브
+단계 검색 누르기 > 강아지 입력하고 엔터
+끝 강아지 검색 결과가 보임
+위험 없음
+예시 3
+[말] 고마워
+답 천만에요
+설정 키: ${SETTINGS.entries.joinToString(", ") { "${it.key}=${it.value.second}" }}
+""".trim()
+
+        fun user(said: String, where: String) = "[말] $said\n[지금 화면] $where"
+
+        /** 모델이 쓴 계획 읽기. 틀을 못 지켰으면 null(그때는 말 그대로를 목표로 지금 화면에서 시작) */
+        fun parse(raw: String, said: String): Plan? {
+            val kv = raw.lines().map { it.trim().trimStart('-', '*', ' ').replace("**", "") }.filter { it.isNotEmpty() }.mapNotNull { l ->
+                val k = l.substringBefore(' ').trimEnd(':', '：')
+                if (k in KEYS) k to l.substringAfter(' ', "").trim().trimStart(':', '：').trim() else null
+            }.toMap()
+            kv["답"]?.takeIf { it.isNotBlank() }?.let { return Plan(said, Start.Here, emptyList(), "", answer = it) }
+            val steps = kv["단계"]?.split('>', '→')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+            if (kv["목표"].isNullOrBlank() || steps.isEmpty()) return null
+            return Plan(kv.getValue("목표"), start(kv["시작"].orEmpty()), steps.take(6), kv["끝"].orEmpty().ifBlank { kv.getValue("목표") }, kv["위험"].orEmpty().ifBlank { "없음" })
+        }
+
+        private val KEYS = setOf("목표", "시작", "단계", "끝", "위험", "답")
+
+        fun start(s: String): Start {
+            val t = s.trim()
+            return when {
+                t.startsWith("설정:") || t.startsWith("설정 :") -> t.substringAfter(':').trim().lowercase().let { k -> if (k in SETTINGS) Start.Setting(k) else Start.App("설정") }
+                t.startsWith("앱:") -> t.substringAfter(':').trim().ifBlank { null }?.let { Start.App(it) } ?: Start.Here
+                t.startsWith("홈") -> Start.Home
+                else -> Start.Here
+            }
+        }
+
+        /** 모델이 틀을 못 지켰을 때: 말 그대로 지금 화면에서 */
+        fun fallback(said: String) = Plan(said, Start.Here, listOf(said), said)
+    }
+}

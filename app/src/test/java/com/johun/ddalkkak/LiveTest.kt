@@ -1,6 +1,5 @@
 package com.johun.ddalkkak
 
-import com.johun.ddalkkak.agent.LiveMatcher
 import com.johun.ddalkkak.screen.Box
 import com.johun.ddalkkak.screen.UiElement
 import org.junit.Assert.assertEquals
@@ -22,33 +21,6 @@ class LiveTest {
         el(6, "새 글 쓰기", 0, 940, 1000, 1100),
         el(7, "설정 보기", 0, 1120, 1000, 1280),
     )
-
-    @Test fun onlyExactUniqueLabelWithoutModel() {
-        // 정확히 같은 글자가 하나뿐일 때만 모델 없이 바로
-        assertEquals(2, LiveMatcher.match("로그인 눌러", screen)!!.first.mark)
-        assertEquals(2, LiveMatcher.match("로그인 버튼 눌러 줘", screen)!!.first.mark)
-        assertEquals(3, LiveMatcher.match("회원가입 클릭", screen)!!.first.mark)
-        assertEquals(6, LiveMatcher.match("새 글 쓰기 선택", screen)!!.first.mark) // 띄어쓰기 무시
-        assertEquals("long_press", LiveMatcher.match("검색 길게 눌러", screen)!!.first.type)
-        // 나머지는 모두 모델이 판단: 앞부분·부분 일치, 순서, 같은 글자 둘, 없음, 동사 아님
-        assertNull(LiveMatcher.match("고양이 영상 눌러", screen))
-        assertNull(LiveMatcher.match("두 번째 영상 눌러", screen))
-        assertNull(LiveMatcher.match("로그인 눌러", screen + el(8, "로그인", 0, 1300, 1000, 1400)))
-        assertNull(LiveMatcher.match("저장 눌러", screen))
-        assertNull(LiveMatcher.match("오늘 날씨 어때", screen))
-        assertNull(LiveMatcher.match("설정 보기 열어", screen)) // '열어'는 앱 열기 쪽
-    }
-
-    @Test fun early() {
-        // 말이 끝나기 전에 시작: 동사로 끝난 부분 인식만
-        assertTrue(LiveMatcher.completeEnough("로그인 눌러"))
-        assertTrue(LiveMatcher.completeEnough("뒤로"))
-        assertTrue(LiveMatcher.completeEnough("멈춰"))
-        assertTrue(!LiveMatcher.completeEnough("로그인"))
-        assertTrue(!LiveMatcher.completeEnough("두 번째"))
-        assertTrue(!LiveMatcher.completeEnough("네")) // 네이버… 로 이어질 수 있음
-        assertTrue(!LiveMatcher.completeEnough("카카오톡 열어")) // 앱 열기·입력은 끝까지
-    }
 
     @Test fun appTipsFile() {
         val f = listOf("src/main/assets/app_tips.json", "app/src/main/assets/app_tips.json").map { java.io.File(it) }.first { it.exists() }

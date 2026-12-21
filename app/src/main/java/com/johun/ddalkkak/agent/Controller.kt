@@ -46,6 +46,8 @@ class Turn(val goal: String, val startedAt: Long) {
     @Volatile var lastTitle = ""
     var modelCalls = 0
     var firstActionMs: Long? = null
+    /** 행동 설계(말을 이해한 계획). 실행·끝 확인은 이것을 기준으로 */
+    var plan: Plan = Plan.fallback(goal)
 }
 
 data class Result(val status: String, val text: String, val steps: Int = 0, val modelCalls: Int = 0)
@@ -90,12 +92,6 @@ class Controller(private val app: App) {
     @Volatile private var pending: CompletableDeferred<Answer>? = null
     private var speakJob: Job? = null
     private val listenLock = Mutex()
-    /** "번호 보여줘"로 띄운 화면과 만료 시각(20초) */
-    @Volatile private var shownMarks: Pair<ScreenState, Long>? = null
-    /** 마지막 즉시 스크롤(15초 안의 "조금 더"용) */
-    @Volatile private var lastScroll: QuickCommand.LastScroll? = null
-    /** 바로 전 동작("다시"용)과 그때 대상 글자 */
-    @Volatile private var lastAct: Pair<Action, String?>? = null
     @Volatile private var prefetched: Pair<ScreenState, Long>? = null
 
     private val svc get() = FstAccessibilityService.instance
@@ -122,7 +118,7 @@ class Controller(private val app: App) {
                 val busy = pending != null || turn != null
                 val left = if (busy) 7000 else idleUntil - System.currentTimeMillis()
                 if (left < 500) break
-                val h = listenOnce(left.coerceAtMost(7000), early = if (!busy) LiveMatcher::completeEnough else null)
+                val h = listenOnce(left.coerceAtMost(7000))
                 if (!live) break
                 val t = h?.text?.trim().orEmpty()
                 if (t.isNotEmpty()) handle(t, h!!.sttMs)
@@ -138,23 +134,17 @@ class Controller(private val app: App) {
         else startLive(stopTask = false)
     }
 
-    /**
-     * 한 번 듣기. early 가 있으면 부분 인식 글자가 바로 실행할 만한 말이 되고 0.3초 더 이어지지 않으면 끝까지 기다리지 않는다
-     * (말을 다 끝내기 전에 시작). 말이 시작되면 화면을 미리 읽어 둔다.
-     */
-    private suspend fun listenOnce(silenceMs: Long, early: ((String) -> Boolean)? = null): Voice.Heard? = listenLock.withLock {
+    /** 한 번 듣기(말이 끝날 때까지). 말이 시작되면 화면을 미리 읽어 둔다. */
+    private suspend fun listenOnce(silenceMs: Long): Voice.Heard? = listenLock.withLock {
         svc?.overlay?.listening(true)
         listening.value = true
-        var accept: Job? = null
         var first = true
         try {
             voice.listen(silenceMs, biasStrings()) { part ->
                 svc?.overlay?.subtitle(part)
                 if (first) { first = false; scope.launch { svc?.let { prefetched = it.readScreen(withShot = false) to System.currentTimeMillis() } } }
-                accept?.cancel()
-                if (early != null && early(part)) accept = scope.launch { delay(300); voice.acceptPartial(part) }
             }.also { svc?.overlay?.subtitle(it.text) }
-        } finally { accept?.cancel(); svc?.overlay?.listening(false); listening.value = false }
+        } finally { svc?.overlay?.listening(false); listening.value = false }
     }
 
     /** 설치된 앱 이름(인식 힌트용, 한 번만 읽음) */
@@ -190,75 +180,34 @@ class Controller(private val app: App) {
         return Result(status, e.result, e.steps.size)
     }
 
+    /**
+     * 말 하나 처리. 바로 누르지 않는다: 멈춤·질문 답 같은 제어 말이 아니면 언제나 계획(행동 설계) → 실행(runGoal).
+     * 사용자 12-21: "명령 즉시 실행보다 무조건 행동을 설계하고 실행, 딜레이는 감수".
+     */
     private suspend fun handle(t: String, sttMs: Long) {
         if (t.isEmpty()) return
         val start = System.currentTimeMillis() - sttMs
         pending?.let { p -> answer(p, t); return }
-        val cmd = QuickCommand.parse(t, lastScroll, System.currentTimeMillis())
+        val cmd = QuickCommand.parse(t)
         turn?.let { running ->
             if (cmd == QuickCommand.Cmd.Stop) stopNow() else { running.mailbox += t; say("반영할게요", quiet = true) }
             return
         }
-        lastScroll = null
         when (cmd) {
             QuickCommand.Cmd.Stop, QuickCommand.Cmd.NothingMore -> { if (live) endVoice(); return }
             QuickCommand.Cmd.Yes, QuickCommand.Cmd.No, QuickCommand.Cmd.Continue -> return
-            else -> {}
+            null -> {}
         }
         val s = svc ?: return say("접근성 서비스가 꺼져 있어요")
         s.overlay.banner("“$t”")
         if (!unlockIfNeeded(s)) return
         val screen = freshScreen(s)
-        // 모델 없이 바로 할 수 있는 말
-        val quick: Pair<Action, UiElement?>? = when {
-            cmd == QuickCommand.Cmd.ShowMarks -> { showMarks(s); return }
-            cmd == QuickCommand.Cmd.HideMarks -> { s.overlay.hideMarkLabels(); shownMarks = null; return }
-            cmd is QuickCommand.Cmd.TapMark -> {
-                val (shown, until) = shownMarks?.takeIf { System.currentTimeMillis() < it.second } ?: return say("먼저 '번호 보여줘'라고 말해 주세요")
-                val el = shown.element(cmd.mark) ?: return say("${cmd.mark}번이 없어요")
-                s.overlay.hideMarkLabels(); shownMarks = null
-                return quickAct(t, start, Action(if (cmd.long) "long_press" else "tap", mark = cmd.mark), shown, el)
-            }
-            REPEAT.matches(t.trimEnd('.', '!')) -> {
-                val (a, label) = lastAct ?: return say("다시 할 동작이 없어요")
-                val el = label?.let { l -> screen.elements.firstOrNull { it.label == l && !it.covered } }
-                if (a.mark != null && el == null) return say("아까 누른 '${label.orEmpty().take(15)}'이 지금 화면에 없어요")
-                (if (el != null) a.copy(mark = el.mark) else a) to el
-            }
-            // 화면에 정확히 같은 글자가 하나뿐이면 바로, 아니면 짧은 명령(홈·뒤로·스크롤·앱 열기), 그 밖에는 모델
-            else -> LiveMatcher.match(t, screen.elements)
-                // 앱 열기는 그 이름의 앱이 실제로 있을 때만("크롬에서 naver.com 열기" 같은 말은 모델로)
-                ?: (cmd as? QuickCommand.Cmd.Do)?.action?.takeIf { it.type != "open_app" || s.resolveApp(it.app.orEmpty()) != null }?.let { it to screen.element(it.mark) }
-        }
-        if (quick != null) return quickAct(t, start, quick.first, screen, quick.second)
         turnJob = scope.launch {
             val r = runGoal(t, start, screen)
             if (r.status != "완료" || r.text.isNotBlank()) say(if (r.status == "완료") r.text.take(80) else "${r.status}: ${r.text.take(60)}")
         }
     }
 
-    private suspend fun quickAct(said: String, start: Long, a: Action, screen: ScreenState, el: UiElement?) {
-        val s = svc ?: return
-        var err = act(s, a, screen, el, null)
-        if (err == Executor.STALE) { // 읽은 사이 화면이 바뀜 → 다시 읽어 한 번 더 찾기
-            val now = s.readScreen(withShot = false)
-            err = LiveMatcher.match(said, now.elements)?.let { (a2, el2) -> act(s, a2, now, el2, null) } ?: err
-        }
-        if (err == null) {
-            lastAct = a to el?.label
-            if (a.type == "scroll") lastScroll = QuickCommand.LastScroll(a.direction ?: "down", System.currentTimeMillis())
-        } else say(err)
-        val ms = System.currentTimeMillis() - start
-        app.store.add(Entry(said = said, result = err ?: "했어요", steps = listOf(a.describe() + (el?.label?.takeIf { it.isNotBlank() }?.let { " '${it.take(20)}'" } ?: "")), ms = ms))
-        Log.i("FST_LIVE", "'$said' 모델 없이 ${ms}ms · ${a.describe()} · ${err ?: "성공"}")
-    }
-
-    // ---------------- 목표 하나(모델 줄 명령 반복) ----------------
-
-    /**
-     * 말 하나를 끝까지: 매 단계 화면을 읽고 모델이 줄 명령(1~3줄)을 쓰면 줄이 끝나는 대로 실행.
-     * done 이면 끝, 아니면 바뀐 화면으로 다시. 한도(25단계)는 계획이 아니라 안전장치 — 다 쓰면 더 할지 묻는다.
-     */
     suspend fun runGoal(goal: String, start: Long = System.currentTimeMillis(), firstScreen: ScreenState? = null): Result {
         if (turn != null) return Result("막힘", "이미 다른 일을 하고 있어요")
         val s0 = svc ?: return Result("막힘", "접근성 서비스가 꺼져 있어요")
@@ -317,22 +266,37 @@ class Controller(private val app: App) {
             val appName = appName(screen.pkg)
             progress(t, "")
 
-            // 첫 단계: 말이 앱 이름으로 시작하고 지금 그 앱이 아니면 모델 없이 그 앱부터 연다
-            if (t.step == 1) s.goalApp(t.goal)?.takeIf { it.pkg != screen.pkg }?.let { opener ->
-                val a = Action("open_app", app = opener.label, amount = "fresh") // "설정에서 X" 는 설정 첫 화면부터
-                act(s, a, screen, null, t)?.let { return Result("막힘", it) }
-                t.history += "${t.step}. ${a.describe()} → 앱 열림"; steps += a.describe()
-                s.settle(maxMs = 3000)
-                val opened = s.readScreen(withShot = false)
-                cached = opened
-                if (finished(t, opened)) return Result("완료", "'${opener.label}' 을(를) 열었어요")
-                continue
+            // 첫 단계: 행동 설계(계획) → 계획의 시작 위치로 이동. 화면 요소 목록 없이 말만 보고 설계한다
+            if (t.step == 1) {
+                progress(t, "계획 세우는 중")
+                t.plan = makePlan(t, screen, appName)
+                steps += "계획: ${t.plan.summary()}"
+                Log.i("FST_LIVE", "계획 '${t.goal}': ${t.plan.text().replace('\n', '⏎')} · 시작 ${t.plan.start}")
+                t.plan.answer?.let { return Result("완료", it) }
+                val a = when (val st = t.plan.start) {
+                    Plan.Start.Here -> null
+                    Plan.Start.Home -> Action("home")
+                    is Plan.Start.App -> Action("open_app", app = st.name, amount = "fresh")
+                    is Plan.Start.Setting -> Action("open_setting", app = st.key)
+                }
+                if (a != null) {
+                    val err = act(s, a, screen, null, t)
+                    t.history += "${t.step}. ${a.describe()} → ${err ?: "열림"}"; steps += a.describe() + (err?.let { " → $it" } ?: "")
+                    s.settle(maxMs = 3000)
+                    // 새 화면이 다 뜰 때까지(앱·제목이 바뀌고 요소가 보일 때까지, 최대 3초) — 덜 뜬 화면('?')으로 끝 확인하던 것
+                    var now = s.readScreen(withShot = false)
+                    repeat(15) { if (now.pkg != null && now.elements.isNotEmpty() && !(now.pkg == screen.pkg && now.title == screen.title)) return@repeat; delay(200); now = s.readScreen(withShot = false) }
+                    // 시작 위치로 간 것만으로 끝났을 수 있다("와이파이 설정 열어 줘", "유튜브 켜 줘") → 바로 끝 확인
+                    cached = now
+                    if (err == null && finished(t, now)) return Result("완료", "끝났어요 (${Judge.whereText(appName(now.pkg), now.title, now.elements.map { it.label })})")
+                    continue
+                }
             }
 
             // 모델 한 번: 줄이 끝나는 대로 실행
             val shot = screen.shot
             val req = EngineRequest(Lines.SYSTEM,
-                Lines.user(t.goal, t.history, t.amendments, Judge.whereText(appName, screen.title, screen.elements.map { it.label }),
+                Lines.user(t.goal, t.plan.text(), t.history, t.amendments, Judge.whereText(appName, screen.title, screen.elements.map { it.label }),
                     AppTips.of(app, screen.pkg), Judge.goalHint(t.goal, appName, screen.elements), Elements.compact(screen.elements, screen.w, screen.h)),
                 shot?.let { SetOfMark.draw(it, screen.elements, screen.pip) })
             val done = mutableListOf<Action>()
@@ -364,7 +328,7 @@ class Controller(private val app: App) {
                             if (el == null) err = CANCELLED else {
                                 val a = Action("tap", mark = el.mark, confirm = "none")
                                 err = act(s, a, screen, el, t)
-                                if (err == null) { done += a; lastEl = el; lastAct = a to el.label }
+                                if (err == null) { done += a; lastEl = el }
                                 steps += a.describe() + " '${el.label.take(20)}' (고름)"
                             }
                         }
@@ -375,13 +339,13 @@ class Controller(private val app: App) {
                             // 번호는 처음 읽은 화면 기준(바뀌었으면 실행기가 거부), 번호 없는 동작은 지금 화면으로
                             val known = if (done.isEmpty() || a.mark != null) screen else s.readScreen(withShot = false)
                             var el = known.element(a.mark)
-                            // "X 눌러" 인데 모델이 X 와 다른 글자를 누르려 하면 짐작으로 누르지 않고 후보를 보여 묻는다
-                            if (a.type == "tap" && el != null && (Judge.unsureTap(t.goal, el.label) || Judge.unsureSwitch(t.goal, el))) {
+                            // 켜고 끄는 스위치를 말에 이름이 없는데 누르려 하면 묻는다(안전장치)
+                            if (a.type == "tap" && el != null && Judge.unsureSwitch(t.goal, el)) {
                                 el = pickNumbered(s, known, listOf(el)) ?: run { err = CANCELLED; null }
                                 if (el == null) return@onLine
                             }
                             err = act(s, if (el != null) a.copy(mark = el.mark) else a, known, el, t)
-                            if (err == null) { done += a; lastEl = el; lastAct = a to el?.label }
+                            if (err == null) { done += a; lastEl = el }
                             steps += a.describe() + (el?.label?.takeIf { it.isNotBlank() }?.let { " '${it.take(20)}'" } ?: "") + (err?.let { " → $it" } ?: "")
                         }
                     }
@@ -514,6 +478,16 @@ class Controller(private val app: App) {
         } finally { s.overlay.numbered(emptyList()) }
     }
 
+    /** 행동 설계: 말과 지금 앱만 보고 짧은 계획을 받는다. 틀을 못 지키면 말 그대로 지금 화면에서(fallback) */
+    private suspend fun makePlan(t: Turn, screen: ScreenState, appName: String): Plan {
+        val raw = runCatching {
+            ensureVisibleForGemini()
+            t.modelCalls++
+            engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal, Judge.whereText(appName, screen.title, screen.elements.map { it.label })), maxOutputTokens = 120, timeoutMs = 12_000))
+        }.getOrNull().orEmpty()
+        return Plan.parse(raw, t.goal) ?: Plan.fallback(t.goal).also { Log.i("FST_LIVE", "계획 틀 못 지킴: ${raw.replace('\n', '⏎').take(120)}") }
+    }
+
     /**
      * 끝 확인: 말한 일이 지금 화면에서 다 이뤄졌는지 모델에게 '예/아니오'로 묻는다(짧은 답이라 빠름).
      * "인스타 켜봐"에 앱을 연 뒤 팔로잉·게시물을 누르며 헤매던 것처럼 모델이 done 을 빼먹을 때를 막는다. 모르면 '아니오'로.
@@ -522,10 +496,10 @@ class Controller(private val app: App) {
         val raw = runCatching {
             ensureVisibleForGemini()
             t.modelCalls++
-            engine.call(EngineRequest(Lines.VERIFY, Lines.verifyUser(t.goal, t.history, Judge.whereText(appName(now.pkg), now.title, now.elements.map { it.label }),
-                Elements.compact(now.elements, now.w, now.h)), maxOutputTokens = 4, timeoutMs = 6000))
+            engine.call(EngineRequest(Lines.VERIFY, Lines.verifyUser(t.goal, t.plan.end, t.history, Judge.whereText(appName(now.pkg), now.title, now.elements.map { it.label }),
+                now.elements.filter { !it.covered }.map { it.label }), maxOutputTokens = 4, timeoutMs = 6000))
         }.getOrNull().orEmpty()
-        Log.i("FST_LIVE", "끝 확인 '${t.goal}': ${raw.trim().take(20)}")
+        Log.i("FST_LIVE", "끝 확인 '${t.goal}' (${Judge.whereText(appName(now.pkg), now.title, now.elements.map { it.label })}): ${raw.trim().take(20)}")
         return Lines.verdict(raw) == true
     }
 
@@ -533,15 +507,6 @@ class Controller(private val app: App) {
     private fun point(s: FstAccessibilityService, el: UiElement, note: String) {
         s.overlay.pointing(el.box.cx, el.box.cy, 3000)
         s.overlay.subtitle(note.take(60))
-    }
-
-    /** "번호 보여줘": 화면 요소 번호를 20초 동안 띄운다. */
-    private suspend fun showMarks(s: FstAccessibilityService) {
-        val screen = s.readScreen(withShot = false)
-        val items = screen.elements.filter { !it.covered }.map { it.mark to it.box }
-        if (items.isEmpty()) return say("누를 수 있는 요소를 찾지 못했어요")
-        shownMarks = screen to System.currentTimeMillis() + MARKS_MS
-        s.overlay.showMarkLabels(items, MARKS_MS)
     }
 
     /** 잠금 화면에서 불렀으면: '잠겨 있어도 작업'이 켜져 있으면 풀고, 아니면 부탁. 풀렸으면 true */
@@ -640,7 +605,6 @@ class Controller(private val app: App) {
     fun stopNow() {
         pending?.complete(Answer(-1, null))
         turnJob?.cancel()
-        lastScroll = null
         endVoice()
         svc?.overlay?.let { it.hideOperating(); it.dismissPrompt() }
         turn = null
@@ -680,12 +644,10 @@ class Controller(private val app: App) {
 
     companion object {
         const val MAX_STEPS = 25
-        const val MARKS_MS = 20_000L
         const val CANCELLED = "취소했어요"
         private const val DIR_BASE = 100
         private const val FIRST_LISTEN_MS = 7000L
         private const val AFTER_DONE_MS = 5000L
         private val DIRS = listOf("up", "down", "left", "right")
-        private val REPEAT = Regex("^(다시|다시 해|다시 해줘|한 ?번 더|또|또 해|again|once more)$", RegexOption.IGNORE_CASE)
     }
 }

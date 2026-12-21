@@ -5,16 +5,13 @@ import com.johun.ddalkkak.agent.Eval
 import com.johun.ddalkkak.agent.Executor
 import com.johun.ddalkkak.agent.Focus
 import com.johun.ddalkkak.agent.Judge
-import com.johun.ddalkkak.agent.LiveMatcher
 import com.johun.ddalkkak.agent.QuickCommand
-import com.johun.ddalkkak.agent.QuickCommand.Cmd
 import com.johun.ddalkkak.engine.Engine
 import com.johun.ddalkkak.engine.EngineException
 import com.johun.ddalkkak.engine.EngineRequest
 import com.johun.ddalkkak.engine.call
 import com.johun.ddalkkak.screen.Box
 import com.johun.ddalkkak.screen.UiElement
-import com.johun.ddalkkak.service.AppResolver
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -25,33 +22,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** v2.6 한 고리 구조: 홈·뒤로·스와이프, 후보 고르기, 엔진 재시도, 앱이 하는 판단 */
+/** 계획 → 실행 → 끝 확인 구조의 앱 쪽 부분: 계획 읽기, 후보 고르기, 엔진 재시도, 끝 판정, 채점 */
 class FlowTest {
     private fun el(mark: Int, label: String, l: Int, t: Int, r: Int, b: Int) =
         UiElement(mark, Box(l, t, r, b), label, "", "android.widget.Button", true, false, false, false)
 
-    private fun act(s: String) = (QuickCommand.parse(s) as? Cmd.Do)?.action
-
-    @Test fun homeAndBackInEverydayWords() {
-        // Gemini 가 잘 못 하던 말(사용자 12-19) → 모델 없이 바로
-        listOf("홈", "홈으로", "홈 화면으로 나가 줘", "홈화면으로 가줘", "바탕화면으로 가", "홈 버튼 눌러", "메인 화면으로 이동해 줘").forEach { assertEquals(it, "home", act(it)?.type) }
-        listOf("뒤로", "뒤로 가 줘", "뒤로가기 해줘", "이전 화면으로", "이전으로 돌아가", "돌아가", "나가 줘").forEach { assertEquals(it, "back", act(it)?.type) }
-        assertNull(act("홈쇼핑 열어 줘")?.takeIf { it.type == "home" })
-        assertNull(act("뒤로 가서 설정 열어 줘")?.takeIf { it.type == "back" }) // 이어지는 말은 모델로
-    }
-
     @Test fun swipeIsFingerDirection() {
-        // "위로 스와이프" = 손가락 위로 = 쇼츠·릴스 다음 영상 = 내용은 아래(예전엔 반대로 움직임, 사용자 12-19)
-        listOf("위로 스와이프", "위로 스와이프 해 줘", "쓸어 올려", "다음 영상", "다음 쇼츠", "swipe up", "next video").forEach {
-            val a = act(it); assertEquals(it, "swipe", a?.type); assertEquals(it, "up", a?.direction)
-        }
-        assertNull(act("다음")); assertNull(act("넘겨")) // 맨말은 뜻이 많아 모델로
-        listOf("아래로 스와이프", "이전 영상").forEach { assertEquals(it, "down", act(it)?.direction) }
-        assertEquals("left", act("왼쪽으로 스와이프")?.direction)
-        assertEquals("down", Executor.FINGER_TO_CONTENT["up"]) // 실행기는 손가락 위 → 아래 내용을 본다
+        // 손가락 위로 = 쇼츠·릴스 다음 영상 = 내용은 아래(예전엔 반대로 움직임, 사용자 12-19)
+        assertEquals("down", Executor.FINGER_TO_CONTENT["up"])
         assertEquals("up", Executor.FINGER_TO_CONTENT["down"])
-        // 스크롤은 그대로 내용 방향
-        assertEquals("scroll", act("위로 스크롤")?.type); assertEquals("up", act("위로 스크롤")?.direction)
     }
 
     private val grid = listOf(
@@ -103,17 +82,6 @@ class FlowTest {
         assertEquals(Judge.sig(Action("tap", mark = 3), settings[0]), Judge.sig(Action("tap", mark = 9), settings[0])) // 번호가 달라도 같은 버튼이면 같은 동작
     }
 
-    @Test fun goalApp() {
-        val apps = listOf(AppResolver.AppInfo("com.google.android.youtube", "YouTube"), AppResolver.AppInfo("com.android.vending", "Play 스토어"),
-            AppResolver.AppInfo("com.android.settings", "설정"), AppResolver.AppInfo("com.sec.android.app.myfiles", "내 파일"))
-        fun g(s: String) = AppResolver.goalApp(apps, s)?.pkg
-        assertEquals("com.google.android.youtube", g("유튜브에서 고양이 검색 결과 보기"))
-        assertEquals("com.android.vending", g("Play 스토어에서 토스 검색"))
-        assertEquals("com.android.settings", g("설정 앱에서 휴대전화 정보 열기"))
-        assertEquals("com.sec.android.app.myfiles", g("내 파일 앱에서 다운로드 폴더 열기"))
-        assertNull(g("알림창 내리기")); assertNull(g("엄마에게 전화하기"))
-    }
-
     @Test fun evalTasksAndPass() {
         val f = listOf("src/main/assets/eval_tasks.json", "app/src/main/assets/eval_tasks.json").map { File(it) }.first { it.exists() }
         val cases = Eval.cases(f.readText())
@@ -157,12 +125,6 @@ class FlowTest {
         listOf("첫 번째", "1번", "일번", "하나").forEach { assertEquals(it, 0, P.number(it, 3)) }
         assertEquals(3, P.number("네 번째", 4))
         assertNull(P.number("4번", 3)); assertNull(P.number("네", 3)); assertNull(P.number("맞아", 3)); assertNull(P.number("12시", 3))
-        // "X 눌러" 인데 다른 글자를 누르려 하면 짐작 → 묻기
-        assertTrue(Judge.unsureTap("로그인 눌러", "회원가입"))
-        assertFalse(Judge.unsureTap("로그인 눌러", "로그인"))
-        assertFalse(Judge.unsureTap("로그인 버튼 눌러 줘", "로그인하기"))
-        assertFalse(Judge.unsureTap("설정에서 블루투스 눌러", "연결")) // 여러 낱말 목표는 중간 단계가 정상
-        assertFalse(Judge.unsureTap("유튜브 열어", "검색"))
     }
 
     @Test fun voiceBias() {
@@ -184,8 +146,8 @@ class FlowTest {
         listOf("예", "네.", "Yes", "**예**", "끝났어요").forEach { assertEquals(it, true, L.verdict(it)) }
         listOf("아니오", "아니요, 더 해야 함", "No").forEach { assertEquals(it, false, L.verdict(it)) }
         assertNull(L.verdict("tap 3")); assertNull(L.verdict(""))
-        val u = L.verifyUser("인스타 켜 봐", listOf("1. 앱 열기 Instagram → 앱 열림"), "Instagram: 홈", "[1] 버튼 \"홈\"")
-        assertTrue(u.contains("[말] 인스타 켜 봐") && u.contains("[지금 화면] Instagram: 홈") && u.contains("앱 열림"))
+        val u = L.verifyUser("인스타 켜 봐", "Instagram 홈 화면이 보임", listOf("1. 앱 열기 Instagram → 앱 열림"), "Instagram: 홈", listOf("홈", "검색", "홈"))
+        assertTrue(u.contains("[말] 인스타 켜 봐") && u.contains("[지금 화면] Instagram: 홈") && u.contains("앱 열림") && u.contains("[끝 조건] Instagram 홈 화면이 보임") && u.contains("[보이는 글자] 홈, 검색") && u.trimEnd().endsWith("답하세요."))
     }
 
     @Test fun updateVersions() {
@@ -195,13 +157,6 @@ class FlowTest {
         val r = U.parse("""{"tag_name":"v3.5.0","assets":[{"name":"notes.txt","browser_download_url":"x"},{"name":"ddalkkak-v3.5.0.apk","browser_download_url":"https://e/a.apk"}]}""")
         assertEquals(com.johun.ddalkkak.Updater.Release("3.5.0", "https://e/a.apk"), r)
         assertNull(U.parse("""{"tag_name":"v1","assets":[]}"""))
-    }
-
-    @Test fun openAppWords() {
-        listOf("인스타 켜 봐", "인스타 켜봐", "유튜브 열어 줘", "카톡 실행해 봐", "설정 켜", "카카오톡 앱 열어").forEach {
-            val a = act(it); assertEquals(it, "open_app", a?.type)
-        }
-        assertEquals("인스타", act("인스타 켜 봐")?.app)
     }
 
     @Test fun linesStopWhenCancelledOrFailed() = runTest {
@@ -245,5 +200,24 @@ class FlowTest {
         listOf("http://192.168.0.5:8080/v1", "http://10.0.0.2/v1", "http://172.20.1.1/v1", "http://100.73.70.72:1234/v1", "http://localhost:11434/v1",
             "http://macmini.local/v1", "http://my-mac.tail1234.ts.net/v1", "https://api.example.com/v1", "http://[::1]:8000/v1").forEach { assertFalse(it, R.insecureHttp(it)) }
         listOf("http://api.example.com/v1", "http://8.8.8.8/v1", "http://172.32.0.1/v1", "http://100.128.0.1/v1").forEach { assertTrue(it, R.insecureHttp(it)) }
+    }
+
+    @Test fun planParse() {
+        val P = com.johun.ddalkkak.agent.Plan
+        val wifi = P.parse("목표 Wi-Fi 끄기\n시작 설정:wifi\n단계 Wi-Fi 스위치 끄기\n끝 Wi-Fi 스위치가 꺼져 있음\n위험 없음", "와이파이 꺼 줘")!!
+        assertEquals("Wi-Fi 끄기", wifi.goal); assertEquals(com.johun.ddalkkak.agent.Plan.Start.Setting("wifi"), wifi.start)
+        assertEquals(listOf("Wi-Fi 스위치 끄기"), wifi.steps); assertEquals("Wi-Fi 스위치가 꺼져 있음", wifi.end)
+        // 단계 여러 개, 앱 시작, 마크다운·콜론이 섞여도
+        val yt = P.parse("**목표:** 고양이 영상 검색\n시작: 앱:유튜브\n단계 검색 누르기 > 고양이 입력 > 엔터\n끝 검색 결과", "유튜브에서 고양이 찾아 줘")!!
+        assertEquals(com.johun.ddalkkak.agent.Plan.Start.App("유튜브"), yt.start); assertEquals(3, yt.steps.size)
+        // 화면 조작이 필요 없는 말은 답만
+        assertEquals("오후 3시예요", P.parse("답 오후 3시예요", "몇 시야")!!.answer)
+        // 틀을 못 지키면 null → 말 그대로 지금 화면에서
+        assertNull(P.parse("tap 3", "와이파이 꺼 줘")); assertNull(P.parse("목표 Wi-Fi 끄기", "x"))
+        assertEquals(com.johun.ddalkkak.agent.Plan.Start.Here, P.fallback("x").start)
+        // 모르는 설정 키는 설정 앱으로, 시작 낱말들
+        assertEquals(com.johun.ddalkkak.agent.Plan.Start.App("설정"), P.start("설정:없는키")); assertEquals(com.johun.ddalkkak.agent.Plan.Start.Home, P.start("홈")); assertEquals(com.johun.ddalkkak.agent.Plan.Start.Here, P.start("지금"))
+        // 설정 바로가기는 계획 안내문에 모두 실려 모델이 고를 수 있다
+        assertTrue(P.SETTINGS.keys.all { P.SYSTEM.contains("$it=") })
     }
 }
