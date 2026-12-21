@@ -92,6 +92,8 @@ class Controller(private val app: App) {
     private var liveJob: Job? = null
     @Volatile private var turn: Turn? = null
     private var turnJob: Job? = null
+    /** 키보드 입력 중이거나, 입력으로 시작한 작업이 끝나기 전 — 이 동안은 음성 인식을 하지 않는다(사용자 12-21) */
+    @Volatile private var typing = false
     /** 이 시각까지 말이 없으면 듣기를 끝낸다(작업·질문 중엔 무시) */
     @Volatile private var idleUntil = 0L
     @Volatile private var pending: CompletableDeferred<Answer>? = null
@@ -111,6 +113,7 @@ class Controller(private val app: App) {
         if (live) { endVoice(); return }
         live = true; liveOn.value = true
         svc?.overlay?.onStopTap = { stopNow() }
+        svc?.overlay?.onTextTap = { openTextInput() }
         svc?.overlay?.showVoiceBanner("말씀하세요 · 끝내려면 '끝'")
         scope.launch { app.prefs.server()?.let { runCatching { com.johun.ddalkkak.engine.RemoteApiEngine.listModels(it) } } }
         if (uiForeground) stepAside.tryEmit(Unit)
@@ -119,7 +122,7 @@ class Controller(private val app: App) {
         idleUntil = System.currentTimeMillis() + FIRST_LISTEN_MS
         liveJob = scope.launch {
             while (live) {
-                if (voice.speaking) { delay(150); continue }
+                if (voice.speaking || typing) { delay(150); continue }
                 val busy = pending != null || turn != null
                 val left = if (busy) 7000 else idleUntil - System.currentTimeMillis()
                 if (left < 500) break
@@ -130,6 +133,29 @@ class Controller(private val app: App) {
                 if (pending == null && turn == null && t.isNotEmpty()) idleUntil = System.currentTimeMillis() + AFTER_DONE_MS
             }
             if (live) endVoice()
+        }
+    }
+
+    /**
+     * 배너의 '입력': 듣기를 멈추고 키보드 입력창을 띄운다. 보낸 말은 말한 것과 똑같이 처리하고,
+     * 그 말로 시작한(또는 고쳐 말한) 작업이 끝날 때까지 음성 입력을 받지 않는다. 끝나면 5초만 더 듣는다.
+     */
+    fun openTextInput() {
+        val s = svc ?: return
+        typing = true
+        voice.cancelListening()
+        s.overlay.banner("입력하세요 · 입력하는 동안 음성은 꺼요")
+        s.overlay.prompt("말 대신 입력", "", listOf("보내기", "취소"), input = true) { i, v ->
+            val text = v?.trim().orEmpty()
+            if (i != 0 || text.isEmpty()) {
+                typing = false; idleUntil = System.currentTimeMillis() + AFTER_DONE_MS
+                if (turn == null && live) s.overlay.banner("말씀하세요 · 끝내려면 '끝'")
+                return@prompt
+            }
+            scope.launch {
+                try { handle(text, 0); turnJob?.join() } // 이 말로 시작한 작업이 끝날 때까지 음성 입력 안 받음
+                finally { typing = false; idleUntil = System.currentTimeMillis() + AFTER_DONE_MS }
+            }
         }
     }
 
@@ -220,6 +246,7 @@ class Controller(private val app: App) {
         val t = Turn(goal, start)
         turn = t
         s0.overlay.onStopTap = { stopNow() }
+        s0.overlay.onTextTap = { openTextInput() }
         s0.overlay.onUserTouch = { info -> t.lastTouch = info; t.userTouched = true }
         @Suppress("DEPRECATION")
         val wake = app.getSystemService(android.os.PowerManager::class.java)

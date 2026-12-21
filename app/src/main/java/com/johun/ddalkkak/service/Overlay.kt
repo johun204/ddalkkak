@@ -35,6 +35,8 @@ class Overlay(private val ctx: Context) {
     private fun dp(v: Int) = (v * density).toInt()
 
     var onStopTap: () -> Unit = {}
+    /** 배너의 '입력' 버튼: 말 대신 키보드로 입력 */
+    var onTextTap: () -> Unit = {}
     /** 사용자 터치로 판단될 때. 인자는 진단 정보(장치·좌표) — 조작 기록에 남긴다 */
     var onUserTouch: (String) -> Unit = {}
     /**
@@ -87,22 +89,26 @@ class Overlay(private val ctx: Context) {
                 background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Brand.AZURE) }
                 layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(10) }
             }
-            val tv = TextView(ctx).apply { setTextColor(Color.WHITE); textSize = 13f; maxLines = 2; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
-            val stop = TextView(ctx).apply {
-                text = "멈춤"; setTextColor(Color.WHITE); textSize = 13f; paint.isFakeBoldText = true
-                setPadding(dp(14), dp(6), dp(14), dp(6))
+            val tv = TextView(ctx).apply { setTextColor(Color.WHITE); textSize = 15f; maxLines = 2; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
+            fun pill(label: String, onTap: () -> Unit) = TextView(ctx).apply {
+                text = label; setTextColor(Color.WHITE); textSize = 14f; paint.isFakeBoldText = true
+                setPadding(dp(16), dp(8), dp(16), dp(8))
                 background = GradientDrawable().apply { setColor(Color.parseColor("#33FFFFFF")); cornerRadius = dp(999).toFloat() }
-                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) }
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) }
+                setOnClickListener { if (!ownActionRecent()) onTap() }
             }
             banner = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(16), dp(8), dp(8), dp(8))
-                background = GradientDrawable().apply { setColor(Color.parseColor("#EB0A1018")); cornerRadius = dp(999).toFloat(); setStroke(dp(1), Color.parseColor("#4038BDF8")) }
+                setPadding(dp(18), dp(12), dp(10), dp(12))
+                // 80% 불투명(살짝 비침, 사용자 12-21)
+                background = GradientDrawable().apply { setColor(Color.parseColor("#CC0A1018")); cornerRadius = dp(999).toFloat(); setStroke(dp(1), Color.parseColor("#4038BDF8")) }
                 elevation = dp(6).toFloat()
-                addView(dot); addView(tv); addView(stop)
-                // 배너(테두리 상단) 탭 = 즉시 중단. 단 FST 자신의 제스처가 배너에 맞은 것이면 무시
+                addView(dot); addView(tv); addView(pill("입력") { onTextTap() }); addView(pill("멈춤") { onStopTap() })
+                // 배너의 나머지 부분 탭 = 즉시 중단. 단 딸깍 자신의 제스처가 배너에 맞은 것이면 무시
                 setOnClickListener { if (!ownActionRecent()) onStopTap() }
+                // 자막은 배너 바로 아래에 둔다(배너 높이가 바뀌면 따라 내려감)
+                addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom -> if (bottom - top != oldBottom - oldTop) placeSubtitle() }
             }
             bannerText = tv
             wm.addView(banner, lp(LP.MATCH_PARENT, LP.WRAP_CONTENT, LP.FLAG_NOT_FOCUSABLE, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { y = dp(36); width = (ctx.resources.displayMetrics.widthPixels * 0.92).toInt() })
@@ -145,6 +151,14 @@ class Overlay(private val ctx: Context) {
 
     private val hideSubtitle: Runnable = Runnable { subtitle(null) }
 
+    /** 자막 위치: 상태 창(배너)이 있으면 그 바로 아래, 없으면 배너 자리 */
+    private fun subtitleY() = dp(36) + (banner?.takeIf { it.isAttachedToWindow }?.height?.let { it + dp(8) } ?: 0)
+    private fun placeSubtitle() = ui {
+        val v = subtitle ?: return@ui
+        val lp = v.layoutParams as? LP ?: return@ui
+        lp.y = subtitleY(); runCatching { wm.updateViewLayout(v, lp) }
+    }
+
     /** 자막. 4초 뒤 저절로 사라진다(결과 '확인 필요: 취소했어요'가 계속 떠 있던 것) */
     fun subtitle(text: String?): Unit = ui {
         main.removeCallbacks(hideSubtitle)
@@ -155,7 +169,8 @@ class Overlay(private val ctx: Context) {
                 setTextColor(Color.WHITE); textSize = 17f; setPadding(dp(16), dp(10), dp(16), dp(10)); gravity = Gravity.CENTER
                 background = GradientDrawable().apply { setColor(Color.parseColor("#CC000000")); cornerRadius = dp(14).toFloat() }
             }
-            wm.addView(subtitle, lp(LP.WRAP_CONTENT, LP.WRAP_CONTENT, passThrough, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { y = dp(120) })
+            // 위쪽 상태 창 바로 아래(아래쪽 확인 카드·키보드와 겹치지 않게 — 자막이 카드 뒤로 가려지던 것, 12-21)
+            wm.addView(subtitle, lp(LP.WRAP_CONTENT, LP.WRAP_CONTENT, passThrough, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { y = subtitleY() })
         }
         subtitle?.text = text
     }
@@ -232,7 +247,10 @@ class Overlay(private val ctx: Context) {
         if (body.isNotBlank()) box.addView(TextView(ctx).apply { text = body; setTextColor(Color.parseColor("#DDDDDD")); textSize = 14f; setPadding(0, dp(6), 0, dp(6)); maxLines = 8 })
         val pw = if (password || input) EditText(ctx).apply {
             inputType = if (password) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_CLASS_TEXT
-            setTextColor(Color.WHITE); hint = if (password) "비밀번호" else "답"; setHintTextColor(Color.GRAY)
+            setTextColor(Color.WHITE); hint = if (password) "비밀번호" else "입력"; setHintTextColor(Color.GRAY)
+            // 키보드의 보내기(엔터)로도 첫 버튼처럼
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+            setOnEditorActionListener { _, _, _ -> val v = text?.toString(); text?.clear(); dismissPrompt(); onResult(0, v); true }
             box.addView(this)
         } else null
         val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
