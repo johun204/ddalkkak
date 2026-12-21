@@ -165,7 +165,7 @@ class Overlay(private val ctx: Context) {
             addOnLayoutChangeListener { _, _, t, _, b2, _, ot, _, ob -> if (b2 - t != ob - ot) placePrompt() }
             rise()
         }
-        bannerText = tv; wave = w; field = et
+        bannerText = tv; wave = w; field = et; statusDot = dot; thinkN = 0
         wm.addView(banner, lp(LP.MATCH_PARENT, LP.WRAP_CONTENT, LP.FLAG_NOT_FOCUSABLE, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             y = panelY(); width = (ctx.resources.displayMetrics.widthPixels * 0.94).toInt()
         })
@@ -234,6 +234,24 @@ class Overlay(private val ctx: Context) {
 
     fun banner(text: String) = ui { bannerText?.text = text }
 
+    private var statusDot: View? = null
+    private var thinkN = 0
+    /** AI 를 부르는 동안 상태 점이 숨 쉬듯 커졌다 작아진다(겹쳐 불러도 마지막이 끝나야 멈춤) */
+    fun thinking(on: Boolean) = ui {
+        thinkN = (thinkN + if (on) 1 else -1).coerceAtLeast(0)
+        val d = statusDot ?: return@ui
+        if (thinkN > 0 && d.tag == null) {
+            d.tag = android.animation.AnimatorSet().apply {
+                playTogether(listOf("scaleX", "scaleY").map { android.animation.ObjectAnimator.ofFloat(d, it, 1f, 1.7f) } + android.animation.ObjectAnimator.ofFloat(d, "alpha", 1f, 0.35f))
+                childAnimations.forEach { (it as android.animation.ValueAnimator).apply { repeatCount = android.animation.ValueAnimator.INFINITE; repeatMode = android.animation.ValueAnimator.REVERSE } }
+                duration = 450; start()
+            }
+        } else if (thinkN == 0) {
+            (d.tag as? android.animation.Animator)?.cancel(); d.tag = null
+            d.scaleX = 1f; d.scaleY = 1f; d.alpha = 1f
+        }
+    }
+
     /** 마이크 소리 크기(인식기 onRmsChanged) → 파형 */
     fun wave(rms: Float) = ui { wave?.push(rms) }
     fun waveClear() = ui { wave?.clear() }
@@ -263,7 +281,8 @@ class Overlay(private val ctx: Context) {
         border?.stop()
         stopTyping()
         listOf(border, marks, banner).forEach { v -> v?.let { runCatching { wm.removeView(it) } } }
-        border = null; marks = null; banner = null; bannerText = null; wave = null; field = null
+        (statusDot?.tag as? android.animation.Animator)?.cancel()
+        border = null; marks = null; banner = null; bannerText = null; wave = null; field = null; statusDot = null; thinkN = 0
         onCursor { pointer?.let { runCatching { wm.removeView(it) } }; pointer = null }
         stopWatcher()
     }

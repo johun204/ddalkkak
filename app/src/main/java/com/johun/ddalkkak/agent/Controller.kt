@@ -155,8 +155,11 @@ class Controller(private val app: App) {
         o.onTypingStart = { typing = true; voice.cancelListening(); o.banner("입력하세요 · 입력하는 동안 음성은 꺼요") }
         o.onTypingEnd = { typing = false; idleUntil = System.currentTimeMillis() + afterDoneMs; if (turn == null && live) o.banner("말씀하세요 · 끝내려면 '끝'") }
         o.onSend = { text ->
+            // 보내자마자 반응: 상태를 먼저 바꾸고, 무거운 일(화면 읽기 등)은 입력칸이 비워진 화면이 그려진 뒤에 — 누른 자리에서 바로 하면 그 동안 화면이 멈춰 렉처럼 보였다(사용자 12-22)
+            o.banner("“$text” · 생각하는 중")
+            o.thinking(true)
             scope.launch {
-                try { lastAlts = emptyList(); lastScores = emptyList(); handle(text, 0); turnJob?.join() }
+                try { delay(50); o.thinking(false); lastAlts = emptyList(); lastScores = emptyList(); handle(text, 0); turnJob?.join() }
                 finally { typing = false; idleUntil = System.currentTimeMillis() + afterDoneMs }
             }
         }
@@ -232,7 +235,7 @@ class Controller(private val app: App) {
             null -> {}
         }
         val s = svc ?: return say("접근성 서비스가 꺼져 있어요")
-        s.overlay.banner("“$t”")
+        s.overlay.banner("“$t” · 생각하는 중")
         if (!unlockIfNeeded(s)) return
         val screen = freshScreen(s)
         turnJob = scope.launch {
@@ -309,7 +312,7 @@ class Controller(private val app: App) {
             if (engine.vision && (!Elements.isRich(screen.elements) || stuckSig != null)) screen = screen.withShot(s.screenshot().first)
             t.lastPkg = screen.pkg; t.lastTitle = screen.title
             val appName = appName(screen.pkg)
-            progress(t, "")
+            progress(t, "다음 동작 생각하는 중")
 
             // 행동 설계(계획) → 계획의 시작 위치로 이동. 처음과, 중간에 어긋나 다시 세울 때. 화면 요소 목록 없이 말만 보고 설계한다
             if (t.needPlan) {
@@ -378,7 +381,7 @@ class Controller(private val app: App) {
             val raw = try {
                 streamLines({ onDelta ->
                     t.modelCalls++
-                    engine.call(req, onDelta)
+                    thinking { engine.call(req, onDelta) }
                 }) onLine@{ l ->
                     // 새 말이 들어오면 이전 계획의 남은 줄은 실행하지 않는다
                     if (err != null || result != null || question != null || t.mailbox.isNotEmpty()) return@onLine
@@ -564,8 +567,8 @@ class Controller(private val app: App) {
             val feedback = t.replanWhy?.let { why -> Plan.feedback(t.plan, t.history, why) }.orEmpty()
             val ctx = Plan.context(Judge.altsText(lastAlts, lastScores).filter { it != t.goal }, Elements.compact(screen.elements, screen.w, screen.h), synchronized(recent) { recent.toList() })
             Log.i("FST_LIVE", "계획 맥락: " + ctx.replace('\n', '⏎').take(400))
-            engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal + Judge.altsText(lastAlts, lastScores).filter { it != t.goal }.takeIf { it.isNotEmpty() }?.let { "   (음성 인식, 다른 후보: ${it.joinToString(" / ")})" }.orEmpty(),
-                Judge.whereText(appName, screen.title, screen.elements.map { it.label }), appLabels) + ctx + feedback, maxOutputTokens = 160, timeoutMs = 12_000))
+            thinking { engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal + Judge.altsText(lastAlts, lastScores).filter { it != t.goal }.takeIf { it.isNotEmpty() }?.let { "   (음성 인식, 다른 후보: ${it.joinToString(" / ")})" }.orEmpty(),
+                Judge.whereText(appName, screen.title, screen.elements.map { it.label }), appLabels) + ctx + feedback, maxOutputTokens = 160, timeoutMs = 12_000)) }
         }.getOrNull().orEmpty()
         val plan = Plan.parse(raw, t.goal) ?: return Plan.fallback(t.goal).also { Log.i("FST_LIVE", "계획 틀 못 지킴: ${raw.take(120)}") }
         if (plan.choices.isEmpty()) return plan
@@ -575,9 +578,9 @@ class Controller(private val app: App) {
         Log.i("FST_LIVE", "되묻기 무시(들린 후보 아님): ${plan.choices}")
         val again = runCatching {
             t.modelCalls++
-            engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal, Judge.whereText(appName, screen.title, screen.elements.map { it.label }), appLabels) +
+            thinking { engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal, Judge.whereText(appName, screen.title, screen.elements.map { it.label }), appLabels) +
                 System.lineSeparator() + "[문제] 되묻지 말고 계획을 세운다(들린 말은 하나뿐이다). 대상이 불분명하면 지금 화면·[최근 작업]으로 짐작하고, 정말 모르면 답 한 줄로 무엇을 할지 묻는다.",
-                maxOutputTokens = 160, timeoutMs = 12_000))
+                maxOutputTokens = 160, timeoutMs = 12_000)) }
         }.getOrNull().orEmpty()
         return Plan.parse(again, t.goal)?.takeIf { it.choices.isEmpty() } ?: Plan.fallback(t.goal)
     }
@@ -588,10 +591,11 @@ class Controller(private val app: App) {
      */
     private suspend fun check(t: Turn, now: ScreenState): Lines.Verdict {
         val where = Judge.whereText(appName(now.pkg), now.title, now.elements.map { it.label })
+        progress(t, "다 됐는지 확인하는 중")
         val raw = runCatching {
             t.modelCalls++
-            engine.call(EngineRequest(Lines.VERIFY, Lines.verifyUser(t.goal, t.plan.text(), t.history, where, Elements.compact(now.elements, now.w, now.h)),
-                maxOutputTokens = 40, timeoutMs = 9000))
+            thinking { engine.call(EngineRequest(Lines.VERIFY, Lines.verifyUser(t.goal, t.plan.text(), t.history, where, Elements.compact(now.elements, now.w, now.h)),
+                maxOutputTokens = 40, timeoutMs = 9000)) }
         }.getOrNull().orEmpty()
         Log.i("FST_LIVE", "점검 '${t.goal}' ($where): ${raw.trim().take(60)}")
         return Lines.verdict(raw) ?: Lines.Verdict.NotYet
@@ -726,6 +730,12 @@ class Controller(private val app: App) {
         Log.i("FST_LIVE", "말함: $text")
         svc?.overlay?.subtitle(text.take(80))
         if (live && !quiet && app.prefs.speakResults) speakJob = scope.launch { voice.speak(text) }
+    }
+
+    /** AI 호출: 그동안 통합 창 상태 점이 숨 쉰다(지금 AI 를 기다리는 중임을 보이게) */
+    private suspend fun <T> thinking(block: suspend () -> T): T {
+        svc?.overlay?.thinking(true)
+        try { return block() } finally { svc?.overlay?.thinking(false) }
     }
 
     private fun progress(t: Turn, note: String) {
