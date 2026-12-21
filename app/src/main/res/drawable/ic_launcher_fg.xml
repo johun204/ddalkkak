@@ -1,15 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 딸깍 아이콘: 화면 위 작은 마우스(앱이 조작할 때 보이는 커서와 같은 모양) + 끝의 '딸깍' 선 셋 (안전 영역 66dp 안) -->
+<!-- 딸깍 아이콘: 앱이 조작할 때 보이는 입체 커서와 같은 모양(흰 테두리 없음) — 그림자 + 하늘빛→짙은 파랑 + 밝은 왼쪽 면·그늘진 오른쪽 면 + 끝의 '딸깍' 선 셋 (안전 영역 66dp 안) -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
     <path android:pathData="M37,33 L29.5,33 M38.6,27.6 L33.3,22.3 M44,26.5 L44,21" android:strokeWidth="4.5" android:strokeLineCap="round" android:strokeColor="#FF7DD3FC" />
-    <path android:pathData="M44,33 L44,79 L55.5,68.65 L63.78,85.9 L70.68,82.68 L62.86,66.12 L77.58,66.12 Z" android:strokeWidth="3" android:strokeLineJoin="round" android:strokeColor="#FFFFFFFF">
+    <!-- 그림자(두 겹으로 흐리게) -->
+    <group android:translateX="3.5" android:translateY="5.5">
+        <path android:pathData="M44,33 L44,79 L55.5,68.65 L63.78,85.9 L70.68,82.68 L62.86,66.12 L77.58,66.12 Z" android:fillColor="#33000000" android:strokeColor="#1F000000" android:strokeWidth="4" android:strokeLineJoin="round" />
+    </group>
+    <!-- 몸통 -->
+    <path android:pathData="M44,33 L44,79 L55.5,68.65 L63.78,85.9 L70.68,82.68 L62.86,66.12 L77.58,66.12 Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:type="linear" android:startX="44" android:startY="33" android:endX="77" android:endY="86">
-                <item android:offset="0" android:color="#FF7DD3FC" />
-                <item android:offset="1" android:color="#FF38BDF8" />
+            <gradient android:type="linear" android:startX="44" android:startY="33" android:endX="64.7" android:endY="86">
+                <item android:offset="0" android:color="#FFBAE6FD" />
+                <item android:offset="0.5" android:color="#FF38BDF8" />
+                <item android:offset="1" android:color="#FF0369A1" />
             </gradient>
         </aapt:attr>
     </path>
+    <!-- 빛 받는 왼쪽 면 -->
+    <path android:pathData="M44,33 L44,79 L49.98,73.48 L49.06,42.2 Z" android:fillColor="#55FFFFFF" />
+    <!-- 그늘진 오른쪽 아래 면 -->
+    <path android:pathData="M44,33 L77.58,66.12 L62.86,66.12 L70.68,82.68 L63.78,85.9 L60.1,69.8 Z" android:fillColor="#33003355" />
+    <!-- 얇은 짙은 윤곽 -->
+    <path android:pathData="M44,33 L44,79 L55.5,68.65 L63.78,85.9 L70.68,82.68 L62.86,66.12 L77.58,66.12 Z" android:strokeColor="#CC075985" android:strokeWidth="1.6" android:strokeLineJoin="round" />
 </vector>

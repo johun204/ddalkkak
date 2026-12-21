@@ -102,31 +102,45 @@ class Overlay(private val ctx: Context) {
         startWatcher()
     }
 
+    /** 요즘 앱 느낌의 유리판: 위가 살짝 밝은 짙은 남색(80% 불투명) + 머리카락 같은 밝은 윤곽 */
+    private fun glass(radius: Int = 28) = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.parseColor("#D91A2433"), Color.parseColor("#CC0B111A"))).apply {
+        cornerRadius = dp(radius).toFloat(); setStroke(dp(1), Color.parseColor("#26FFFFFF"))
+    }
+    private val medium = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+
+    /** 동그란 아이콘 버튼 */
+    private fun iconButton(icon: Int, bg: Int, size: Int, onTap: () -> Unit) = android.widget.ImageView(ctx).apply {
+        setImageResource(icon); scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+        setPadding(dp(size / 5), dp(size / 5), dp(size / 5), dp(size / 5))
+        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(bg) }
+        layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)).apply { marginStart = dp(10) }
+        setOnClickListener { if (!ownActionRecent()) onTap() }
+    }
+
+    /** 알약 입력칸 */
+    private fun pillField(h: String) = EditText(ctx).apply {
+        hint = h; setHintTextColor(Color.parseColor("#80FFFFFF")); setTextColor(Color.WHITE); textSize = 15f
+        isSingleLine = true; inputType = InputType.TYPE_CLASS_TEXT
+        imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+        setPadding(dp(18), dp(11), dp(18), dp(11))
+        background = GradientDrawable().apply { setColor(Color.parseColor("#14FFFFFF")); cornerRadius = dp(999).toFloat(); setStroke(dp(1), Color.parseColor("#1AFFFFFF")) }
+    }
+
+    /** 나타날 때 아래에서 살짝 떠오르기 */
+    private fun View.rise() { alpha = 0f; translationY = dp(14).toFloat(); animate().alpha(1f).translationY(0f).setDuration(220).setInterpolator(android.view.animation.DecelerateInterpolator()).start() }
+
     private fun makePanel() {
         val dot = View(ctx).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Brand.AZURE) }
             layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(10) }
         }
-        val tv = TextView(ctx).apply { setTextColor(Color.WHITE); textSize = 15f; maxLines = 2; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
-        fun pill(label: String, primary: Boolean = false, onTap: () -> Unit) = TextView(ctx).apply {
-            text = label; textSize = 14f; paint.isFakeBoldText = true; gravity = Gravity.CENTER
-            setTextColor(if (primary) Brand.INK else Color.WHITE)
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-            background = GradientDrawable().apply { setColor(if (primary) Brand.AZURE else Color.parseColor("#33FFFFFF")); cornerRadius = dp(999).toFloat() }
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) }
-            setOnClickListener { if (!ownActionRecent()) onTap() }
-        }
+        val tv = TextView(ctx).apply { setTextColor(Color.WHITE); textSize = 15f; typeface = medium; maxLines = 2; setLineSpacing(0f, 1.15f); layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
         val top = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            addView(dot); addView(tv); addView(pill("멈춤") { onStopTap() })
+            addView(dot); addView(tv); addView(iconButton(com.johun.ddalkkak.R.drawable.ic_ov_stop, Color.parseColor("#E5EF4444"), 36) { onStopTap() })
         }
-        val w = WaveView(ctx, density).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(26)).apply { topMargin = dp(8) } }
-        val et = EditText(ctx).apply {
-            hint = "말하거나 여기에 입력"; setHintTextColor(Color.parseColor("#99FFFFFF")); setTextColor(Color.WHITE); textSize = 15f
-            isSingleLine = true; inputType = InputType.TYPE_CLASS_TEXT
-            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            background = GradientDrawable().apply { setColor(Color.parseColor("#22FFFFFF")); cornerRadius = dp(14).toFloat() }
+        val w = WaveView(ctx, density).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(10) } }
+        val et = pillField("말하거나 여기에 입력").apply {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             setOnEditorActionListener { _, _, _ -> send(); true }
             // 창이 평소엔 포커스를 받지 않으므로(다른 앱 입력을 가로채지 않게) 입력칸을 누를 때만 받게 바꾼다
@@ -134,17 +148,16 @@ class Overlay(private val ctx: Context) {
         }
         val bottom = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
-            addView(et); addView(pill("보내기", primary = true) { send() })
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+            addView(et); addView(iconButton(com.johun.ddalkkak.R.drawable.ic_ov_send, Brand.AZURE, 42) { send() })
         }
         banner = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(12), dp(12))
-            // 80% 불투명(살짝 비침)
-            background = GradientDrawable().apply { setColor(Color.parseColor("#CC0A1018")); cornerRadius = dp(24).toFloat(); setStroke(dp(1), Color.parseColor("#4038BDF8")) }
-            elevation = dp(6).toFloat()
+            setPadding(dp(18), dp(14), dp(14), dp(14))
+            background = glass()
             addView(top); addView(w); addView(bottom)
             addOnLayoutChangeListener { _, _, t, _, b2, _, ot, _, ob -> if (b2 - t != ob - ot) placePrompt() }
+            rise()
         }
         bannerText = tv; wave = w; field = et
         wm.addView(banner, lp(LP.MATCH_PARENT, LP.WRAP_CONTENT, LP.FLAG_NOT_FOCUSABLE, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
@@ -281,8 +294,9 @@ class Overlay(private val ctx: Context) {
         if (text.isNullOrBlank()) { subtitle?.let { runCatching { wm.removeView(it) } }; subtitle = null; return@ui }
         if (subtitle == null) {
             subtitle = TextView(ctx).apply {
-                setTextColor(Color.WHITE); textSize = 17f; setPadding(dp(16), dp(10), dp(16), dp(10)); gravity = Gravity.CENTER
-                background = GradientDrawable().apply { setColor(Color.parseColor("#CC000000")); cornerRadius = dp(14).toFloat() }
+                setTextColor(Color.WHITE); textSize = 16f; typeface = medium; setPadding(dp(20), dp(12), dp(20), dp(12)); gravity = Gravity.CENTER
+                background = glass(999)
+                rise()
             }
             wm.addView(subtitle, lp(LP.WRAP_CONTENT, LP.WRAP_CONTENT, passThrough, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { y = dp(40) })
         }
@@ -346,35 +360,35 @@ class Overlay(private val ctx: Context) {
         dismissPrompt()
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(16), dp(20), dp(12))
-            background = GradientDrawable().apply { setColor(Color.parseColor("#F50A1018")); cornerRadius = dp(24).toFloat(); setStroke(dp(1), Color.parseColor("#3338BDF8")) }
+            setPadding(dp(22), dp(20), dp(22), dp(18))
+            background = glass().apply { colors = intArrayOf(Color.parseColor("#F21A2433"), Color.parseColor("#F20B111A")) }
         }
-        box.addView(TextView(ctx).apply { text = title; setTextColor(Color.WHITE); textSize = 16f; paint.isFakeBoldText = true })
+        box.addView(TextView(ctx).apply { text = title; setTextColor(Color.WHITE); textSize = 17f; typeface = medium })
         // 누를 대상 미리보기(버튼 주변 크롭). 캡처가 막힌 화면이면 이름만.
         image?.let { b ->
             box.addView(android.widget.ImageView(ctx).apply {
                 setImageBitmap(b); adjustViewBounds = true; maxHeight = dp(140)
-                setPadding(0, dp(8), 0, dp(4))
+                clipToOutline = true; background = GradientDrawable().apply { cornerRadius = dp(14).toFloat() }
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) }
             })
         }
-        if (body.isNotBlank()) box.addView(TextView(ctx).apply { text = body; setTextColor(Color.parseColor("#DDDDDD")); textSize = 14f; setPadding(0, dp(6), 0, dp(6)); maxLines = 8 })
-        val pw = if (password || input) EditText(ctx).apply {
-            inputType = if (password) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_CLASS_TEXT
-            setTextColor(Color.WHITE); hint = if (password) "비밀번호" else "입력"; setHintTextColor(Color.GRAY)
+        if (body.isNotBlank()) box.addView(TextView(ctx).apply { text = body; setTextColor(Color.parseColor("#B3FFFFFF")); textSize = 14f; setLineSpacing(0f, 1.25f); setPadding(0, dp(8), 0, dp(4)); maxLines = 8 })
+        val pw = if (password || input) pillField(if (password) "비밀번호" else "입력").apply {
+            if (password) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
             // 키보드의 보내기(엔터)로도 첫 버튼처럼
-            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
             setOnEditorActionListener { _, _, _ -> val v = text?.toString(); text?.clear(); dismissPrompt(); onResult(0, v); true }
             box.addView(this)
         } else null
-        val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+        // 버튼은 줄 너비를 나눠 채운다(요즘 앱의 아래쪽 버튼 줄). 첫 버튼이 주 버튼 — 오른쪽 끝에 둔다
+        val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; layoutDirection = View.LAYOUT_DIRECTION_RTL; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) } }
         buttons.forEachIndexed { i, label ->
-            // 첫 버튼이 주 버튼(하늘색 채움), 나머지는 옅은 알약
             row.addView(TextView(ctx).apply {
-                text = label; textSize = 15f; paint.isFakeBoldText = true; gravity = Gravity.CENTER
+                text = label; textSize = 15f; typeface = medium; gravity = Gravity.CENTER; maxLines = 1
                 setTextColor(if (i == 0) Brand.INK else Color.WHITE)
-                setPadding(dp(18), dp(10), dp(18), dp(10))
-                background = GradientDrawable().apply { setColor(if (i == 0) Brand.AZURE else Color.parseColor("#26FFFFFF")); cornerRadius = dp(999).toFloat() }
-                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8); topMargin = dp(8) }
+                setPadding(dp(12), dp(13), dp(12), dp(13))
+                background = GradientDrawable().apply { setColor(if (i == 0) Brand.AZURE else Color.parseColor("#1FFFFFFF")); cornerRadius = dp(16).toFloat() }
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = dp(8) }
                 isClickable = true
                 setOnClickListener {
                     val v = pw?.text?.toString()
@@ -385,6 +399,7 @@ class Overlay(private val ctx: Context) {
             })
         }
         box.addView(row)
+        box.rise()
         prompt = FrameLayout(ctx).apply { addView(box); setPadding(dp(12), 0, dp(12), 0) }
         val focus = password || input
         val flags = if (focus) 0 else LP.FLAG_NOT_FOCUSABLE
@@ -407,9 +422,10 @@ class Overlay(private val ctx: Context) {
         /** "이거 맞아요?"로 묻는 후보 요소 테두리 */
         var focus: Box? = null
         var numbered: List<Box> = emptyList()
-        private val badge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FFD600") }
-        private val badgeTxt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 40f; isFakeBoldText = true; textAlign = Paint.Align.CENTER }
-        private val focusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 10f; color = Color.parseColor("#FFD600") }
+        private val badge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Brand.AZURE; setShadowLayer(8f, 0f, 3f, Color.parseColor("#66000000")) }
+        private val badgeTxt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Brand.INK; textSize = 38f; typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD); textAlign = Paint.Align.CENTER }
+        private val focusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 6f; color = Brand.AZURE }
+        private val focusFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1F38BDF8") }
         var pointAt: Triple<Int, Int, Long>? = null // x, y, 끝나는 시각
         private var pointStart = 0L
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 5f; color = Brand.AZURE }
@@ -423,12 +439,14 @@ class Overlay(private val ctx: Context) {
                 val loc = IntArray(2).also(::getLocationOnScreen)
                 numbered.forEachIndexed { i, b ->
                     val l = b.l - 8f - loc[0]; val t = b.t - 8f - loc[1]
-                    c.drawRoundRect(l, t, b.r + 8f - loc[0], b.b + 8f - loc[1], 18f, 18f, focusPaint)
+                    c.drawRoundRect(l, t, b.r + 8f - loc[0], b.b + 8f - loc[1], 24f, 24f, focusFill)
+                    c.drawRoundRect(l, t, b.r + 8f - loc[0], b.b + 8f - loc[1], 24f, 24f, focusPaint)
                     c.drawCircle(l + 4f, t + 4f, 30f, badge)
                     c.drawText("${i + 1}", l + 4f, t + 18f, badgeTxt)
                 }
             }
-            focus?.let { val loc = IntArray(2).also(::getLocationOnScreen); c.drawRoundRect(it.l - 8f - loc[0], it.t - 8f - loc[1], it.r + 8f - loc[0], it.b + 8f - loc[1], 18f, 18f, focusPaint) }
+            focus?.let { val loc = IntArray(2).also(::getLocationOnScreen); val r = RectF(it.l - 8f - loc[0], it.t - 8f - loc[1], it.r + 8f - loc[0], it.b + 8f - loc[1])
+                c.drawRoundRect(r, 24f, 24f, focusFill); c.drawRoundRect(r, 24f, 24f, focusPaint) }
             pointAt?.let { (x, y, end) ->
                 val total = (end - pointStart).coerceAtLeast(1)
                 val left = ((end - now).coerceAtLeast(0)).toFloat() / total
