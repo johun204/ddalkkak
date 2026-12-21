@@ -100,7 +100,7 @@ class Controller(private val app: App) {
     @Volatile private var typing = false
     /** 작업이 끝난 뒤 더 듣는 시간(설정) */
     private val afterDoneMs get() = app.prefs.afterDoneSec * 1000L
-    /** 최근 작업(말·결과·끝 화면) 3개 — 이어지는 말의 맥락("인스타 켜 줘" 다음 "릴스 눌러") */
+    /** 이전 대화(말·한 동작·결과) 3개 — 이어지는 말의 맥락("인스타 켜 줘" 다음 "릴스 눌러", "위로 스와이프" 다음 "한 번 더") */
     private val recent = ArrayDeque<String>()
     /** 마지막으로 들은 말의 인식 후보들(계획 모델이 화면과 맞춰 바로잡게) */
     @Volatile private var lastAlts: List<String> = emptyList()
@@ -274,7 +274,9 @@ class Controller(private val app: App) {
         }
         val res = r.copy(steps = t.step, modelCalls = t.modelCalls)
         synchronized(recent) {
-            recent.addLast("'$goal' → ${res.status}${res.text.takeIf { it.isNotBlank() }?.let { ": ${it.take(60)}" }.orEmpty()}")
+            // 대화 한 쌍: 사용자가 한 말 / 딸깍이 실제로 한 동작과 결과(동작까지 있어야 "한 번 더" 같은 짧은 말을 모델이 이어받는다, 12-22)
+            val did = steps.filterNot { s -> listOf("계획", "새 말", "고름").any { s.startsWith(it) } }.take(6).joinToString(", ").ifBlank { "(조작 없음)" }
+            recent.addLast("사용자: \"$goal\" / 딸깍: $did → ${res.status}${res.text.takeIf { it.isNotBlank() }?.let { ": ${it.take(60)}" }.orEmpty()}")
             while (recent.size > 3) recent.removeFirst()
         }
         app.store.add(Entry(said = goal, result = (if (res.status == "완료") "" else "${res.status}: ") + res.text.ifBlank { "했어요" }, steps = steps, ms = t.firstActionMs ?: -1))
@@ -579,7 +581,7 @@ class Controller(private val app: App) {
         val again = runCatching {
             t.modelCalls++
             thinking { engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal, Judge.whereText(appName, screen.title, screen.elements.map { it.label }), appLabels) +
-                System.lineSeparator() + "[문제] 되묻지 말고 계획을 세운다(들린 말은 하나뿐이다). 대상이 불분명하면 지금 화면·[최근 작업]으로 짐작하고, 정말 모르면 답 한 줄로 무엇을 할지 묻는다.",
+                System.lineSeparator() + "[문제] 되묻지 말고 계획을 세운다(들린 말은 하나뿐이다). 대상이 불분명하면 지금 화면·[이전 대화]로 짐작하고, 정말 모르면 답 한 줄로 무엇을 할지 묻는다.",
                 maxOutputTokens = 160, timeoutMs = 12_000)) }
         }.getOrNull().orEmpty()
         return Plan.parse(again, t.goal)?.takeIf { it.choices.isEmpty() } ?: Plan.fallback(t.goal)

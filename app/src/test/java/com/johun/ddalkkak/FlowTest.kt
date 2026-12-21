@@ -244,7 +244,7 @@ class FlowTest {
     @Test fun planContext() {
         val P = com.johun.ddalkkak.agent.Plan
         val c = P.context(listOf("릴스 눌러"), "[1] 탭 \"홈\"\n[2] 탭 \"릴스\"", listOf("'인스타 켜 줘' → 완료: 끝났어요 (Instagram)"))
-        assertTrue(c.contains("[인식 후보] 릴스 눌러") && c.contains("[최근 작업]") && c.contains("[지금 화면 항목]") && c.contains("릴스"))
+        assertTrue(c.contains("[인식 후보] 릴스 눌러") && c.contains("[이전 대화]") && c.contains("[지금 화면 항목]") && c.contains("릴스"))
         assertEquals("", P.context(emptyList(), "", emptyList()))
         assertTrue(P.SYSTEM.contains("음성 인식은 틀릴 수 있다"))
     }
