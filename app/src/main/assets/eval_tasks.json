@@ -241,5 +241,13 @@
   {"id": "batch-3digit", "goal": "계산기로 125 곱하기 8 해 줘", "pkg": "com.sec.android.app.popupcalculator", "text": ["1000", "1,000"]},
   {"id": "batch-chain", "goal": "계산기로 96 더하기 57 빼기 13 계산해 줘", "pkg": "com.sec.android.app.popupcalculator", "text": ["140"]},
   {"id": "batch-long", "goal": "계산기로 9876 더하기 1234 해 줘", "pkg": "com.sec.android.app.popupcalculator", "text": ["11110", "11,110"]},
-  {"id": "batch-dot", "goal": "계산기로 3.5 곱하기 12 해 줘", "pkg": "com.sec.android.app.popupcalculator", "text": ["42"]}
+  {"id": "batch-dot", "goal": "계산기로 3.5 곱하기 12 해 줘", "pkg": "com.sec.android.app.popupcalculator", "text": ["42"]},
+  {"id": "seq-digits", "goal": "계산기에 987654321 입력해 줘", "pkg": "com.sec.android.app.popupcalculator", "text": ["987654321", "987,654,321"]},
+  {"id": "seq-wait", "goal": "계산기 열고 5 누르고 2초 기다렸다가 7 눌러 줘", "pkg": "com.sec.android.app.popupcalculator", "text": ["57"]},
+  {"id": "seq-tabs", "goal": "시계에서 스톱워치 탭 눌렀다가 세계시각 탭 눌러 줘", "pkg": "com.sec.android.app.clockpackage", "text": ["세계시각"]},
+  {"id": "seq-back", "goal": "설정에서 디스플레이 들어갔다가 뒤로 와서 연결 들어가 줘", "pkg": "com.android.settings", "text": ["Wi-Fi", "블루투스"]},
+  {"id": "seq-scroll", "goal": "설정 열고 아래로 세 번 내려 줘", "pkg": "com.android.settings", "text": ["휴대전화 정보", "접근성", "소프트웨어 업데이트", "일반", "애플리케이션"]},
+  {"id": "seq-shorts", "goal": "유튜브 쇼츠 열어서 위로 두 번 넘겨 줘", "pkg": "com.google.android.youtube", "text": []},
+  {"id": "seq-apps", "goal": "계산기 열었다가 시계 열어 줘", "pkg": "com.sec.android.app.clockpackage", "text": []},
+  {"id": "seq-preset", "goal": "시계 타이머 탭에서 10분 버튼 눌러 줘", "pkg": "com.sec.android.app.clockpackage", "text": ["10"]}
 ]
