@@ -382,6 +382,28 @@ class Controller(private val app: App) {
             var wantReplan: String? = null
             var cut = false // 이어서 하던 중 화면이 바뀌어 나머지를 멈춤
             val t0 = System.currentTimeMillis()
+            // 동작 하나(모델이 쓴 줄 또는 keys 의 한 글자)
+            suspend fun runAct(a: Action) {
+                if (a.type == "point") { screen.element(a.mark)?.let { point(s, it, a.text ?: "여기예요") }; return }
+                // 동작 사이 간격: 화면이 자리 잡을 때까지(0.2~1.2초)
+                if (done.isNotEmpty()) s.settle(maxMs = 1200)
+                // 번호는 처음 읽은 화면 기준(바뀌었으면 실행기가 거부), 번호 없는 동작은 지금 화면으로
+                var known = if (done.isEmpty()) screen else s.readScreen(withShot = false)
+                var el = screen.element(a.mark)
+                // 둘째 동작부터: 같은 화면이고 누를 것이 그대로 있을 때만 이어서, 아니면 나머지를 버리고 새 화면으로 다시 묻는다
+                if (done.isNotEmpty() && a.mark != null) {
+                    if (!Judge.sameFlow(screen.pkg, screen.title, screen.elements, known.pkg, known.title, known.elements)) { cut = true; return }
+                    el = el?.let { Judge.again(it, known.elements) } ?: run { cut = true; return }
+                }
+                // 켜고 끄는 스위치를 말에 이름이 없는데 누르려 하면 묻는다(안전장치)
+                if (a.type == "tap" && el != null && Judge.unsureSwitch(t.goal, el)) {
+                    el = pickNumbered(s, known, listOf(el)) ?: run { err = CANCELLED; null }
+                    if (el == null) return
+                }
+                err = act(s, if (el != null) a.copy(mark = el.mark) else a, known, el, t)
+                if (err == null) { done += a; lastEl = el }
+                steps += a.describe() + (el?.label?.takeIf { it.isNotBlank() }?.let { " '${it.take(20)}'" } ?: "") + (err?.let { " → $it" } ?: "")
+            }
             // 줄은 이 작업의 자식에서 실행: 멈춤(작업 취소)·실패면 남은 줄은 실행하지 않는다(예전엔 전역 scope 라 '멈춤' 뒤에도 실행될 수 있었음)
             val raw = try {
                 streamLines({ onDelta ->
@@ -405,27 +427,12 @@ class Controller(private val app: App) {
                                 steps += a.describe() + " '${el.label.take(20)}' (고름)"
                             }
                         }
-                        is Lines.Cmd.Act -> {
-                            val a = c.action
-                            if (a.type == "point") { screen.element(a.mark)?.let { point(s, it, a.text ?: "여기예요") }; return@onLine }
-                            // 동작 사이 간격: 화면이 자리 잡을 때까지(0.2~1.2초)
-                            if (done.isNotEmpty()) s.settle(maxMs = 1200)
-                            // 번호는 처음 읽은 화면 기준(바뀌었으면 실행기가 거부), 번호 없는 동작은 지금 화면으로
-                            var known = if (done.isEmpty()) screen else s.readScreen(withShot = false)
-                            var el = screen.element(a.mark)
-                            // 둘째 동작부터: 같은 화면이고 누를 것이 그대로 있을 때만 이어서, 아니면 나머지를 버리고 새 화면으로 다시 묻는다
-                            if (done.isNotEmpty() && a.mark != null) {
-                                if (!Judge.sameFlow(screen.pkg, screen.title, screen.elements, known.pkg, known.title, known.elements)) { cut = true; return@onLine }
-                                el = el?.let { Judge.again(it, known.elements) } ?: run { cut = true; return@onLine }
-                            }
-                            // 켜고 끄는 스위치를 말에 이름이 없는데 누르려 하면 묻는다(안전장치)
-                            if (a.type == "tap" && el != null && Judge.unsureSwitch(t.goal, el)) {
-                                el = pickNumbered(s, known, listOf(el)) ?: run { err = CANCELLED; null }
-                                if (el == null) return@onLine
-                            }
-                            err = act(s, if (el != null) a.copy(mark = el.mark) else a, known, el, t)
-                            if (err == null) { done += a; lastEl = el }
-                            steps += a.describe() + (el?.label?.takeIf { it.isNotBlank() }?.let { " '${it.take(20)}'" } ?: "") + (err?.let { " → $it" } ?: "")
+                        is Lines.Cmd.Act -> runAct(c.action)
+                        is Lines.Cmd.Keys -> for (k in Judge.splitKeys(c.labels, screen.elements)) {
+                            if (err != null || cut || t.mailbox.isNotEmpty()) break
+                            val el = Judge.byLabel(k, screen.elements)
+                            if (el == null) { err = "'$k' 버튼이 화면 목록에 없거나 둘 이상이에요(그 앞까지는 눌렀음)"; break }
+                            runAct(Action("tap", mark = el.mark))
                         }
                     }
                 }

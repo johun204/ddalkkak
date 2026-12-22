@@ -290,6 +290,15 @@ class FlowTest {
         assertNull(Judge.again(el(1, "보내기", 10), keys))
     }
 
+    @Test fun keysByLabel() {
+        fun el(m: Int, t: String) = UiElement(m, Box(m * 50, 0, m * 50 + 40, 40), t, "", "Button", true, false, false)
+        val pad = listOf("1", "2", "3", "+", "×", "=", "00").mapIndexed { i, x -> el(i + 5, x) }
+        assertEquals(listOf("1", "2", "+", "3", "="), (com.johun.ddalkkak.agent.Lines.parse("keys 1 2 + 3 =") as com.johun.ddalkkak.agent.Lines.Cmd.Keys).labels)
+        assertEquals(listOf("1", "2", "+", "3", "00"), Judge.splitKeys(listOf("12", "+", "3", "00"), pad))
+        assertEquals(9, Judge.byLabel("*", pad)!!.mark)
+        assertNull(Judge.byLabel("7", pad)); assertNull(Judge.byLabel("1", pad + el(30, "1")))
+    }
+
     @Test fun planContext() {
         val P = com.johun.ddalkkak.agent.Plan
         val c = P.context(listOf("릴스 눌러"), "[1] 탭 \"홈\"\n[2] 탭 \"릴스\"", listOf("'인스타 켜 줘' → 완료: 끝났어요 (Instagram)"))

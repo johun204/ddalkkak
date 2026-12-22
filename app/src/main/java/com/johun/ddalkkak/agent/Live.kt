@@ -17,6 +17,8 @@ object Lines {
         data class Ask(val question: String) : Cmd
         data class Done(val result: String) : Cmd
         data class Find(val marks: List<Int>) : Cmd
+        /** 글자가 적힌 버튼을 차례로 누르기(번호로 바꾸다 틀리던 것, 12-22) */
+        data class Keys(val labels: List<String>) : Cmd
         /** 계획대로 할 수 없음(앱이 없음·계획과 다른 화면) → 이유를 들고 다시 설계 */
         data class Replan(val why: String) : Cmd
     }
@@ -26,14 +28,15 @@ object Lines {
 입력: 사용자의 말, 계획(목표·단계·끝), 지금까지 한 것, 현재 화면(앱, 요소 목록 `[번호] 종류 "글자" (x,y)`).
 계획의 아직 안 한 단계를 이루는 동작만 한다. 화면이 계획과 다르면(메뉴 이름·위치가 다름) 화면에 맞는 다른 길로 같은 목표에 간다.
 출력: 설명 없이 한 줄에 명령 하나, 먼저 할 것부터(첫 줄이 쓰이는 즉시 실행된다). 지금 화면에서 이어서 할 수 있는 동작은 한 번에 모두 쓴다(최대 20줄). 하나씩 나눠 묻지 않는다.
-예: 계산기에서 12+34 → `1`,`2`,`+`,`3`,`4`,`=` 버튼의 번호로 tap 여섯 줄. 같은 숫자가 이어지면 그만큼 되풀이해 쓴다. 이미 입력돼 있는 값을 먼저 보고, 남은 것만 쓰거나 지우고 시작한다.
+숫자판·계산기·자판처럼 글자가 적힌 버튼을 이어 누를 때는 번호 대신 keys 로 버튼 글자를 그대로 한 줄에 쓴다. 이미 입력된 값이 있으면 먼저 지우는 버튼부터.
 앱이 한 줄 할 때마다 화면을 보고, 다른 화면으로 바뀌면 나머지를 멈추고 새 화면으로 다시 묻는다. 그러니 다음 화면의 버튼 번호는 미리 짐작해 쓰지 않는다.
 tap 번호            (누르기)
 hold 번호           (길게 누르기)
+keys 글자 글자 …    (버튼에 적힌 글자를 띄어 써서 차례로 누르기. 예: keys C 1 2 + 3 4 = )
 double 번호         (두 번 누르기: 좋아요, 사진·지도 확대)
 type 번호 글 enter  (입력칸에 글 입력. 엔터까지면 끝에 enter. 번호를 모르면 -)
 scroll up|down|left|right   (내용 쪽: 아래 내용을 보려면 down)
-swipe up|down|left|right    (손가락 쪽: 쇼츠·릴스 다음 영상은 swipe up)
+swipe up|down|left|right    (손가락 쪽. "위로 밀어/넘겨"는 언제나 swipe up. 쇼츠·릴스 넘기기는 scroll 이 아니라 swipe — 다음 영상은 swipe up)
 back / home / open 앱이름 / notifications(알림창 내리기) / recents(최근 앱)
 wait 초             (기다리기. 사용자가 "3초 기다렸다가"처럼 시간을 말했으면 그 초, 아니면 숫자 없이. 이미 한 동작의 결과가 아직 덜 떴으면(불러오는 중) 같은 동작을 되풀이하지 말고 wait)
 movepip             (버튼을 가린 작은 창을 화면 반대편으로 옮기기)
@@ -131,6 +134,7 @@ done 결과           (말한 일이 이 줄들로 끝나면 마지막 줄에. �
             "notifications" -> Cmd.Act(Action("notifications"))
             "recents" -> Cmd.Act(Action("recents"))
             "wait" -> Cmd.Act(Action("wait", amount = Regex("""\d+(\.\d+)?""").find(rest)?.value))
+            "keys" -> rest.split(' ', ',').map { it.trim('"', '`', '‘', '’', '[', ']') }.filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }?.let { Cmd.Keys(it.take(40)) }
             "movepip" -> Cmd.Act(Action("move_pip"))
             "double", "double_tap", "doubletap" -> mark(rest)?.let { Cmd.Act(Action("double_tap", mark = it, confirm = confirm)) }
             "open" -> rest.takeIf { it.isNotBlank() }?.let { Cmd.Act(Action("open_app", app = it)) }
@@ -232,6 +236,15 @@ object Judge {
         if (x.isEmpty() && y.isEmpty()) return true
         return x.intersect(y).size * 10 >= maxOf(x.size, y.size) * 7
     }
+
+    private val SAME_KEY = mapOf("*" to "×", "x" to "×", "X" to "×", "/" to "÷", "-" to "−", "–" to "−")
+    private fun key(s: String) = s.trim().let { SAME_KEY[it] ?: it }
+    /** 글자가 똑같은 버튼(하나뿐일 때만) */
+    fun byLabel(k: String, els: List<UiElement>): UiElement? =
+        els.filter { it.clickable && !it.editable && !it.covered && (key(it.text) == key(k) || key(it.desc) == key(k)) }.singleOrNull()
+    /** "12" 처럼 붙여 쓴 것은 그런 버튼이 없고 한 글자씩은 있을 때 나눈다 */
+    fun splitKeys(ks: List<String>, els: List<UiElement>): List<String> =
+        ks.flatMap { k -> if (k.length > 1 && byLabel(k, els) == null && k.all { byLabel(it.toString(), els) != null }) k.map { it.toString() } else listOf(k) }
 
     /** 새로 읽은 화면에서 같은 요소: 이름·종류가 같고 자리도 거의 같은 것, 없으면 이름이 같은 유일한 것 */
     fun again(el: UiElement, els: List<UiElement>): UiElement? =
