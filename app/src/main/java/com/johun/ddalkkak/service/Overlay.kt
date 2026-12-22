@@ -200,6 +200,7 @@ class Overlay(private val ctx: Context) {
         field?.text?.clear()
         val was = typing
         stopTyping()
+        answerTo?.let { cb -> if (was) onTypingEnd(); cb(t); return }
         if (t.isNotEmpty()) onSend(t) else if (was) onTypingEnd()
     }
 
@@ -210,6 +211,24 @@ class Overlay(private val ctx: Context) {
         imeH = 0
         setPanelFocusable(false)
         placePrompt()
+        updateScrim()
+    }
+
+    /**
+     * 입력 중 바깥을 누르면 키보드를 내린다(사용자 12-22: 한 번 켜면 취소할 수 없었음).
+     * 오버레이는 키보드보다 위에 그려지므로 키보드를 덮지 않게, 통합 창·카드 윗부분까지만 덮는 투명 창을 둔다. 그 위를 누르면 입력을 그만둔다.
+     */
+    private var scrim: View? = null
+    @SuppressLint("ClickableViewAccessibility")
+    private fun updateScrim() {
+        if (!typing) { scrim?.let { runCatching { wm.removeView(it) } }; scrim = null; return }
+        val top = listOfNotNull(banner, prompt).filter { it.isAttachedToWindow }
+            .minOfOrNull { IntArray(2).also(it::getLocationOnScreen)[1] }?.takeIf { it > 0 } ?: return
+        val v = scrim ?: View(ctx).apply {
+            setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_DOWN && typing) { stopTyping(); onTypingEnd() }; true }
+        }.also { scrim = it; wm.addView(it, lp(LP.MATCH_PARENT, top, LP.FLAG_NOT_FOCUSABLE)) }
+        val lp = v.layoutParams as? LP ?: return
+        if (lp.height != top) { lp.height = top; runCatching { wm.updateViewLayout(v, lp) } }
     }
 
     /**
@@ -228,6 +247,7 @@ class Overlay(private val ctx: Context) {
             if (typing && h > 0) imeSeenAt = SystemClock.uptimeMillis()
             if (h != imeH) { imeH = h; setPanelFocusable(typing); placePrompt() }
             if (typing && h == 0 && imeSeenAt > 0 && SystemClock.uptimeMillis() - imeSeenAt > 600) { stopTyping(); onTypingEnd() }
+            updateScrim()
             main.postDelayed(this, 150)
         }
     }
@@ -402,7 +422,15 @@ class Overlay(private val ctx: Context) {
             })
         }
         if (body.isNotBlank()) box.addView(TextView(ctx).apply { text = body; setTextColor(Color.parseColor("#B3FFFFFF")); textSize = 14f; setLineSpacing(0f, 1.25f); setPadding(0, dp(8), 0, dp(4)); maxLines = 8 })
-        val pw = if (password || input) pillField(if (password) "비밀번호" else "입력").apply {
+        // 입력은 통합 창 입력칸 하나에서(카드는 알릴 내용만, 사용자 12-22). 통합 창이 없을 때만 카드에 입력칸
+        val usePanel = (password || input) && field != null
+        if (usePanel) field?.let { f ->
+            answerTo = { v -> dismissPrompt(); onResult(0, v) }
+            f.text?.clear()
+            f.hint = if (password) "비밀번호 입력 · AI 에 보내지 않아요" else "여기에 답 입력"
+            if (password) f.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val pw = if ((password || input) && !usePanel) pillField(if (password) "비밀번호" else "입력").apply {
             if (password) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
             // 키보드의 보내기(엔터)로도 첫 버튼처럼
@@ -420,8 +448,9 @@ class Overlay(private val ctx: Context) {
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = dp(8) }
                 isClickable = true
                 setOnClickListener {
-                    val v = pw?.text?.toString()
+                    val v = if (usePanel) field?.text?.toString() else pw?.text?.toString()
                     pw?.text?.clear()
+                    if (usePanel && typing) { stopTyping(); onTypingEnd() }
                     dismissPrompt()
                     onResult(i, v)
                 }
@@ -430,7 +459,7 @@ class Overlay(private val ctx: Context) {
         box.addView(row)
         box.rise()
         prompt = FrameLayout(ctx).apply { addView(box); setPadding(dp(12), 0, dp(12), 0) }
-        val focus = password || input
+        val focus = (password || input) && !usePanel
         val flags = if (focus) 0 else LP.FLAG_NOT_FOCUSABLE
         // 키보드를 쓰는 카드(비밀번호·답)는 위쪽, 나머지는 아래 통합 창 바로 위(겹치지 않게)
         wm.addView(prompt, lp(LP.MATCH_PARENT, LP.WRAP_CONTENT, flags or LP.FLAG_NOT_TOUCH_MODAL, if (focus) Gravity.TOP else Gravity.BOTTOM).apply {
@@ -440,9 +469,20 @@ class Overlay(private val ctx: Context) {
         pw?.requestFocus()
         // 오버레이 창은 키보드가 저절로 안 올라온다(실기기 12-22) → 창이 붙은 뒤 직접 부른다
         pw?.postDelayed({ ctx.getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(pw, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }, 200)
+        if (usePanel && !typing) startTyping()
     }
 
-    fun dismissPrompt() = ui { prompt?.let { runCatching { wm.removeView(it) } }; prompt = null }
+    /** 카드가 통합 창 입력칸으로 답을 받는 중이면, 보낸 글을 여기로(모델·일반 명령으로 가지 않는다 — 비밀번호 포함) */
+    private var answerTo: ((String) -> Unit)? = null
+
+    fun dismissPrompt() = ui {
+        prompt?.let { runCatching { wm.removeView(it) } }; prompt = null
+        if (answerTo != null) {
+            answerTo = null
+            if (typing) { stopTyping(); onTypingEnd() } // 말로 답했거나 작업이 멈춰 카드가 닫힘 → 열어 둔 키보드도
+            field?.apply { text?.clear(); hint = "말하거나 여기에 입력"; inputType = InputType.TYPE_CLASS_TEXT }
+        }
+    }
 
     fun destroy() { hideOperating(); subtitle(null); dismissPrompt(); cursorThread.quitSafely() }
 

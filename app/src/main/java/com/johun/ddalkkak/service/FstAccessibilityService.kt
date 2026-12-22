@@ -123,6 +123,11 @@ class FstAccessibilityService : AccessibilityService() {
 
     // 누르기·끌기 전에 작은 마우스가 그 자리로 미끄러져 간다(이전 자리에서 직선, 가속·감속 — 사용자 12-22)
     suspend fun tap(x: Int, y: Int): Boolean { overlay.moveCursor(x, y); overlay.cursorClick(); return gesture(GestureDescription.Builder().addStroke(stroke(pt(x, y), 0, 60)).build(), 60) }
+    /** 두 번 누르기(좋아요·확대): 한 제스처에 0.15초 간격 두 번 — 따로 보내면 사이가 길어 두 번 누르기로 안 잡힌다 */
+    suspend fun doubleTap(x: Int, y: Int): Boolean {
+        overlay.moveCursor(x, y); overlay.cursorClick()
+        return gesture(GestureDescription.Builder().addStroke(stroke(pt(x, y), 0, 50)).addStroke(stroke(pt(x, y), 150, 50)).build(), 200)
+    }
     suspend fun longPress(x: Int, y: Int): Boolean { overlay.moveCursor(x, y); overlay.cursorClick(900); return gesture(GestureDescription.Builder().addStroke(stroke(pt(x, y), 0, 900)).build(), 900) }
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long = 350): Boolean {
         overlay.moveCursor(x1, y1); overlay.dragCursor(x2, y2, ms)

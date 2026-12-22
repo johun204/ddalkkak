@@ -17,17 +17,18 @@ class Executor(private val svc: FstAccessibilityService) {
     suspend fun exec(a: Action, s: ScreenState, el: UiElement?, password: String? = null): String? {
         val node = el?.let { s.nodes[it.mark] }
         return when (a.type) {
-            "tap", "long_press" -> {
+            "tap", "long_press", "double_tap" -> {
                 val long = a.type == "long_press"
+                val double = a.type == "double_tap"
                 if (el != null && el.covered) {
-                    if (node != null && svc.clickNode(node, long)) null else uncover(s, el)
+                    if (node != null && svc.clickNode(node, long) && (!double || svc.clickNode(node))) null else uncover(s, el)
                 } else {
                     // 읽은 뒤 화면이 바뀌었으면 누르지 않는다(lusor 의 StaleRefError 생각): 그 요소가 사라졌거나 자리를 옮겼으면 거부
                     if (node != null && el != null && moved(node, el)) return STALE
                     val p = el?.let { Elements.visiblePoint(it.box, s.pip) } ?: return "누를 대상이 없어요"
                     if (s.pip?.contains(p.first, p.second) == true) return "딸깍 창 자리라 누르지 않았어요"
                     clearCover(p.first, p.second, s.pkg)?.let { return it }
-                    val ok = if (long) svc.longPress(p.first, p.second) else svc.tap(p.first, p.second)
+                    val ok = when { long -> svc.longPress(p.first, p.second); double -> svc.doubleTap(p.first, p.second); else -> svc.tap(p.first, p.second) }
                     if (ok) null else "제스처가 취소됐어요"
                 }
             }
@@ -69,7 +70,8 @@ class Executor(private val svc: FstAccessibilityService) {
                 val (pkg, _) = svc.resolveApp(a.app.orEmpty()) ?: return "'${a.app}' 앱을 찾지 못했어요"
                 if (svc.launch(pkg, fresh = a.amount == "fresh")) null else "앱을 열지 못했어요"
             }
-            "wait" -> { delay(2000); null }
+            // 말한 만큼 기다리기("3초 기다렸다가"). 초가 없으면 2초, 길어도 1분
+            "wait" -> { delay(((a.amount?.toDoubleOrNull() ?: 2.0).coerceIn(0.3, 60.0) * 1000).toLong()); null }
             else -> "모르는 동작 ${a.type}"
         }
     }

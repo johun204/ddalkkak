@@ -241,6 +241,15 @@ class FlowTest {
         assertNull(R.pick(two, "트"))
     }
 
+    @Test fun waitAndDoubleTap() {
+        val L = com.johun.ddalkkak.agent.Lines
+        val w = (L.parse("wait 3초") as com.johun.ddalkkak.agent.Lines.Cmd.Act).action
+        assertEquals("wait", w.type); assertEquals("3", w.amount)
+        assertNull((L.parse("wait") as com.johun.ddalkkak.agent.Lines.Cmd.Act).action.amount)
+        val d = (L.parse("double 5") as com.johun.ddalkkak.agent.Lines.Cmd.Act).action
+        assertEquals("double_tap", d.type); assertEquals(5, d.mark)
+    }
+
     @Test fun planContext() {
         val P = com.johun.ddalkkak.agent.Plan
         val c = P.context(listOf("릴스 눌러"), "[1] 탭 \"홈\"\n[2] 탭 \"릴스\"", listOf("'인스타 켜 줘' → 완료: 끝났어요 (Instagram)"))

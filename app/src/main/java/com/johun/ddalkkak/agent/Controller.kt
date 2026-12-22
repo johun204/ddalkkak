@@ -356,6 +356,7 @@ class Controller(private val app: App) {
                     // 새 화면이 다 뜰 때까지(앱·제목이 바뀌고 요소가 보일 때까지, 최대 3초) — 덜 뜬 화면('?')으로 끝 확인하던 것
                     var now = s.readScreen(withShot = false)
                     repeat(15) { if (now.pkg != null && now.elements.isNotEmpty() && !(now.pkg == screen.pkg && now.title == screen.title)) return@repeat; delay(200); now = s.readScreen(withShot = false) }
+                    now = stableScreen(s, now)
                     // 시작 위치로 간 것만으로 끝났을 수 있다("와이파이 설정 열어 줘", "유튜브 켜 줘") → 바로 끝 확인
                     cached = now
                     // 시작 위치로 간 직후엔 '끝났나'만 본다. 아직 아무 동작도 안 했으니 '어긋남'은 '아직'으로(다시 설계 기회를 헛쓰지 않게, 12-21)
@@ -446,8 +447,10 @@ class Controller(private val app: App) {
             if (result != null && err == null) return Result("완료", said.ifBlank { result.orEmpty() })
 
             s.settle(maxMs = if (done.lastOrNull()?.type == "open_app") 3000 else 2000)
-            val after = s.readScreen(withShot = false)
-            val changed = !after.sameAs(screen)
+            val after0 = s.readScreen(withShot = false)
+            val changed = !after0.sameAs(screen)
+            // 바뀌는 중이면 다 바뀔 때까지 보고 나서 끝 확인('빠름'에서 검색 결과가 뜨기 전에 확인해 검색을 되풀이하던 것, 12-22)
+            val after = if (changed) stableScreen(s, after0) else after0
             cached = after
             val outcome = err ?: if (changed) Judge.changeText(Judge.whereText(appName, screen.title, screen.elements.map { it.label }),
                 Judge.whereText(appName(after.pkg), after.title, after.elements.map { it.label }), screen.elements.map { it.label }, after.elements.map { it.label }) else "화면 그대로"
@@ -484,8 +487,8 @@ class Controller(private val app: App) {
     private suspend fun act(s: FstAccessibilityService, a: Action, screen: ScreenState, el0: UiElement?, t: Turn?): String? {
         val el = el0 ?: if (a.type == "type") screen.elements.firstOrNull { it.editable && !it.covered } else null
         val appPkg = if (a.type == "open_app") (s.resolveApp(a.app.orEmpty())?.first ?: return "'${a.app}' 앱이 설치돼 있지 않거나 꺼져 있어요") else null
-        val texts = if (a.type in setOf("tap", "long_press", "type")) screen.elements.map { it.label } + com.johun.ddalkkak.screen.ScreenReader.allText(s.rootInActiveWindow) else emptyList()
-        if (readOnly && el?.checked != null && a.type in setOf("tap", "long_press")) return "시험 중(읽기 전용)이라 스위치는 누르지 않아요"
+        val texts = if (a.type in setOf("tap", "long_press", "double_tap", "type")) screen.elements.map { it.label } + com.johun.ddalkkak.screen.ScreenReader.allText(s.rootInActiveWindow) else emptyList()
+        if (readOnly && el?.checked != null && a.type in setOf("tap", "long_press", "double_tap")) return "시험 중(읽기 전용)이라 스위치는 누르지 않아요"
         when (val v = Guardrails.check(a, el, screen.pkg, appPkg, app.prefs.rules(), texts)) {
             is Guardrails.Verdict.Blocked -> return v.reason
             Guardrails.Verdict.Password -> {
@@ -503,7 +506,7 @@ class Controller(private val app: App) {
         // 누르기 전 가리키기(동작 속도 설정). 그 사이 화면을 만지면 취소
         val delayMs = app.prefs.pointDelayMs
         val p = el?.let { Elements.visiblePoint(it.box, screen.pip) }
-        if (delayMs > 0 && p != null && a.type in setOf("tap", "long_press")) {
+        if (delayMs > 0 && p != null && a.type in setOf("tap", "long_press", "double_tap")) {
             s.overlay.pointing(p.first, p.second, delayMs.toLong())
             val p0 = System.currentTimeMillis()
             while (System.currentTimeMillis() - p0 < delayMs) { delay(40); if (t?.userTouched == true) break }
@@ -732,6 +735,22 @@ class Controller(private val app: App) {
         Log.i("FST_LIVE", "말함: $text")
         svc?.overlay?.subtitle(text.take(80))
         if (live && !quiet && app.prefs.speakResults) speakJob = scope.launch { voice.speak(text) }
+    }
+
+    /**
+     * 화면이 다 바뀔 때까지 기다린 화면: 0.4초 간격으로 두 번 읽어 요소가 같으면 그것(최대 maxMs).
+     * 동작 속도 '빠름'은 접근성 이벤트가 0.15초만 조용해도 다 됐다고 봐, 검색 결과가 불러와지기 전에 끝 확인을 했다(12-22).
+     */
+    private suspend fun stableScreen(s: FstAccessibilityService, first: ScreenState, maxMs: Long = 3000): ScreenState {
+        var cur = first
+        val t0 = System.currentTimeMillis()
+        while (System.currentTimeMillis() - t0 < maxMs) {
+            delay(400)
+            val next = s.readScreen(withShot = false)
+            if (next.sameAs(cur)) return next
+            cur = next
+        }
+        return cur
     }
 
     /** AI 호출: 그동안 통합 창 상태 점이 숨 쉰다(지금 AI 를 기다리는 중임을 보이게) */

@@ -28,10 +28,12 @@ object Lines {
 출력: 설명 없이 한 줄에 명령 하나, 먼저 할 것부터(첫 줄이 쓰이는 즉시 실행된다). 1~6줄(화면이 안 바뀌는 연속 동작은 한 번에, 예: 계산기 숫자들).
 tap 번호            (누르기)
 hold 번호           (길게 누르기)
+double 번호         (두 번 누르기: 좋아요, 사진·지도 확대)
 type 번호 글 enter  (입력칸에 글 입력. 엔터까지면 끝에 enter. 번호를 모르면 -)
 scroll up|down|left|right   (내용 쪽: 아래 내용을 보려면 down)
 swipe up|down|left|right    (손가락 쪽: 쇼츠·릴스 다음 영상은 swipe up)
-back / home / open 앱이름 / notifications(알림창 내리기) / recents(최근 앱) / wait
+back / home / open 앱이름 / notifications(알림창 내리기) / recents(최근 앱)
+wait 초             (기다리기. 사용자가 "3초 기다렸다가"처럼 시간을 말했으면 그 초, 아니면 숫자 없이. 이미 한 동작의 결과가 아직 덜 떴으면(불러오는 중) 같은 동작을 되풀이하지 말고 wait)
 replan 이유          (계획대로는 안 될 때: 필요한 앱이 없음, 계획과 다른 앱·화면에 와 있음 등. 앱이 계획을 다시 세운다)
 setting 키           (설정 화면 바로 열기. 키: wifi, bluetooth, display, sound, battery, location, apps, storage, about … 계획에 설정 화면이 있으면 설정 앱을 헤매지 말고 이것부터)
 point 번호 짧은설명 (묻기만 한 말: 누르지 말고 가리키기)
@@ -118,7 +120,8 @@ done 결과           (말한 일이 이 줄들로 끝나면 마지막 줄에. �
             "home" -> Cmd.Act(Action("home"))
             "notifications" -> Cmd.Act(Action("notifications"))
             "recents" -> Cmd.Act(Action("recents"))
-            "wait" -> Cmd.Act(Action("wait"))
+            "wait" -> Cmd.Act(Action("wait", amount = Regex("""\d+(\.\d+)?""").find(rest)?.value))
+            "double", "double_tap", "doubletap" -> mark(rest)?.let { Cmd.Act(Action("double_tap", mark = it, confirm = confirm)) }
             "open" -> rest.takeIf { it.isNotBlank() }?.let { Cmd.Act(Action("open_app", app = it)) }
             "setting" -> rest.trim().lowercase().takeIf { it in Plan.SETTINGS }?.let { Cmd.Act(Action("open_setting", app = it)) }
             "point" -> mark(rest.substringBefore(' '))?.let { Cmd.Act(Action("point", mark = it, text = rest.substringAfter(' ', "").ifBlank { "여기예요" })) }

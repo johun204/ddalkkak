@@ -41,8 +41,8 @@ object Guardrails {
         if (pkg != null && pkg in rules.blockedApps && a.type !in setOf("back", "home", "recents", "wait", "ask", "done", "open_app"))
             return Verdict.Blocked("손대지 않을 앱 화면이에요")
         if (a.type == "type" && target?.password == true) return Verdict.Password
-        val acts = a.type in setOf("tap", "long_press", "type")
-        val presses = a.type in setOf("tap", "long_press") || (a.type == "type" && a.submit)
+        val acts = a.type in setOf("tap", "long_press", "double_tap", "type")
+        val presses = a.type in setOf("tap", "long_press", "double_tap") || (a.type == "type" && a.submit)
         val label = target?.label.orEmpty()
         if (acts) {
             if (presses) rules.keywords.firstOrNull { it.isNotBlank() && label.contains(it.trim(), true) }
@@ -59,7 +59,7 @@ object Guardrails {
 
     /** 기본 낱말 규칙 — AI 판정이 없는 동작의 확인, 그리고 AI 가 이것과 다르게 본 경우를 조작 기록에 남기는 데 쓴다 */
     fun keywordHit(a: Action, target: UiElement?): Verdict.Confirm? {
-        if (a.type !in setOf("tap", "long_press")) return null
+        if (a.type !in setOf("tap", "long_press", "double_tap")) return null
         val label = target?.label.orEmpty()
         if (label.isBlank()) return null
         if (isSend(label)) return Verdict.Confirm(Kind.SEND, "'$label' 를 누르면 다른 사람에게 전달돼요")
