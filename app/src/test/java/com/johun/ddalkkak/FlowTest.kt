@@ -266,6 +266,20 @@ class FlowTest {
         assertEquals("화면 바뀜 (새로 보임: 둘째 영상)", Judge.changeText("Y", "Y", listOf("좋아요", "첫 영상"), listOf("좋아요", "둘째 영상")))
     }
 
+    @Test fun phrases() {
+        val P = com.johun.ddalkkak.agent.Phrase
+        assertEquals("‘검색’ 누르는 중", P.doing(Action("tap", mark = 3), "검색"))
+        assertEquals("버튼 누르는 중", P.doing(Action("tap", mark = 3), ""))
+        assertEquals("‘고양이’ 쓰는 중", P.doing(Action("type", text = "고양이"), "검색창"))
+        assertEquals("3초 기다리는 중", P.doing(Action("wait", amount = "3"), null))
+        assertEquals("‘블루투스’ 설정 여는 중", P.doing(Action("open_setting", app = "bluetooth"), null))
+        assertEquals("끝까지 못 했어요. 앱이 없어요", P.end(com.johun.ddalkkak.agent.Result("막힘", "앱이 없어요")))
+        val nl = System.lineSeparator()
+        val raw = listOf("목표 블루투스 켜기", "시작 설정:bluetooth", "단계 스위치 켜기", "끝 켜짐", "위험 없음", "마침 블루투스를 켰어요").joinToString(nl)
+        assertEquals("블루투스를 켰어요", com.johun.ddalkkak.agent.Plan.parse(raw, "켜 줘")!!.done)
+        assertEquals("다 했어요", com.johun.ddalkkak.agent.Plan.parse(raw.substringBeforeLast(nl), "켜 줘")!!.done)
+    }
+
     @Test fun planContext() {
         val P = com.johun.ddalkkak.agent.Plan
         val c = P.context(listOf("릴스 눌러"), "[1] 탭 \"홈\"\n[2] 탭 \"릴스\"", listOf("'인스타 켜 줘' → 완료: 끝났어요 (Instagram)"))

@@ -17,6 +17,8 @@ data class Plan(
     val answer: String? = null,
     /** 들린 말이 애매해 사용자에게 되물을 후보들(있으면 실행하지 않고 묻는다) */
     val choices: List<String> = emptyList(),
+    /** 끝났을 때 사용자에게 할 한마디("고양이 영상을 찾았어요"). 모델이 안 쓰면 기본 문구 */
+    val done: String = Phrase.DONE,
 ) {
     sealed interface Start {
         /** 지금 화면에서 이어서 */
@@ -67,6 +69,7 @@ data class Plan(
 단계 할 일을 순서대로, ' > ' 로 구분(1~5개)
 끝 다 됐을 때 화면이 어떤 상태인지(밀기·누르기 같은 동작 자체가 일이면 "○○을 N번 함")
 위험 없음 | 보내기 | 결제 | 삭제
+마침 다 됐을 때 사용자에게 할 말 한마디("~했어요"체, 20자 안)
 폰을 만질 필요 없는 질문·인사일 때만 대신 한 줄: 답 짧은 답 ("열어/보여 줘/해 줘"는 답이 아니라 행동으로 설계)
 규칙: 시킨 것만 한다(앱을 열라면 여는 것으로 끝). 사람이 손으로 하는 동작(누르기·두 번 누르기·길게 누르기·밀기·스크롤·입력·"3초 기다리기")을 말하면 말한 순서·횟수·시간 그대로 단계에 담는다. 말이 [지금 화면 항목]에 있는 것(이름이 같거나 발음이 비슷)을 가리키면 지금 화면에서 하는 일이니 시작은 '지금'. 지금 화면과 상관없는 일이면 '지금'을 고르지 않는다.
 [인식 후보]가 둘 이상이고 그중 둘 이상이 지금 화면·맥락에 똑같이 맞아 어느 쪽인지 가릴 수 없을 때만 계획 대신 한 줄: 되묻기 후보1 | 후보2 (후보는 [인식 후보]의 말 그대로). 하나가 화면·맥락에 맞으면 그걸로 계획하고 되묻지 않는다.
@@ -79,6 +82,7 @@ data class Plan(
 단계 블루투스 스위치 켜기
 끝 블루투스 스위치가 켜져 있음
 위험 없음
+마침 블루투스를 켰어요
 예시 2
 [말] 유튜브에서 강아지 영상 찾아 줘
 목표 유튜브에서 강아지 영상 검색
@@ -86,6 +90,7 @@ data class Plan(
 단계 검색 누르기 > 강아지 입력하고 엔터
 끝 강아지 검색 결과가 보임
 위험 없음
+마침 강아지 영상을 찾았어요
 예시 3
 [말] 뉴스 눌러   [인식 후보] 릴스 눌러   [지금 화면 항목]에 "릴스" 탭이 있음
 목표 릴스 탭 누르기
@@ -93,6 +98,7 @@ data class Plan(
 단계 릴스 탭 누르기
 끝 릴스 화면이 보임
 위험 없음
+마침 릴스를 열었어요
 예시 4
 [말] 고마워
 답 천만에요
@@ -113,10 +119,10 @@ data class Plan(
                 ?.let { return Plan(said, Start.Here, emptyList(), "", choices = it.take(4)) }
             val steps = kv["단계"]?.split('>', '→')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
             if (kv["목표"].isNullOrBlank() || steps.isEmpty()) return null
-            return Plan(kv.getValue("목표"), start(kv["시작"].orEmpty()), steps.take(6), kv["끝"].orEmpty().ifBlank { kv.getValue("목표") }, kv["위험"].orEmpty().ifBlank { "없음" })
+            return Plan(kv.getValue("목표"), start(kv["시작"].orEmpty()), steps.take(6), kv["끝"].orEmpty().ifBlank { kv.getValue("목표") }, kv["위험"].orEmpty().ifBlank { "없음" }, done = kv["마침"].orEmpty().trim('"', '“', '”').ifBlank { Phrase.DONE })
         }
 
-        private val KEYS = setOf("목표", "시작", "단계", "끝", "위험", "답", "되묻기")
+        private val KEYS = setOf("목표", "시작", "단계", "끝", "위험", "마침", "답", "되묻기")
 
         fun start(s: String): Start {
             val t = s.trim()

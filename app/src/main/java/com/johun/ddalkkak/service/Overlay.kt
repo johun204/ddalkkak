@@ -52,6 +52,8 @@ class Overlay(private val ctx: Context) {
     companion object {
         /** MotionEvent.FLAG_IS_ACCESSIBILITY_EVENT(숨김 상수 0x800). 폴드8 실측: FST 제스처는 dev=-1·flags=2048, 손가락은 dev=9·flags=0 */
         private const val FLAG_IS_ACCESSIBILITY_EVENT = 0x800
+        /** AI 가 접근성 제스처로 보낸 터치(adb 시험 터치는 장치 번호가 없어도 사람이 누른 것으로 친다) */
+        private fun byAi(e: MotionEvent) = (e.flags and FLAG_IS_ACCESSIBILITY_EVENT) != 0
         fun isInjected(deviceId: Int, flags: Int) = deviceId < 0 || (flags and FLAG_IS_ACCESSIBILITY_EVENT) != 0
     }
 
@@ -59,11 +61,20 @@ class Overlay(private val ctx: Context) {
     fun ownActionRecent() = SystemClock.elapsedRealtime() < gestureUntil
 
     private var border: EdgeFrameView? = null
-    /** 아래쪽 통합 창: 상태·인식 글자 + 마이크 파형 + 입력칸(음성·채팅을 한 창으로, 사용자 12-22) */
+    /**
+     * 아래쪽 통합 창(사용자 12-22 시안 1): 평소엔 한 줄(움직이는 도형 + 시킨 말·진행 문구 + 멈춤)만. 누르면 파형·입력칸까지 펼쳐지고 다시 누르면 접힌다.
+     * 작업 없이 듣는 동안엔 파형이, 답을 받을 땐 입력칸이 저절로 나온다.
+     */
     private var banner: LinearLayout? = null
     private var bannerText: TextView? = null
     private var wave: WaveView? = null
     private var field: EditText? = null
+    private var shape: ClickShape? = null
+    private var goalText: TextView? = null
+    private var foot: View? = null
+    private var goal: String? = null
+    private var expanded = false
+    private var hearing = false
     private var typing = false
     /** 키보드 높이(px). 키보드가 올라오면 통합 창을 그 위로 */
     private var imeH = 0
@@ -120,7 +131,15 @@ class Overlay(private val ctx: Context) {
         setPadding(dp(size / 5), dp(size / 5), dp(size / 5), dp(size / 5))
         background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(bg) }
         layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)).apply { marginStart = dp(10) }
-        setOnClickListener { if (!ownActionRecent()) onTap() }
+        onRealTap(onTap)
+    }
+
+    /** 사람이 누른 것만(AI 가 보낸 터치는 무시). 예전엔 AI 동작 뒤 1초 남짓을 통째로 무시해 작업 중 '멈춤'이 잘 안 눌렸다 */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun View.onRealTap(f: () -> Unit) {
+        var fake = false
+        setOnTouchListener { _, e -> fake = byAi(e); false }
+        setOnClickListener { if (!fake) f() }
     }
 
     /** 알약 입력칸 */
@@ -136,43 +155,54 @@ class Overlay(private val ctx: Context) {
     private fun View.rise() { alpha = 0f; translationY = dp(14).toFloat(); animate().alpha(1f).translationY(0f).setDuration(220).setInterpolator(android.view.animation.DecelerateInterpolator()).start() }
 
     private fun makePanel() {
-        val dot = View(ctx).apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Brand.AZURE) }
-            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(10) }
-        }
-        val tv = TextView(ctx).apply { setTextColor(Color.WHITE); textSize = 15f; typeface = medium; maxLines = 2; setLineSpacing(0f, 1.15f); layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
+        val sh = ClickShape(ctx).apply { layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(12) } }
+        val gt = TextView(ctx).apply { setTextColor(Color.parseColor("#A9BACA")); textSize = 13f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; visibility = View.GONE }
+        val tv = TextView(ctx).apply { setTextColor(Color.WHITE); textSize = 15f; typeface = medium; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.1f) }
         val top = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            clipChildren = false // 숨 쉬는 점이 커질 때 잘리지 않게
-            addView(dot); addView(tv); addView(iconButton(com.johun.ddalkkak.R.drawable.ic_ov_stop, Color.parseColor("#E5EF4444"), 36) { onStopTap() })
+            addView(sh)
+            addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f); addView(gt); addView(tv) })
+            addView(iconButton(com.johun.ddalkkak.R.drawable.ic_ov_stop, Color.parseColor("#26FFFFFF"), 38) { onStopTap() })
         }
-        val w = WaveView(ctx, density).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(10) } }
+        val w = WaveView(ctx, density).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(34)).apply { topMargin = dp(10) }; visibility = View.GONE }
         val et = pillField("말하거나 여기에 입력").apply {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             setOnEditorActionListener { _, _, _ -> send(); true }
             // 창이 평소엔 포커스를 받지 않으므로(다른 앱 입력을 가로채지 않게) 입력칸을 누를 때만 받게 바꾼다
-            setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_UP && !typing && !isInjected(e.deviceId, e.flags)) startTyping(); false }
+            setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_UP && !typing && !byAi(e)) startTyping(); false }
         }
         val bottom = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+            visibility = View.GONE
             addView(et); addView(iconButton(com.johun.ddalkkak.R.drawable.ic_ov_send, Brand.AZURE, 42) { send() })
         }
         banner = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(14), dp(14), dp(14))
+            setPadding(dp(16), dp(10), dp(10), dp(10))
             background = glass()
-            clipChildren = false
+            onRealTap { expanded = !expanded; if (!expanded) stopTyping(); layoutPanel() }
             addView(top); addView(w); addView(bottom)
             addOnLayoutChangeListener { _, _, t, _, b2, _, ot, _, ob -> if (b2 - t != ob - ot) placePrompt() }
             rise()
         }
-        bannerText = tv; wave = w; field = et; statusDot = dot; thinkN = 0
+        bannerText = tv; wave = w; field = et; shape = sh; goalText = gt; foot = bottom
+        expanded = false
+        layoutPanel()
         wm.addView(banner, lp(LP.MATCH_PARENT, LP.WRAP_CONTENT, LP.FLAG_NOT_FOCUSABLE, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            y = panelY(); width = (ctx.resources.displayMetrics.widthPixels * 0.94).toInt()
+            y = panelY(); width = (ctx.resources.displayMetrics.widthPixels * 0.75).toInt() // 예전 폭(94%)의 80%(사용자 12-22)
         })
         removeSubtitle()
         main.removeCallbacks(trackIme); main.post(trackIme)
+    }
+
+    /** 지금 상태에 맞는 줄만 보인다(새로 나오는 줄은 살짝 떠오르게) */
+    private fun layoutPanel() {
+        fun View.show(on: Boolean) { if (on != (visibility == View.VISIBLE)) { visibility = if (on) View.VISIBLE else View.GONE; if (on) rise() } }
+        foot?.show(expanded || typing || answerTo != null)
+        wave?.show(hearing && !typing && (goal == null || expanded))
+        if (answerTo == null) field?.hint = if (goal == null) "말하거나 여기에 입력" else "더 시킬 일이 있나요?"
+        goalText?.let { it.text = goal; it.visibility = if (goal == null) View.GONE else View.VISIBLE }
     }
 
     /** 통합 창 위치(아래에서): 키보드가 있으면 그 바로 위, 없으면 앱 하단 탭 막대를 덜 가리게 살짝 띄운다(사용자 12-22) */
@@ -189,6 +219,7 @@ class Overlay(private val ctx: Context) {
 
     private fun startTyping() {
         typing = true; imeSeenAt = 0L
+        layoutPanel()
         setPanelFocusable(true)
         onTypingStart()
         field?.let { f ->
@@ -203,6 +234,7 @@ class Overlay(private val ctx: Context) {
         field?.text?.clear()
         val was = typing
         stopTyping()
+        expanded = false; layoutPanel()
         answerTo?.let { cb -> if (was) onTypingEnd(); cb(t); return }
         if (t.isNotEmpty()) onSend(t) else if (was) onTypingEnd()
     }
@@ -212,6 +244,7 @@ class Overlay(private val ctx: Context) {
         typing = false
         field?.let { ctx.getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken, 0); it.clearFocus() }
         imeH = 0
+        expanded = false; layoutPanel()
         setPanelFocusable(false)
         placePrompt()
         updateScrim()
@@ -255,23 +288,38 @@ class Overlay(private val ctx: Context) {
         }
     }
 
-    fun banner(text: String) = ui { bannerText?.text = text }
+    /** 진행 문구. 여러 개면 오래 걸릴 때 2.6초마다 차례로(마지막에서 멈춤) */
+    fun banner(text: String, vararg more: String) = ui { shape?.done = false; phrases = listOf(text, *more); phraseAt = 0; main.removeCallbacks(nextPhrase); nextPhrase.run() }
+    fun banner(texts: List<String>) = banner(texts.first(), *texts.drop(1).toTypedArray())
+    private var phrases = emptyList<String>()
+    private var phraseAt = 0
+    private val nextPhrase: Runnable = object : Runnable {
+        override fun run() {
+            setSay(phrases.getOrNull(phraseAt) ?: return)
+            if (++phraseAt < phrases.size) main.postDelayed(this, 2600)
+        }
+    }
 
-    private var statusDot: View? = null
-    private var thinkN = 0
-    /** AI 를 부르는 동안 상태 점이 숨 쉬듯 커졌다 작아진다(겹쳐 불러도 마지막이 끝나야 멈춤) */
-    fun thinking(on: Boolean) = ui {
-        thinkN = (thinkN + if (on) 1 else -1).coerceAtLeast(0)
-        val d = statusDot ?: return@ui
-        if (thinkN > 0 && d.tag == null) {
-            d.tag = android.animation.AnimatorSet().apply {
-                playTogether(listOf("scaleX", "scaleY").map { android.animation.ObjectAnimator.ofFloat(d, it, 1f, 1.7f) } + android.animation.ObjectAnimator.ofFloat(d, "alpha", 1f, 0.35f))
-                childAnimations.forEach { (it as android.animation.ValueAnimator).apply { repeatCount = android.animation.ValueAnimator.INFINITE; repeatMode = android.animation.ValueAnimator.REVERSE } }
-                duration = 450; start()
-            }
-        } else if (thinkN == 0) {
-            (d.tag as? android.animation.Animator)?.cancel(); d.tag = null
-            d.scaleX = 1f; d.scaleY = 1f; d.alpha = 1f
+    /** 문구 바꾸기: 새 문구가 아래에서 살짝 떠오른다 */
+    private fun setSay(text: String, animate: Boolean = true) {
+        val v = bannerText ?: return
+        v.animate().cancel()
+        if (!animate || v.text.isNullOrEmpty()) { v.text = text; v.alpha = 1f; v.translationY = 0f; return }
+        if (v.text.toString() == text) { v.alpha = 1f; v.translationY = 0f; return }
+        // 먼저 사라지게 하면 화면 읽기로 바쁠 때 빈 채로 멈춰 보인다 → 새 문구를 바로 놓고 떠오르게만
+        v.text = text; v.alpha = 0.45f; v.translationY = dp(6).toFloat()
+        v.animate().alpha(1f).translationY(0f).setDuration(220).start()
+    }
+
+    /** 문구 위에 작게 보이는 '시킨 말'. null 이면 작업이 없는 것 */
+    fun goal(text: String?) = ui { if (goal != text) { goal = text; layoutPanel() } }
+
+    /** 끝: 도형이 체크로 바뀌고 결과 한마디 */
+    fun finish(text: String) = ui {
+        main.removeCallbacks(nextPhrase)
+        if (bannerText != null) { removeSubtitle(); setSay(text); shape?.done = true } else {
+            subtitle(text)
+            subtitle?.setCompoundDrawablesRelativeWithIntrinsicBounds(com.johun.ddalkkak.R.drawable.ic_ov_check, 0, 0, 0)
         }
     }
 
@@ -304,17 +352,21 @@ class Overlay(private val ctx: Context) {
         border?.stop()
         stopTyping()
         listOf(border, marks, banner).forEach { v -> v?.let { runCatching { wm.removeView(it) } } }
-        (statusDot?.tag as? android.animation.Animator)?.cancel()
-        border = null; marks = null; banner = null; bannerText = null; wave = null; field = null; statusDot = null; thinkN = 0
+        main.removeCallbacks(nextPhrase)
+        border = null; marks = null; banner = null; bannerText = null; wave = null; field = null; shape = null; goalText = null; foot = null; goal = null; expanded = false
         onCursor { pointer?.let { runCatching { wm.removeView(it) } }; pointer = null }
         stopWatcher()
     }
 
     /** 음성 모드에서 배너만(목표 없이) 보여 줄 때. */
-    fun showVoiceBanner(text: String) { showOperating(); banner(text); ui { border?.visibility = View.GONE } }
+    fun showVoiceBanner(text: String) { showOperating(); goal(null); banner(text); ui { border?.visibility = View.GONE } }
 
     /** 음성을 듣는 동안 화면 테두리를 따라 도는 빛(빅스비·제미나이의 듣는 중 표시처럼). 터치는 그대로 통과. */
     fun listening(on: Boolean) = ui {
+        // 파형 줄: 인식기는 말 사이에 잠깐씩 끊겼다 다시 켜지므로, 꺼짐은 1초 뒤에 반영(창이 들썩이지 않게)
+        main.removeCallbacks(hearOff)
+        if (on) { if (!hearing) { hearing = true; layoutPanel() }; if (phrases == listOf(com.johun.ddalkkak.agent.Phrase.READY)) banner(com.johun.ddalkkak.agent.Phrase.LISTEN) }
+        else main.postDelayed(hearOff, 1000)
         if (on && glow == null) {
             glow = EdgeFrameView(ctx, density, spin = true).also { wm.addView(it, lp(LP.MATCH_PARENT, LP.MATCH_PARENT, passThrough)) }
         } else if (!on) {
@@ -323,6 +375,7 @@ class Overlay(private val ctx: Context) {
         }
     }
 
+    private val hearOff: Runnable = Runnable { hearing = false; layoutPanel() }
     private fun removeSubtitle() { subtitle?.let { runCatching { wm.removeView(it) } }; subtitle = null }
     private val hideSubtitle: Runnable = Runnable { subtitle(null) }
 
@@ -338,19 +391,23 @@ class Overlay(private val ctx: Context) {
     fun subtitle(text: String?): Unit = ui {
         // 통합 창이 있으면 그 상태 줄에(따로 떠서 겹치지 않게)
         // 그 전에 떠 있던 자막은 치운다(다음 작업을 바로 시작하면 "끝났어요"가 창 밑에 계속 남던 것, 12-22)
-        bannerText?.let { b -> if (!text.isNullOrBlank()) b.text = text; removeSubtitle(); return@ui }
+        if (bannerText != null) {
+            if (!text.isNullOrBlank()) { main.removeCallbacks(nextPhrase); shape?.done = false; setSay(text, animate = false) }
+            removeSubtitle(); return@ui
+        }
         main.removeCallbacks(hideSubtitle)
         if (!text.isNullOrBlank()) main.postDelayed(hideSubtitle, 4000)
         if (text.isNullOrBlank()) { removeSubtitle(); return@ui }
         if (subtitle == null) {
             subtitle = TextView(ctx).apply {
-                setTextColor(Color.WHITE); textSize = 16f; typeface = medium; setPadding(dp(20), dp(12), dp(20), dp(12)); gravity = Gravity.CENTER
+                setTextColor(Color.WHITE); textSize = 16f; typeface = medium; setPadding(dp(20), dp(12), dp(20), dp(12)); gravity = Gravity.CENTER; compoundDrawablePadding = dp(8)
                 background = glass(999)
                 rise()
             }
             wm.addView(subtitle, lp(LP.WRAP_CONTENT, LP.WRAP_CONTENT, passThrough, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { y = dp(40) })
         }
         subtitle?.text = text
+        subtitle?.setCompoundDrawablesRelative(null, null, null, null)
     }
 
     /** 후보 요소에 노란 테두리(없애려면 null) */
@@ -474,6 +531,7 @@ class Overlay(private val ctx: Context) {
         pw?.requestFocus()
         // 오버레이 창은 키보드가 저절로 안 올라온다(실기기 12-22) → 창이 붙은 뒤 직접 부른다
         pw?.postDelayed({ ctx.getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(pw, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }, 200)
+        layoutPanel()
         if (usePanel && !typing) startTyping()
     }
 
@@ -485,7 +543,8 @@ class Overlay(private val ctx: Context) {
         if (answerTo != null) {
             answerTo = null
             if (typing) { stopTyping(); onTypingEnd() } // 말로 답했거나 작업이 멈춰 카드가 닫힘 → 열어 둔 키보드도
-            field?.apply { text?.clear(); hint = "말하거나 여기에 입력"; inputType = InputType.TYPE_CLASS_TEXT }
+            field?.apply { text?.clear(); inputType = InputType.TYPE_CLASS_TEXT }
+            layoutPanel()
         }
     }
 
@@ -541,13 +600,13 @@ class Overlay(private val ctx: Context) {
 private class EdgeFrameView(ctx: Context, private val density: Float, private val spin: Boolean) : View(ctx) {
     private val colors = intArrayOf(Brand.AZURE, Brand.SKY, Brand.AZURE, Brand.BLUE, Brand.AZURE)
     private val band = Paint(Paint.ANTI_ALIAS_FLAG)
-    /** 안쪽 번짐: 흐림 필터(소프트웨어로 매 프레임 전체 화면을 그려 앱 전체 프레임이 61ms 로 끊김, 12-22) 대신 굵기가 다른 선 셋을 옅게 겹친다 — GPU 로 그린다 */
+    /** 안쪽 번짐: 흐림 필터(소프트웨어로 매 프레임 전체 화면을 그려 앱 전체 프레임이 61ms 로 끊김, 12-22) 대신 굵기가 다른 선 열둘을 아주 옅게 겹친다 — GPU 로 그린다 */
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val frame = Path()
     private val inner = RectF()
     private val m = android.graphics.Matrix()
     private var t = 0f
-    private val thick get() = (if (spin) 5f else 4f) * density
+    private val thick get() = (if (spin) 3f else 2f) * density
     private val anim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
         duration = if (spin) 2400 else 1800; repeatCount = android.animation.ValueAnimator.INFINITE
         if (!spin) repeatMode = android.animation.ValueAnimator.REVERSE
@@ -582,7 +641,7 @@ private class EdgeFrameView(ctx: Context, private val density: Float, private va
     override fun onDraw(c: Canvas) {
         if (spin) { m.setRotate(t * 360f, width / 2f, height / 2f); band.shader?.setLocalMatrix(m); glow.shader?.setLocalMatrix(m) }
         val base = if (spin) 150 else (70 + 90 * t).toInt()
-        for (i in 1..3) { glow.strokeWidth = i * 9 * density; glow.alpha = base / (i + 1); c.drawRoundRect(inner, innerR, innerR, glow) }
+        for (i in 1..12) { glow.strokeWidth = i * 3.2f * density; glow.alpha = base / 11; c.drawRoundRect(inner, innerR, innerR, glow) }
         c.drawPath(frame, band)
     }
 }
