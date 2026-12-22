@@ -361,7 +361,7 @@ class Controller(private val app: App) {
                     cached = now
                     // 시작 위치로 간 직후엔 '끝났나'만 본다. 아직 아무 동작도 안 했으니 '어긋남'은 '아직'으로(다시 설계 기회를 헛쓰지 않게, 12-21)
                     if (err == null && check(t, now) == Lines.Verdict.Done && t.mailbox.isEmpty())
-                        return Result("완료", "끝났어요 (${Judge.whereText(appName(now.pkg), now.title, now.elements.map { it.label })})")
+                        return Result("완료", "끝났어요 (${Judge.whereText(appName(now.pkg), now.title, now.texts)})")
                     continue
                 }
             }
@@ -369,8 +369,8 @@ class Controller(private val app: App) {
             // 모델 한 번: 줄이 끝나는 대로 실행
             val shot = screen.shot
             val req = EngineRequest(Lines.SYSTEM,
-                Lines.user(t.goal, t.plan.text(), t.history, t.amendments, Judge.whereText(appName, screen.title, screen.elements.map { it.label }),
-                    AppTips.of(app, screen.pkg), Judge.goalHint(t.goal, appName, screen.elements), Elements.compact(screen.elements, screen.w, screen.h)),
+                Lines.user(t.goal, t.plan.text(), t.history, t.amendments, Judge.whereText(appName, screen.title, screen.texts),
+                    AppTips.of(app, screen.pkg), Judge.goalHint(t.goal, appName, screen.elements), screen.describe()),
                 shot?.let { SetOfMark.draw(it, screen.elements, screen.pip) })
             val done = mutableListOf<Action>()
             var result: String? = null
@@ -452,14 +452,14 @@ class Controller(private val app: App) {
             // 바뀌는 중이면 다 바뀔 때까지 보고 나서 끝 확인('빠름'에서 검색 결과가 뜨기 전에 확인해 검색을 되풀이하던 것, 12-22)
             val after = if (changed) stableScreen(s, after0) else after0
             cached = after
-            val outcome = err ?: if (changed) Judge.changeText(Judge.whereText(appName, screen.title, screen.elements.map { it.label }),
-                Judge.whereText(appName(after.pkg), after.title, after.elements.map { it.label }), screen.elements.map { it.label }, after.elements.map { it.label }) else "화면 그대로"
+            val outcome = err ?: if (changed) Judge.changeText(Judge.whereText(appName, screen.title, screen.texts),
+                Judge.whereText(appName(after.pkg), after.title, after.texts), screen.allLabels, after.allLabels) else "화면 그대로"
             t.history += "${t.step}. ${done.joinToString(", ") { it.describe() + (if (it.mark != null) " '${screen.element(it.mark)?.label?.take(15).orEmpty()}'" else "") }} → $outcome"
             val last = done.lastOrNull() ?: Action("wait")
             // 끝 판정은 모델에게 따로 묻는다(글자 규칙 대신, 정확도 우선 — 사용자 12-21)
             if (wantReplan != null) { replan(t, "실행 중 발견: $wantReplan", steps)?.let { return it }; continue }
             if (err == null && changed) when (val v = check(t, after)) {
-                Lines.Verdict.Done -> if (t.mailbox.isEmpty()) return Result("완료", "끝났어요 (${Judge.whereText(appName(after.pkg), after.title, after.elements.map { it.label })})")
+                Lines.Verdict.Done -> if (t.mailbox.isEmpty()) return Result("완료", "끝났어요 (${Judge.whereText(appName(after.pkg), after.title, after.texts)})")
                 is Lines.Verdict.Off -> { replan(t, v.why, steps)?.let { return it }; recovered = false; stuckSig = null; detector.reset(); continue }
                 Lines.Verdict.NotYet -> {}
             }
@@ -570,10 +570,10 @@ class Controller(private val app: App) {
         val raw = runCatching {
             t.modelCalls++
             val feedback = t.replanWhy?.let { why -> Plan.feedback(t.plan, t.history, why) }.orEmpty()
-            val ctx = Plan.context(Judge.altsText(lastAlts, lastScores).filter { it != t.goal }, Elements.compact(screen.elements, screen.w, screen.h), synchronized(recent) { recent.toList() })
+            val ctx = Plan.context(Judge.altsText(lastAlts, lastScores).filter { it != t.goal }, screen.describe(), synchronized(recent) { recent.toList() })
             Log.i("FST_LIVE", "계획 맥락: " + ctx.replace('\n', '⏎').take(400))
             thinking { engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal + Judge.altsText(lastAlts, lastScores).filter { it != t.goal }.takeIf { it.isNotEmpty() }?.let { "   (음성 인식, 다른 후보: ${it.joinToString(" / ")})" }.orEmpty(),
-                Judge.whereText(appName, screen.title, screen.elements.map { it.label }), appLabels) + ctx + feedback, maxOutputTokens = 160, timeoutMs = 12_000)) }
+                Judge.whereText(appName, screen.title, screen.texts), appLabels) + ctx + feedback, maxOutputTokens = 160, timeoutMs = 12_000)) }
         }.getOrNull().orEmpty()
         val plan = Plan.parse(raw, t.goal) ?: return Plan.fallback(t.goal).also { Log.i("FST_LIVE", "계획 틀 못 지킴: ${raw.take(120)}") }
         if (plan.choices.isEmpty()) return plan
@@ -583,7 +583,7 @@ class Controller(private val app: App) {
         Log.i("FST_LIVE", "되묻기 무시(들린 후보 아님): ${plan.choices}")
         val again = runCatching {
             t.modelCalls++
-            thinking { engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal, Judge.whereText(appName, screen.title, screen.elements.map { it.label }), appLabels) +
+            thinking { engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal, Judge.whereText(appName, screen.title, screen.texts), appLabels) +
                 System.lineSeparator() + "[문제] 되묻지 말고 계획을 세운다(들린 말은 하나뿐이다). 대상이 불분명하면 지금 화면·[이전 대화]로 짐작하고, 정말 모르면 답 한 줄로 무엇을 할지 묻는다.",
                 maxOutputTokens = 160, timeoutMs = 12_000)) }
         }.getOrNull().orEmpty()
@@ -595,11 +595,11 @@ class Controller(private val app: App) {
      * 어긋남이면 다시 설계한다(크롬 대신 Google Home 이 열리고도 그 안에서 이것저것 시도하던 것, 12-21). 알아듣지 못하면 '아직'.
      */
     private suspend fun check(t: Turn, now: ScreenState): Lines.Verdict {
-        val where = Judge.whereText(appName(now.pkg), now.title, now.elements.map { it.label })
+        val where = Judge.whereText(appName(now.pkg), now.title, now.texts)
         progress(t, "다 됐는지 확인하는 중")
         val raw = runCatching {
             t.modelCalls++
-            thinking { engine.call(EngineRequest(Lines.VERIFY, Lines.verifyUser(t.goal, t.plan.text(), t.history, where, Elements.compact(now.elements, now.w, now.h)),
+            thinking { engine.call(EngineRequest(Lines.VERIFY, Lines.verifyUser(t.goal, t.plan.text(), t.history, where, now.describe()),
                 maxOutputTokens = 40, timeoutMs = 9000)) }
         }.getOrNull().orEmpty()
         Log.i("FST_LIVE", "점검 '${t.goal}' ($where): ${raw.trim().take(60)}")

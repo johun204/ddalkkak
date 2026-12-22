@@ -18,6 +18,8 @@ class ScreenState(
     val readMs: Long,
     /** 앞 앱 창의 제목(접근성 창 title, 예: "연결", "폰 정보") */
     val title: String = "",
+    /** 누를 수 없는 일반 글자(영상 제목·계산 결과·본문). 요소 이름과 겹치는 것은 뺀다 */
+    val texts: List<String> = emptyList(),
 ) {
     val sig = Elements.signature(elements)
     val shotHash = shot?.let(::aHash) ?: 0L
@@ -25,7 +27,15 @@ class ScreenState(
     fun element(mark: Int?) = mark?.let { m -> elements.firstOrNull { it.mark == m } }
 
     /** 확인 카드용으로 나중에 찍은 스크린샷을 붙인 사본 */
-    fun withShot(b: Bitmap?) = ScreenState(elements, nodes, pkg, w, h, b, captureBlocked || b == null, pip, readMs, title)
+    fun withShot(b: Bitmap?) = ScreenState(elements, nodes, pkg, w, h, b, captureBlocked || b == null, pip, readMs, title, texts)
+
+    /** 화면에 보이는 모든 글자(요소 이름 + 일반 글자) */
+    val allLabels get() = elements.map { it.label } + texts
+
+    /** AI 에 주는 화면: 요소 목록 + 일반 글자 */
+    fun describe() = Elements.compact(elements, w, h) + Elements.textLines(texts) + (pip?.let {
+        "\n작은 창(다른 앱 영상)이 화면 " + (if (it.cx > w / 2) "오른쪽 " else "왼쪽 ") + (if (it.cy > h / 2) "아래" else "위") + "를 가리고 있음: 그 밑의 버튼은 위 목록에 없다. 필요한 버튼이 안 보이면 movepip"
+    } ?: "")
 
     /** 동작 전후 비교: 요소 목록과 스크린샷이 둘 다 그대로면 변화 없음. */
     fun sameAs(o: ScreenState) = sig == o.sig && (shot == null || o.shot == null || java.lang.Long.bitCount(shotHash xor o.shotHash) <= 2)
@@ -44,10 +54,13 @@ class ScreenState(
 
 /** 접근성 트리에서 누를 수 있는·입력 가능한·스크롤 가능한 요소만 골라 번호를 붙인다. FST 자신의 창(PiP 포함)은 뺀다. */
 object ScreenReader {
+    /** 앱이 접근성 글자에 흘린 내부 식별자(카톡 목록의 "a541b310-1b1d-…") — 화면에 보이는 글자가 아니다 */
+    private val ID_LIKE = Regex("[0-9a-fA-F-]{20,}")
+
     fun read(svc: AccessibilityService, ownPkg: String, w: Int, h: Int, shot: Bitmap?, captureBlocked: Boolean, t0: Long): ScreenState {
         val windows = runCatching { svc.windows }.getOrDefault(emptyList())
         var pip: Box? = null
-        val roots = mutableListOf<AccessibilityNodeInfo>()
+        val roots = mutableListOf<Pair<AccessibilityNodeInfo, Boolean>>() // (창, 일반 글자도 읽을지)
         var pkg: String? = null
         var title = ""
         for (win in windows.sortedByDescending { it.layer }) {
@@ -57,16 +70,20 @@ object ScreenReader {
                 if (win.isInPictureInPictureMode) pip = Rect().also { win.getBoundsInScreen(it) }.toBox()
                 continue
             }
+            // 다른 앱의 작은 창(유튜브 PiP)은 지금 앱이 아니다: 계산기를 보는데 "YouTube"로 알려 주던 것(12-22). 가리는 자리로만 친다
+            if (win.isInPictureInPictureMode) { pip = Rect().also { win.getBoundsInScreen(it) }.toBox(); continue }
             if (win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD || win.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
                 win.type == AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER || win.type == AccessibilityWindowInfo.TYPE_MAGNIFICATION_OVERLAY) continue
             if (pkg == null && win.type == AccessibilityWindowInfo.TYPE_APPLICATION) { pkg = p; title = win.title?.toString().orEmpty() }
-            roots += root
+            // 상태 표시줄 같은 얇은 시스템 창의 글자(시각·배터리)는 화면 내용이 아니다
+            roots += root to (win.type == AccessibilityWindowInfo.TYPE_APPLICATION || Rect().also { win.getBoundsInScreen(it) }.height() > h / 4)
         }
         if (pkg == null) pkg = svc.rootInActiveWindow?.packageName?.toString()?.takeIf { it != ownPkg }
 
         val raw = mutableListOf<Pair<UiElement, AccessibilityNodeInfo>>()
         val screen = Box(0, 0, w, h)
-        fun walk(n: AccessibilityNodeInfo, depth: Int) {
+        val plain = LinkedHashSet<String>()
+        fun walk(n: AccessibilityNodeInfo, depth: Int, words: Boolean) {
             if (depth > 60 || !n.isVisibleToUser) return
             val r = Rect().also(n::getBoundsInScreen).toBox().clip(screen)
             val actionable = n.isClickable || n.isLongClickable || n.isEditable || n.isScrollable || n.isCheckable
@@ -78,9 +95,11 @@ object ScreenReader {
                     n.isClickable || n.isLongClickable, n.isEditable, n.isScrollable, n.isPassword,
                     if (n.isCheckable) n.isChecked else null) to n
             }
-            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, depth + 1) }
+            else if (words && !actionable && r.w > 4 && r.h > 4 && !n.isPassword)
+                (n.text?.toString().orEmpty().ifBlank { n.contentDescription?.toString().orEmpty() }).replace('\n', ' ').trim().takeIf { it.isNotEmpty() && !ID_LIKE.matches(it) }?.let { plain += it }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, depth + 1, words) }
         }
-        roots.forEach { walk(it, 0) }
+        roots.forEach { (r, words) -> walk(r, 0, words) }
 
         // 같은 자리 겹치는 요소는 합친다(바깥 클릭 요소 + 안쪽 글자 요소 등)
         val merged = mutableListOf<Pair<UiElement, AccessibilityNodeInfo>>()
@@ -95,7 +114,7 @@ object ScreenReader {
             e.copy(mark = i + 1, covered = pip != null && Elements.visiblePoint(e.box, pip) == null)
         }
         return ScreenState(els, sorted.mapIndexed { i, p -> (i + 1) to p.second }.toMap(), pkg, w, h, shot, captureBlocked, pip,
-            System.currentTimeMillis() - t0, title)
+            System.currentTimeMillis() - t0, title, els.map { it.label }.let { ls -> plain.filter { p -> ls.none { it.contains(p) } } })
     }
 
     /** 화면의 모든 글자(누를 수 없는 글 포함) — 승인 판단을 흔드는 문구 검사·채점용 */

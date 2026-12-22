@@ -25,5 +25,9 @@ object Previews {
         return if (scale < 1f) Bitmap.createScaledBitmap(b, (b.width * scale).toInt().coerceAtLeast(1), (b.height * scale).toInt().coerceAtLeast(1), true) else b
     }
 
-    fun confirmCard(a: Action, el: UiElement?, s: ScreenState, reason: String, draft: String) = cardText(a, el, reason, draft) to crop(s, el)
+    fun confirmCard(a: Action, el: UiElement?, s: ScreenState, reason: String, draft: String): Pair<String, Bitmap?> {
+        // 보내기면 어디로 가는지도(대화방 이름은 보통 화면 맨 앞의 일반 글자) — 엉뚱한 사람에게 보내기 전에 알아채게
+        val room = if (draft.isBlank()) null else s.texts.firstOrNull()?.take(30)
+        return (room?.let { "지금 화면: $it\n" }.orEmpty() + cardText(a, el, reason, draft)) to crop(s, el)
+    }
 }

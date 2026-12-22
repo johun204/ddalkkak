@@ -250,6 +250,22 @@ class FlowTest {
         assertEquals("double_tap", d.type); assertEquals(5, d.mark)
     }
 
+    @Test fun sameElementOnlyWhenUnique() {
+        val E = com.johun.ddalkkak.agent.Executor
+        fun el(m: Int, t: String, y: Int) = UiElement(m, Box(0, y, 100, y + 50), t, "", "View", true, false, false)
+        val old = el(3, "이명근", 100)
+        assertEquals(300, E.same(old, listOf(el(1, "이명근", 300), el(2, "이명금", 400)))!!.box.t) // 밀려난 자리에서 다시 찾음
+        assertNull(E.same(old, listOf(el(1, "이명근", 300), el(2, "이명근", 400)))) // 같은 이름 둘이면 누르지 않음
+        assertNull(E.same(old, listOf(el(1, "M.G. LEE", 100))))
+    }
+
+    @Test fun verdictMarkdownAndNewTexts() {
+        val L = com.johun.ddalkkak.agent.Lines
+        assertEquals("다른 화면", (L.verdict("**다시** — 다른 화면") as com.johun.ddalkkak.agent.Lines.Verdict.Off).why)
+        assertEquals(com.johun.ddalkkak.agent.Lines.Verdict.Done, L.verdict("**예**"))
+        assertEquals("화면 바뀜 (새로 보임: 둘째 영상)", Judge.changeText("Y", "Y", listOf("좋아요", "첫 영상"), listOf("좋아요", "둘째 영상")))
+    }
+
     @Test fun planContext() {
         val P = com.johun.ddalkkak.agent.Plan
         val c = P.context(listOf("릴스 눌러"), "[1] 탭 \"홈\"\n[2] 탭 \"릴스\"", listOf("'인스타 켜 줘' → 완료: 끝났어요 (Instagram)"))

@@ -103,7 +103,7 @@ class FstAccessibilityService : AccessibilityService() {
     suspend fun gesture(g: GestureDescription, totalMs: Long): Boolean {
         overlay.markOwnAction(totalMs + 1200)
         overlay.bannerPassThrough(true)
-        delay(40) // 창 플래그가 입력 시스템에 반영될 시간
+        delay(60) // 창 플래그가 입력 시스템에 반영될 시간(커서가 움직이는 동안 이미 켜 둠 — aim)
         try { return dispatch(g) } finally { overlay.bannerPassThrough(false) }
     }
 
@@ -122,15 +122,20 @@ class FstAccessibilityService : AccessibilityService() {
     private fun line(x1: Int, y1: Int, x2: Int, y2: Int) = Path().apply { moveTo(x1.toFloat(), y1.toFloat()); lineTo(x2.toFloat(), y2.toFloat()) }
 
     // 누르기·끌기 전에 작은 마우스가 그 자리로 미끄러져 간다(이전 자리에서 직선, 가속·감속 — 사용자 12-22)
-    suspend fun tap(x: Int, y: Int): Boolean { overlay.moveCursor(x, y); overlay.cursorClick(); return gesture(GestureDescription.Builder().addStroke(stroke(pt(x, y), 0, 60)).build(), 60) }
+    /** 커서를 옮기는 동안 미리 통합 창을 터치 통과로: 누르는 순간에 바꾸면 늦어, 계산기 숫자 대신 그 위 통합 창 입력칸이 눌렸다(12-22) */
+    private suspend fun aim(x: Int, y: Int) {
+        overlay.bannerPassThrough(true)
+        try { overlay.moveCursor(x, y) } catch (e: Throwable) { overlay.bannerPassThrough(false); throw e }
+    }
+    suspend fun tap(x: Int, y: Int): Boolean { aim(x, y); overlay.cursorClick(); return gesture(GestureDescription.Builder().addStroke(stroke(pt(x, y), 0, 60)).build(), 60) }
     /** 두 번 누르기(좋아요·확대): 한 제스처에 0.15초 간격 두 번 — 따로 보내면 사이가 길어 두 번 누르기로 안 잡힌다 */
     suspend fun doubleTap(x: Int, y: Int): Boolean {
-        overlay.moveCursor(x, y); overlay.cursorClick()
+        aim(x, y); overlay.cursorClick()
         return gesture(GestureDescription.Builder().addStroke(stroke(pt(x, y), 0, 50)).addStroke(stroke(pt(x, y), 150, 50)).build(), 200)
     }
-    suspend fun longPress(x: Int, y: Int): Boolean { overlay.moveCursor(x, y); overlay.cursorClick(900); return gesture(GestureDescription.Builder().addStroke(stroke(pt(x, y), 0, 900)).build(), 900) }
+    suspend fun longPress(x: Int, y: Int): Boolean { aim(x, y); overlay.cursorClick(900); return gesture(GestureDescription.Builder().addStroke(stroke(pt(x, y), 0, 900)).build(), 900) }
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long = 350): Boolean {
-        overlay.moveCursor(x1, y1); overlay.dragCursor(x2, y2, ms)
+        aim(x1, y1); overlay.dragCursor(x2, y2, ms)
         return gesture(GestureDescription.Builder().addStroke(stroke(line(x1, y1, x2, y2), 0, ms)).build(), ms)
     }
 

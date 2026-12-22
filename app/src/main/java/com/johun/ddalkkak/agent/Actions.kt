@@ -36,6 +36,7 @@ data class Action(
         "open_app" -> "앱 열기 ${app.orEmpty()}"
         "notifications" -> "알림창"
         "wait" -> "기다리기" + (amount?.let { " ${it}초" } ?: "")
+        "move_pip" -> "작은 창 옮기기"
         "double_tap" -> "두 번 누르기 ${where()}"
         "point" -> "가리키기 ${where()}"
         else -> type

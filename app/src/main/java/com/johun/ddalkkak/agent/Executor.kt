@@ -24,9 +24,10 @@ class Executor(private val svc: FstAccessibilityService) {
                     if (node != null && svc.clickNode(node, long) && (!double || svc.clickNode(node))) null else uncover(s, el)
                 } else {
                     // 읽은 뒤 화면이 바뀌었으면 누르지 않는다(lusor 의 StaleRefError 생각): 그 요소가 사라졌거나 자리를 옮겼으면 거부
-                    if (node != null && el != null && moved(node, el)) return STALE
-                    val p = el?.let { Elements.visiblePoint(it.box, s.pip) } ?: return "누를 대상이 없어요"
-                    if (s.pip?.contains(p.first, p.second) == true) return "딸깍 창 자리라 누르지 않았어요"
+                    // 자리만 옮겼으면(검색 결과가 늦게 떠 목록이 밀림) 같은 이름·종류가 하나뿐일 때 새 자리를 누르고, 아니면 거부
+                    val now = if (node != null && el != null && moved(node, el)) (relocate(el) ?: return STALE) else el
+                    val p = now?.let { Elements.visiblePoint(it.box, s.pip) } ?: return "누를 대상이 없어요"
+                    if (s.pip?.contains(p.first, p.second) == true) return "작은 창에 가려진 자리라 누르지 않았어요"
                     clearCover(p.first, p.second, s.pkg)?.let { return it }
                     val ok = when { long -> svc.longPress(p.first, p.second); double -> svc.doubleTap(p.first, p.second); else -> svc.tap(p.first, p.second) }
                     if (ok) null else "제스처가 취소됐어요"
@@ -70,6 +71,10 @@ class Executor(private val svc: FstAccessibilityService) {
                 val (pkg, _) = svc.resolveApp(a.app.orEmpty()) ?: return "'${a.app}' 앱을 찾지 못했어요"
                 if (svc.launch(pkg, fresh = a.amount == "fresh")) null else "앱을 열지 못했어요"
             }
+            // 작은 창 가운데를 잡고 위↔아래 반대편으로 끈다(천천히 — 빠르면 화면 밖으로 던져 닫힌다)
+            "move_pip" -> s.pip?.let { b ->
+                if (svc.swipe(b.cx, b.cy, b.cx, if (b.cy > s.h / 2) b.h / 2 + s.h / 12 else s.h - b.h / 2 - s.h / 12, 900)) { delay(600); null } else "작은 창을 옮기지 못했어요"
+            } ?: "작은 창이 없어요"
             // 말한 만큼 기다리기("3초 기다렸다가"). 초가 없으면 2초, 길어도 1분
             "wait" -> { delay(((a.amount?.toDoubleOrNull() ?: 2.0).coerceIn(0.3, 60.0) * 1000).toLong()); null }
             else -> "모르는 동작 ${a.type}"
@@ -136,6 +141,9 @@ class Executor(private val svc: FstAccessibilityService) {
         return if (ok) null else "스와이프 실패"
     }
 
+    /** 자리를 옮긴 요소 다시 찾기: 이름·종류가 같은 것이 하나뿐일 때만(둘 이상이면 엉뚱한 사람을 누를 수 있다) */
+    private suspend fun relocate(el: UiElement): UiElement? = same(el, svc.readScreen(withShot = false).elements)
+
     /** 노드를 다시 읽어 사라졌거나(갱신 실패·안 보임) 24px 넘게 옮겼으면 true */
     private fun moved(n: android.view.accessibility.AccessibilityNodeInfo, el: UiElement): Boolean {
         if (!n.refresh() || !n.isVisibleToUser) return true
@@ -145,6 +153,8 @@ class Executor(private val svc: FstAccessibilityService) {
 
     companion object {
         val FINGER_TO_CONTENT = mapOf("up" to "down", "down" to "up", "left" to "right", "right" to "left")
+        fun same(el: UiElement, els: List<UiElement>) =
+            if (el.label.isBlank()) null else els.filter { it.label == el.label && it.kind == el.kind && !it.covered }.singleOrNull()
         const val STALE = "화면이 바뀌어 누르지 않았어요. 다시 보세요"
         /** "조금 더": 보통 스크롤(영역의 1/2)보다 짧게 */
         const val SMALL = 0.28f

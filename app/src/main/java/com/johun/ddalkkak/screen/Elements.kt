@@ -65,6 +65,10 @@ object Elements {
     /** Nano 용 압축: 상위 60개, 글자 40자. */
     fun compact(els: List<UiElement>, screenW: Int, screenH: Int) = format(els, screenW, screenH, 60, 40)
 
+    /** 누를 수 없는 글자 목록(최대 30개, 50자씩). 없으면 빈 글 */
+    fun textLines(texts: List<String>) = if (texts.isEmpty()) "" else
+        "\n일반 글자(누를 수 없음): " + texts.take(30).joinToString(" | ") { it.take(50) }
+
     /** 글자 있는 요소, 입력칸, 가려지지 않은 요소를 앞으로. 위→아래 순서는 유지. */
     private fun visibleFirst(els: List<UiElement>) =
         els.sortedBy { if (it.covered) 2 else if (it.label.isBlank() && !it.editable) 1 else 0 }

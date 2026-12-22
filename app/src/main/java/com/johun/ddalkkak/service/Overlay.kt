@@ -143,6 +143,7 @@ class Overlay(private val ctx: Context) {
         val tv = TextView(ctx).apply { setTextColor(Color.WHITE); textSize = 15f; typeface = medium; maxLines = 2; setLineSpacing(0f, 1.15f); layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
         val top = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false // 숨 쉬는 점이 커질 때 잘리지 않게
             addView(dot); addView(tv); addView(iconButton(com.johun.ddalkkak.R.drawable.ic_ov_stop, Color.parseColor("#E5EF4444"), 36) { onStopTap() })
         }
         val w = WaveView(ctx, density).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(10) } }
@@ -150,7 +151,7 @@ class Overlay(private val ctx: Context) {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             setOnEditorActionListener { _, _, _ -> send(); true }
             // 창이 평소엔 포커스를 받지 않으므로(다른 앱 입력을 가로채지 않게) 입력칸을 누를 때만 받게 바꾼다
-            setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_UP && !typing) startTyping(); false }
+            setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_UP && !typing && !isInjected(e.deviceId, e.flags)) startTyping(); false }
         }
         val bottom = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -161,6 +162,7 @@ class Overlay(private val ctx: Context) {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(14), dp(14), dp(14))
             background = glass()
+            clipChildren = false
             addView(top); addView(w); addView(bottom)
             addOnLayoutChangeListener { _, _, t, _, b2, _, ot, _, ob -> if (b2 - t != ob - ot) placePrompt() }
             rise()
@@ -169,6 +171,7 @@ class Overlay(private val ctx: Context) {
         wm.addView(banner, lp(LP.MATCH_PARENT, LP.WRAP_CONTENT, LP.FLAG_NOT_FOCUSABLE, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             y = panelY(); width = (ctx.resources.displayMetrics.widthPixels * 0.94).toInt()
         })
+        removeSubtitle()
         main.removeCallbacks(trackIme); main.post(trackIme)
     }
 
@@ -320,6 +323,7 @@ class Overlay(private val ctx: Context) {
         }
     }
 
+    private fun removeSubtitle() { subtitle?.let { runCatching { wm.removeView(it) } }; subtitle = null }
     private val hideSubtitle: Runnable = Runnable { subtitle(null) }
 
     /** 확인 카드 위치(아래에서): 통합 창(과 키보드) 바로 위 */
@@ -333,10 +337,11 @@ class Overlay(private val ctx: Context) {
     /** 자막. 4초 뒤 저절로 사라진다(결과 '확인 필요: 취소했어요'가 계속 떠 있던 것) */
     fun subtitle(text: String?): Unit = ui {
         // 통합 창이 있으면 그 상태 줄에(따로 떠서 겹치지 않게)
-        bannerText?.let { b -> if (!text.isNullOrBlank()) b.text = text; return@ui }
+        // 그 전에 떠 있던 자막은 치운다(다음 작업을 바로 시작하면 "끝났어요"가 창 밑에 계속 남던 것, 12-22)
+        bannerText?.let { b -> if (!text.isNullOrBlank()) b.text = text; removeSubtitle(); return@ui }
         main.removeCallbacks(hideSubtitle)
         if (!text.isNullOrBlank()) main.postDelayed(hideSubtitle, 4000)
-        if (text.isNullOrBlank()) { subtitle?.let { runCatching { wm.removeView(it) } }; subtitle = null; return@ui }
+        if (text.isNullOrBlank()) { removeSubtitle(); return@ui }
         if (subtitle == null) {
             subtitle = TextView(ctx).apply {
                 setTextColor(Color.WHITE); textSize = 16f; typeface = medium; setPadding(dp(20), dp(12), dp(20), dp(12)); gravity = Gravity.CENTER
