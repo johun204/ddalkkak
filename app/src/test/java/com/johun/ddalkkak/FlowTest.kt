@@ -280,6 +280,16 @@ class FlowTest {
         assertEquals("다 했어요", com.johun.ddalkkak.agent.Plan.parse(raw.substringBeforeLast(nl), "켜 줘")!!.done)
     }
 
+    @Test fun keepGoingOnlyOnSameScreen() {
+        fun el(m: Int, t: String, y: Int, edit: Boolean = false) = UiElement(m, Box(0, y, 100, y + 50), t, "", "Button", true, edit, false)
+        val keys = (1..9).map { el(it, "$it", it * 60) }
+        assertTrue(Judge.sameFlow("c", "", keys + el(10, "입력란", 0, true), "c", "", keys + el(10, "입력란 12", 0, true))) // 값만 바뀜
+        assertFalse(Judge.sameFlow("c", "", keys, "c", "", listOf(el(1, "닫기", 0), el(2, "1", 60)))) // 다른 화면
+        assertFalse(Judge.sameFlow("c", "", keys, "d", "", keys)) // 다른 앱
+        assertEquals(7, Judge.again(keys[2], keys.map { it.copy(mark = it.mark + 4) })!!.mark) // 번호가 밀려도 같은 버튼
+        assertNull(Judge.again(el(1, "보내기", 10), keys))
+    }
+
     @Test fun planContext() {
         val P = com.johun.ddalkkak.agent.Plan
         val c = P.context(listOf("릴스 눌러"), "[1] 탭 \"홈\"\n[2] 탭 \"릴스\"", listOf("'인스타 켜 줘' → 완료: 끝났어요 (Instagram)"))

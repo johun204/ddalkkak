@@ -380,6 +380,7 @@ class Controller(private val app: App) {
             var err: String? = null
             var lastEl: UiElement? = null
             var wantReplan: String? = null
+            var cut = false // 이어서 하던 중 화면이 바뀌어 나머지를 멈춤
             val t0 = System.currentTimeMillis()
             // 줄은 이 작업의 자식에서 실행: 멈춤(작업 취소)·실패면 남은 줄은 실행하지 않는다(예전엔 전역 scope 라 '멈춤' 뒤에도 실행될 수 있었음)
             val raw = try {
@@ -388,7 +389,7 @@ class Controller(private val app: App) {
                     engine.call(req, onDelta)
                 }) onLine@{ l ->
                     // 새 말이 들어오면 이전 계획의 남은 줄은 실행하지 않는다
-                    if (err != null || result != null || question != null || t.mailbox.isNotEmpty()) return@onLine
+                    if (err != null || result != null || question != null || cut || t.mailbox.isNotEmpty()) return@onLine
                     when (val c = Lines.parse(l) ?: return@onLine) {
                         is Lines.Cmd.Done -> result = c.result
                         is Lines.Cmd.Replan -> wantReplan = c.why
@@ -407,10 +408,16 @@ class Controller(private val app: App) {
                         is Lines.Cmd.Act -> {
                             val a = c.action
                             if (a.type == "point") { screen.element(a.mark)?.let { point(s, it, a.text ?: "여기예요") }; return@onLine }
+                            // 동작 사이 간격: 화면이 자리 잡을 때까지(0.2~1.2초)
                             if (done.isNotEmpty()) s.settle(maxMs = 1200)
                             // 번호는 처음 읽은 화면 기준(바뀌었으면 실행기가 거부), 번호 없는 동작은 지금 화면으로
-                            val known = if (done.isEmpty() || a.mark != null) screen else s.readScreen(withShot = false)
-                            var el = known.element(a.mark)
+                            var known = if (done.isEmpty()) screen else s.readScreen(withShot = false)
+                            var el = screen.element(a.mark)
+                            // 둘째 동작부터: 같은 화면이고 누를 것이 그대로 있을 때만 이어서, 아니면 나머지를 버리고 새 화면으로 다시 묻는다
+                            if (done.isNotEmpty() && a.mark != null) {
+                                if (!Judge.sameFlow(screen.pkg, screen.title, screen.elements, known.pkg, known.title, known.elements)) { cut = true; return@onLine }
+                                el = el?.let { Judge.again(it, known.elements) } ?: run { cut = true; return@onLine }
+                            }
                             // 켜고 끄는 스위치를 말에 이름이 없는데 누르려 하면 묻는다(안전장치)
                             if (a.type == "tap" && el != null && Judge.unsureSwitch(t.goal, el)) {
                                 el = pickNumbered(s, known, listOf(el)) ?: run { err = CANCELLED; null }
@@ -423,6 +430,7 @@ class Controller(private val app: App) {
                     }
                 }
             } catch (e: EngineException) { return Result("막힘", e.message ?: "AI 오류") }
+            if (cut) Log.i("FST_LIVE", "이어서 하다 화면이 바뀜 → 다시 묻기 (한 것 ${done.size}개)")
             Log.i("FST_LIVE", "모델 답: " + raw.replace('\n', '⏎').take(200))
             Log.i("FST_LIVE", "'${t.goal}' ${t.step}단계 · 말끝→모델 끝 ${System.currentTimeMillis() - t.startedAt}ms · ${engine.label} · 동작 ${done.size}개 · ${err ?: "성공"}")
             if (err == CANCELLED) return Result("확인 필요", "취소했어요")
@@ -444,7 +452,8 @@ class Controller(private val app: App) {
             }
             detector.parsed()
             // 끝났다고 했으면 바로 끝(화면을 다시 읽지 않아 빠름)
-            if (result != null && err == null) return Result("완료", said.ifBlank { if (t.replans == 0 && t.plan.done != Phrase.DONE) t.plan.done else result.orEmpty().ifBlank { t.plan.done } })
+            // 여러 동작을 이어서 했으면 믿지 않고 끝을 한 번 확인한다
+            if (result != null && err == null && done.size < 2) return Result("완료", said.ifBlank { if (t.replans == 0 && t.plan.done != Phrase.DONE) t.plan.done else result.orEmpty().ifBlank { t.plan.done } })
 
             s.settle(maxMs = if (done.lastOrNull()?.type == "open_app") 3000 else 2000)
             val after0 = s.readScreen(withShot = false)
@@ -454,7 +463,7 @@ class Controller(private val app: App) {
             cached = after
             val outcome = err ?: if (changed) Judge.changeText(Judge.whereText(appName, screen.title, screen.texts),
                 Judge.whereText(appName(after.pkg), after.title, after.texts), screen.allLabels, after.allLabels) else "화면 그대로"
-            t.history += "${t.step}. ${done.joinToString(", ") { it.describe() + (if (it.mark != null) " '${screen.element(it.mark)?.label?.take(15).orEmpty()}'" else "") }} → $outcome"
+            t.history += "${t.step}. ${done.joinToString(", ") { it.describe() + (if (it.mark != null) " '${screen.element(it.mark)?.label?.take(15).orEmpty()}'" else "") }} → $outcome${if (cut) " (화면이 바뀌어 나머지는 멈춤)" else ""}"
             val last = done.lastOrNull() ?: Action("wait")
             // 끝 판정은 모델에게 따로 묻는다(글자 규칙 대신, 정확도 우선 — 사용자 12-21)
             if (wantReplan != null) { replan(t, "실행 중 발견: $wantReplan", steps)?.let { return it }; continue }
@@ -463,6 +472,8 @@ class Controller(private val app: App) {
                 is Lines.Verdict.Off -> { replan(t, v.why, steps)?.let { return it }; recovered = false; stuckSig = null; detector.reset(); continue }
                 Lines.Verdict.NotYet -> {}
             }
+            // 화면은 그대로지만 모델이 다 했다고 한 이어서-동작(마지막이 기다리기 등)
+            if (result != null && err == null && !changed && !cut) return Result("완료", if (t.replans == 0 && t.plan.done != Phrase.DONE) t.plan.done else result.orEmpty().ifBlank { t.plan.done })
             val sig = Judge.sig(last, lastEl)
             // 막힘(같은 동작 되풀이·두 화면 오가기) → 끝내지 않고 이유를 들고 다시 설계(최대 MAX_REPLANS 번)
             if (stuckSig != null && sig == stuckSig) {
