@@ -94,8 +94,8 @@ class Controller(private val app: App) {
     @Volatile var uiForeground = false
     /** 시험용 읽기 전용(adb --ez readonly true): 켜고 끄는 스위치·체크 상자는 절대 누르지 않는다(사용자 12-21: 시험 때 설정을 바꾸지 말 것) */
     @Volatile var readOnly = false
-    /** 비교 시험용: 화면이 바뀔 것 같은 동작 뒤엔 미리 끊는다(adb --ez guard) */
-    @Volatile var guard = true
+    /** 시험용: 다음 실행 답을 모델 대신 이것으로(adb --es lines) */
+    @Volatile var fakeLines: String? = null
     @Volatile var locked = false
 
     @Volatile private var live = false
@@ -316,7 +316,7 @@ class Controller(private val app: App) {
             var screen = cached ?: s.readScreen(withShot = false)
             cached = null
             // 이미지는 서버가 볼 수 있을 때, 화면 글자가 빈약하거나 막혔을 때만(글만이면 서버 0.5초, 이미지면 3.5~5초 — 실기기 12-19)
-            if (engine.vision && (!Elements.isRich(screen.elements) || stuckSig != null)) screen = screen.withShot(s.screenshot().first)
+            if (engine.vision && screen.shot == null && (!Elements.isRich(screen.elements) || stuckSig != null || Elements.blind(screen.elements, screen.texts, screen.h))) screen = screen.withShot(s.screenshot().first)
             // 시킨 일과 상관없는 작은 창(PiP 영상)이 떠 있으면 작업 전에 한 번 화면 옆으로 치운다(닫지 않음, 사용자 12-23)
             screen.pip?.takeIf { !t.pipDone && it.w > screen.w / 6 && !PIP_TALK.containsMatchIn(t.goal) }?.let { b ->
                 t.pipDone = true
@@ -367,7 +367,7 @@ class Controller(private val app: App) {
                     // 새 화면이 다 뜰 때까지(앱·제목이 바뀌고 요소가 보일 때까지, 최대 3초) — 덜 뜬 화면('?')으로 끝 확인하던 것
                     var now = s.readScreen(withShot = false)
                     repeat(15) { if (now.pkg != null && now.elements.isNotEmpty() && !(now.pkg == screen.pkg && now.title == screen.title)) return@repeat; delay(200); now = s.readScreen(withShot = false) }
-                    now = stableScreen(s, now)
+                    now = see(s, stableScreen(s, now))
                     // 시작 위치로 간 것만으로 끝났을 수 있다("와이파이 설정 열어 줘", "유튜브 켜 줘") → 바로 끝 확인
                     cached = now
                     // 시작 위치로 간 직후엔 '끝났나'만 본다. 아직 아무 동작도 안 했으니 '어긋남'은 '아직'으로(다시 설계 기회를 헛쓰지 않게, 12-21)
@@ -397,12 +397,12 @@ class Controller(private val app: App) {
             suspend fun runAct(a: Action) {
                 if (a.type == "point") { screen.element(a.mark)?.let { point(s, it, a.text ?: "여기예요") }; return }
                 // 화면이 바뀔 것 같은 동작을 했으면 나머지는 하지 않고 새 화면을 보고 다시 묻는다(늦게 바뀌는 화면에서 옛 버튼 자리를 누르지 않게)
-                if (guard && done.isNotEmpty() && turn == 2 && a.type != "wait") { cut = true; return }
+                if (done.isNotEmpty() && turn == 2 && a.type != "wait") { cut = true; return }
                 // 동작 사이 간격: 화면이 자리 잡을 때까지(0.2~1.2초)
                 if (done.isNotEmpty()) s.settle(maxMs = 1200)
                 // 번호는 처음 읽은 화면 기준(바뀌었으면 실행기가 거부), 번호 없는 동작은 지금 화면으로
                 var known = if (done.isEmpty()) screen else s.readScreen(withShot = false)
-                if (guard && done.isNotEmpty() && turn == 1 && a.type != "wait") {
+                if (done.isNotEmpty() && turn == 1 && a.type != "wait") {
                     known = stableScreen(s, known, 1500) // 바뀔지 모르는 버튼 뒤엔 화면이 멎은 뒤에 견준다
                     if (!Judge.sameFlow(screen.pkg, screen.title, screen.elements, known.pkg, known.title, known.elements)) { cut = true; return }
                 }
@@ -425,7 +425,13 @@ class Controller(private val app: App) {
             val raw = try {
                 streamLines({ onDelta ->
                     t.modelCalls++
-                    engine.call(req, onDelta)
+                    // {글자} → 그 버튼 번호
+                    val fake = fakeLines?.also { fakeLines = null }?.split(';')?.joinToString(System.lineSeparator()) { l ->
+                        val k = l.substringAfter('{', "").substringBefore('}')
+                        if (k.isEmpty()) l else l.replace("{$k}", (screen.elements.firstOrNull { it.label == k }?.mark ?: 0).toString())
+                    }
+                    if (fake != null) onDelta(fake)
+                    fake ?: engine.call(req, onDelta)
                 }) onLine@{ l ->
                     // 새 말이 들어오면 이전 계획의 남은 줄은 실행하지 않는다
                     if (err != null || result != null || question != null || cut || t.mailbox.isNotEmpty()) return@onLine
@@ -436,6 +442,7 @@ class Controller(private val app: App) {
                         is Lines.Cmd.Ask -> question = c.question
                         is Lines.Cmd.Find -> {
                             // 모델이 확실하지 않은 대상: 후보에 번호를 붙여 보여 주고 사용자가 고른 것을 누른다
+                            Log.i("FST_LIVE", "고르기 카드: " + c.marks.joinToString { "[$it] ${screen.element(it)?.label?.take(20)}" })
                             val el = c.marks.mapNotNull { screen.element(it) }.takeIf { it.isNotEmpty() }?.let { pickNumbered(s, screen, it) }
                             if (el == null) err = CANCELLED else {
                                 val a = Action("tap", mark = el.mark, confirm = "none")
@@ -462,6 +469,10 @@ class Controller(private val app: App) {
                 if (done.isNotEmpty()) t.history += "${t.step}. ${done.joinToString(", ") { it.describe() }} (새 말을 듣고 멈춤)"
                 continue
             }
+            // 아무것도 안 하고 '다시 설계'만 답한 것도 그대로 따른다(못 알아들은 것으로 쳐 세 번이면 포기하던 것, 12-23)
+            if (done.isEmpty() && err == null && wantReplan != null && question == null && result == null && said.isBlank()) {
+                detector.parsed(); replan(t, "실행 중 발견: $wantReplan", steps)?.let { return it }; continue
+            }
             if (done.isEmpty() && err == null) {
                 question?.let { q ->
                     val a = ask(q, "", listOf("답하기", "멈춤"), input = true)
@@ -480,10 +491,10 @@ class Controller(private val app: App) {
             if (result != null && err == null && done.size < 2) return Result("완료", said.ifBlank { if (t.replans == 0 && t.plan.done != Phrase.DONE) t.plan.done else result.orEmpty().ifBlank { t.plan.done } })
 
             s.settle(maxMs = if (done.lastOrNull()?.type == "open_app") 3000 else 2000)
-            val after0 = s.readScreen(withShot = false)
+            val after0 = see(s, s.readScreen(withShot = false))
             val changed = !after0.sameAs(screen)
             // 바뀌는 중이면 다 바뀔 때까지 보고 나서 끝 확인('빠름'에서 검색 결과가 뜨기 전에 확인해 검색을 되풀이하던 것, 12-22)
-            val after = if (changed) stableScreen(s, after0) else after0
+            val after = if (changed) see(s, stableScreen(s, after0)) else after0
             cached = after
             val media = done.lastOrNull()?.type == "media" // 재생 신호는 화면이 안 바뀔 수 있어 소리로 확인
             val edge = !changed && done.lastOrNull()?.let { it.type == "scroll" && it.amount == "end" } == true // 이미 끝이라 그대로
@@ -642,7 +653,7 @@ class Controller(private val app: App) {
         val raw = runCatching {
             t.modelCalls++
             engine.call(EngineRequest(Lines.VERIFY, Lines.verifyUser(t.goal, t.plan.text(), t.history, where, now.describe(), t.counts),
-                maxOutputTokens = 40, timeoutMs = 9000))
+                now.shot?.let { SetOfMark.draw(it, now.elements, now.pip) }, maxOutputTokens = 40, timeoutMs = if (now.shot != null) 20_000 else 9000))
         }.getOrNull().orEmpty()
         Log.i("FST_LIVE", "점검 '${t.goal}' ($where): ${raw.trim().take(60)}")
         return Lines.verdict(raw) ?: Lines.Verdict.NotYet
@@ -778,6 +789,10 @@ class Controller(private val app: App) {
         svc?.overlay?.let { if (done) it.finish(text.take(80)) else it.subtitle(text.take(80)) }
         if (live && !quiet && app.prefs.speakResults) speakJob = scope.launch { voice.speak(text) }
     }
+
+    /** 내용을 못 읽는 화면이면 그림을 붙인다(서버가 그림을 볼 수 있을 때만) */
+    private suspend fun see(s: FstAccessibilityService, x: ScreenState): ScreenState =
+        if (engine.vision && x.shot == null && Elements.blind(x.elements, x.texts, x.h)) x.withShot(s.screenshot().first) else x
 
     /**
      * 화면이 다 바뀔 때까지 기다린 화면: 0.4초 간격으로 두 번 읽어 요소가 같으면 그것(최대 maxMs).

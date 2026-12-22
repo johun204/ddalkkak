@@ -270,7 +270,9 @@ class FstAccessibilityService : AccessibilityService() {
     fun openSetting(key: String): Boolean {
         overlay.markOwnAction(2500)
         val action = com.johun.ddalkkak.agent.Plan.SETTINGS[key]?.first ?: return false
-        return runCatching { startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); true }
+        // 같은 화면을 여는 앱이 여럿이면 고르는 창이 뜬다(저장공간, 12-23) → 설정 앱으로 먼저
+        return runCatching { startActivity(Intent(action).setPackage("com.android.settings").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); true }
+            .recoverCatching { startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); true }
             .recoverCatching { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }
             .getOrDefault(false)
     }

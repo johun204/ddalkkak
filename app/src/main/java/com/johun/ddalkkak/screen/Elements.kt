@@ -77,6 +77,13 @@ object Elements {
     /** 요소 목록이 화면을 충분히 설명하는지(아니면 이미지가 필요한 화면). */
     fun isRich(els: List<UiElement>) = els.size >= 3 && els.count { it.label.isNotBlank() } * 2 >= els.size
 
+    /**
+     * 화면 가운데(위 20%~아래 85%)에서 읽힌 것이 없음: 삼성 브라우저처럼 앱이 내용을 접근성으로 주지 않는 화면(12-23).
+     * 위아래 막대 버튼만 많아 isRich 로는 못 거른다 → 그림을 봐야 한다.
+     */
+    fun blind(els: List<UiElement>, texts: List<String>, h: Int) =
+        texts.size < 4 && els.none { it.label.isNotBlank() && it.box.cy in h / 5..h * 85 / 100 }
+
     /** 화면 변화 비교용 서명. */
     fun signature(els: List<UiElement>) = els.joinToString("|") { "${it.kind}:${it.label.take(20)}:${it.box.l / 8},${it.box.t / 8}" }.hashCode()
 

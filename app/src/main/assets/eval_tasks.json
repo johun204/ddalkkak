@@ -259,7 +259,7 @@
   {"id": "div-play", "goal": "유튜브에서 아이유 검색해서 첫 번째 영상 틀어 줘", "pkg": "com.google.android.youtube", "text": ["아이유", "IU"]},
   {"id": "div-pause", "goal": "유튜브 쇼츠 틀고 3초 있다가 멈춰 줘", "pkg": "com.google.android.youtube", "text": []},
   {"id": "div-top", "goal": "유튜브 열어서 아래로 세 번 내렸다가 맨 위로 올라가 줘", "pkg": "com.google.android.youtube", "text": ["새로운 맞춤", "전체"]},
-  {"id": "div-tabs3", "goal": "시계에서 알람 탭 갔다가 타이머 탭 갔다가 스톱워치 탭으로 가 줘", "pkg": "com.sec.android.app.clockpackage", "text": ["구간 기록"]},
+  {"id": "div-tabs3", "goal": "시계에서 알람 탭 갔다가 타이머 탭 갔다가 스톱워치 탭으로 가 줘", "pkg": "com.sec.android.app.clockpackage", "text": ["구간 기록", "초기화"]},
   {"id": "div-data", "goal": "설정에서 연결 들어가서 데이터 사용 화면 열어 줘", "pkg": "com.android.settings", "text": ["데이터"]},
   {"id": "div-lang", "goal": "설정에서 언어 바꾸는 화면 보여 줘", "pkg": "com.android.settings", "text": ["한국어"]},
   {"id": "div-map", "goal": "네이버 지도에서 강남역 찾아 줘", "pkg": "com.nhn.android.nmap", "text": ["강남역"]},

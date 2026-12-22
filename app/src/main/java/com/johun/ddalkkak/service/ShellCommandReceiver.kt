@@ -31,7 +31,10 @@ class ShellCommandReceiver : BroadcastReceiver() {
             i.hasExtra("model") -> app.prefs.server()?.let { p -> Log.i(TAG, "model ${p.model} → ${i.getStringExtra("model")}"); app.prefs.setServer(p.copy(model = i.getStringExtra("model")!!)) }
             i.getBooleanExtra("faketouch", false) -> FstAccessibilityService.instance?.overlay?.onUserTouch?.invoke("adb 시험")
             i.hasExtra("readonly") -> { ctl.readOnly = i.getBooleanExtra("readonly", false); Log.i(TAG, "읽기 전용: ${ctl.readOnly}") }
-            i.hasExtra("guard") -> { ctl.guard = i.getBooleanExtra("guard", true); Log.i(TAG, "전환 가드: ${ctl.guard}") }
+            // 지금 화면을 AI 에 주는 그대로 로그로(시험용)
+            i.getBooleanExtra("screen", false) -> ctl.scope.launch { FstAccessibilityService.instance?.readScreen(withShot = false)?.let { s -> Log.i(TAG, "화면 ${s.pkg} '${s.title}' 제목 ${s.heading} 요소 ${s.elements.size} 글자 ${s.texts.size}"); s.describe().lines().forEach { l -> Log.i(TAG, "화면| $l") } } }
+            // 시험용: 다음 번 모델 답을 이 글로 바꾼다({글자}는 그 버튼 번호로, ';'는 줄바꿈)
+            i.hasExtra("lines") -> { ctl.fakeLines = i.getStringExtra("lines"); Log.i(TAG, "다음 답: ${ctl.fakeLines}") }
             i.getBooleanExtra("voice", false) -> ctl.startLive()
             // 음성 인식 시험: 앱 외부 파일 폴더의 소리 파일을 스피커로 튼다(듣는 중에 틀면 사람이 말한 것처럼)
             i.hasExtra("play") -> runCatching {
