@@ -299,6 +299,13 @@ class FlowTest {
         assertNull(Judge.byLabel("7", pad)); assertNull(Judge.byLabel("1", pad + el(30, "1")))
     }
 
+    @Test fun flickDirection() {
+        val up = Action("scroll", direction = "up")
+        assertEquals("swipe", Judge.flick("쇼츠 열어서 위로 두 번 넘겨 줘", up).type)
+        assertEquals("scroll", Judge.flick("설정 맨 위로 올라가 줘", up).type)
+        assertEquals("scroll", Judge.flick("아래로 세 번 내려 줘", Action("scroll", direction = "down")).type)
+    }
+
     @Test fun planContext() {
         val P = com.johun.ddalkkak.agent.Plan
         val c = P.context(listOf("릴스 눌러"), "[1] 탭 \"홈\"\n[2] 탭 \"릴스\"", listOf("'인스타 켜 줘' → 완료: 끝났어요 (Instagram)"))

@@ -427,7 +427,7 @@ class Controller(private val app: App) {
                                 steps += a.describe() + " '${el.label.take(20)}' (고름)"
                             }
                         }
-                        is Lines.Cmd.Act -> runAct(c.action)
+                        is Lines.Cmd.Act -> runAct(Judge.flick(t.goal, c.action))
                         is Lines.Cmd.Keys -> for (k in Judge.splitKeys(c.labels, screen.elements)) {
                             if (err != null || cut || t.mailbox.isNotEmpty()) break
                             val el = Judge.byLabel(k, screen.elements)

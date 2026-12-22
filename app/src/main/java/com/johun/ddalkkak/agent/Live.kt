@@ -237,11 +237,22 @@ object Judge {
         return x.intersect(y).size * 10 >= maxOf(x.size, y.size) * 7
     }
 
+    private val FLICK = Regex("(위로|아래로)[^.,]{0,12}?(넘|밀|스와이프|쓸)")
+    /**
+     * "위로 넘겨/밀어"는 손가락 방향인데 모델이 가끔 scroll up(내용 위쪽 = 반대 방향)으로 써 이전 영상으로 돌아갔다(12-22).
+     * 말에 그 방향으로 넘기라는 말이 있을 때만 같은 방향 swipe 로 바로잡는다.
+     */
+    fun flick(goal: String, a: Action): Action {
+        if (a.type != "scroll") return a
+        val dir = when (FLICK.find(goal)?.groupValues?.get(1)) { "위로" -> "up"; "아래로" -> "down"; else -> return a }
+        return if (a.direction == dir) Action("swipe", direction = dir) else a
+    }
+
     private val SAME_KEY = mapOf("*" to "×", "x" to "×", "X" to "×", "/" to "÷", "-" to "−", "–" to "−")
     private fun key(s: String) = s.trim().let { SAME_KEY[it] ?: it }
-    /** 글자가 똑같은 버튼(하나뿐일 때만) */
+    /** 글자가 똑같은 버튼(하나뿐일 때만). 작은 창에 가려진 것도 찾는다 — 실행기가 노드로 직접 누른다 */
     fun byLabel(k: String, els: List<UiElement>): UiElement? =
-        els.filter { it.clickable && !it.editable && !it.covered && (key(it.text) == key(k) || key(it.desc) == key(k)) }.singleOrNull()
+        els.filter { it.clickable && !it.editable && (key(it.text) == key(k) || key(it.desc) == key(k)) }.singleOrNull()
     /** "12" 처럼 붙여 쓴 것은 그런 버튼이 없고 한 글자씩은 있을 때 나눈다 */
     fun splitKeys(ks: List<String>, els: List<UiElement>): List<String> =
         ks.flatMap { k -> if (k.length > 1 && byLabel(k, els) == null && k.all { byLabel(it.toString(), els) != null }) k.map { it.toString() } else listOf(k) }

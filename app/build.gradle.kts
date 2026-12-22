@@ -19,8 +19,8 @@ android {
         applicationId = "com.johun.ddalkkak"
         minSdk = 33
         targetSdk = 36
-        versionCode = 70
-        versionName = "4.8.1"
+        versionCode = 71
+        versionName = "4.9.0"
     }
 
     signingConfigs {

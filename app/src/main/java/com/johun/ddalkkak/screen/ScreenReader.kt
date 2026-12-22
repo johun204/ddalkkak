@@ -64,14 +64,11 @@ object ScreenReader {
         var pkg: String? = null
         var title = ""
         for (win in windows.sortedByDescending { it.layer }) {
+            // 작은 창(유튜브 PiP)은 지금 앱이 아니다: 계산기를 보는데 "YouTube"로 알려 주던 것(12-22). 가리는 자리로만 친다(내용을 못 읽어도)
+            if (win.isInPictureInPictureMode) { pip = Rect().also { win.getBoundsInScreen(it) }.toBox(); continue }
             val root = win.root ?: continue
             val p = root.packageName?.toString()
-            if (p == ownPkg) {
-                if (win.isInPictureInPictureMode) pip = Rect().also { win.getBoundsInScreen(it) }.toBox()
-                continue
-            }
-            // 다른 앱의 작은 창(유튜브 PiP)은 지금 앱이 아니다: 계산기를 보는데 "YouTube"로 알려 주던 것(12-22). 가리는 자리로만 친다
-            if (win.isInPictureInPictureMode) { pip = Rect().also { win.getBoundsInScreen(it) }.toBox(); continue }
+            if (p == ownPkg) continue
             if (win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD || win.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
                 win.type == AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER || win.type == AccessibilityWindowInfo.TYPE_MAGNIFICATION_OVERLAY) continue
             if (pkg == null && win.type == AccessibilityWindowInfo.TYPE_APPLICATION) { pkg = p; title = win.title?.toString().orEmpty() }
