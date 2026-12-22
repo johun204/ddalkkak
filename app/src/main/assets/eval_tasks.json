@@ -237,5 +237,9 @@
   "pkg": "com.android.systemui",
   "text": [],
   "maxSteps": 1
- }
+ },
+  {"id": "batch-3digit", "goal": "계산기로 125 곱하기 8 해 줘", "pkg": "com.sec.android.app.popupcalculator", "text": ["1000", "1,000"]},
+  {"id": "batch-chain", "goal": "계산기로 96 더하기 57 빼기 13 계산해 줘", "pkg": "com.sec.android.app.popupcalculator", "text": ["140"]},
+  {"id": "batch-long", "goal": "계산기로 9876 더하기 1234 해 줘", "pkg": "com.sec.android.app.popupcalculator", "text": ["11110", "11,110"]},
+  {"id": "batch-dot", "goal": "계산기로 3.5 곱하기 12 해 줘", "pkg": "com.sec.android.app.popupcalculator", "text": ["42"]}
 ]

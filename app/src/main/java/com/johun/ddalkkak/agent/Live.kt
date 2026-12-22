@@ -66,13 +66,15 @@ done 결과           (말한 일이 이 줄들로 끝나면 마지막 줄에. �
 """.trim()
 
     /** 점검 입력: 말·계획·최근 한 일·지금 화면(요소 목록 전체), 맨 끝에 질문 */
-    fun verifyUser(goal: String, plan: String, history: List<String>, where: String, list: String) = buildString {
+    fun verifyUser(goal: String, plan: String, history: List<String>, where: String, list: String, counts: Map<String, Int> = emptyMap()) = buildString {
         appendLine("[말] $goal")
         if (plan.isNotBlank()) { appendLine("[계획]"); appendLine(plan) }
         if (history.isNotEmpty()) { appendLine("[지금까지]"); history.takeLast(12).forEach { appendLine(it) } }
         appendLine("[지금 화면] $where")
         appendLine("요소:")
         appendLine(list.ifBlank { "(요소 없음)" })
+        // 몇 번 했는지는 앱이 세어 준다("한 번 더"에 두 번 넘기던 것, 12-22)
+        if (counts.isNotEmpty()) appendLine("이번 일에서 성공한 동작: " + counts.entries.joinToString(", ") { "${it.key} ${it.value}번" })
         append("질문: 끝 조건이 이뤄졌나요? 예 / 아니오 / 다시 이유 중 하나로만 답하세요.")
     }
 

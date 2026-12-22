@@ -47,6 +47,8 @@ class Turn(goal: String, val startedAt: Long) {
     @Volatile var lastPkg: String? = null
     @Volatile var lastTitle = ""
     var modelCalls = 0
+    /** 이번 작업에서 성공한 동작과 횟수(끝 확인에 준다) */
+    val counts = linkedMapOf<String, Int>()
     var firstActionMs: Long? = null
     /** 행동 설계(말을 이해한 계획). 실행·끝 확인은 이것을 기준으로 */
     var plan: Plan = Plan.fallback(goal)
@@ -435,14 +437,14 @@ class Controller(private val app: App) {
                     t.history += "${t.step}. 질문 \"$q\" → 답: ${a.text.orEmpty()}"
                     continue
                 }
-                if (result != null || said.isNotBlank()) return Result("완료", said.ifBlank { if (t.plan.done != Phrase.DONE) t.plan.done else result.orEmpty() })
+                if (result != null || said.isNotBlank()) return Result("완료", said.ifBlank { if (t.replans == 0 && t.plan.done != Phrase.DONE) t.plan.done else result.orEmpty().ifBlank { t.plan.done } })
                 if (detector.parseFailed()) return Result("막힘", "AI 답을 3번 연속 알아듣지 못했어요")
                 t.history += "${t.step}. (답을 줄 명령으로 알아듣지 못함 — 한 줄에 명령 하나로)"
                 continue
             }
             detector.parsed()
             // 끝났다고 했으면 바로 끝(화면을 다시 읽지 않아 빠름)
-            if (result != null && err == null) return Result("완료", said.ifBlank { if (t.plan.done != Phrase.DONE) t.plan.done else result.orEmpty() })
+            if (result != null && err == null) return Result("완료", said.ifBlank { if (t.replans == 0 && t.plan.done != Phrase.DONE) t.plan.done else result.orEmpty().ifBlank { t.plan.done } })
 
             s.settle(maxMs = if (done.lastOrNull()?.type == "open_app") 3000 else 2000)
             val after0 = s.readScreen(withShot = false)
@@ -513,6 +515,7 @@ class Controller(private val app: App) {
             if (t?.userTouched == true) return "화면을 만져서 누르지 않았어요"
         }
         val err = Executor(s).exec(a, screen, el)
+        if (err == null && t != null) (a.copy(mark = null).describe() + el?.label?.takeIf { it.isNotBlank() && a.mark != null }?.let { " '${it.take(15)}'" }.orEmpty()).let { k -> t.counts[k] = (t.counts[k] ?: 0) + 1 }
         if (err == null && t != null && t.firstActionMs == null) t.firstActionMs = System.currentTimeMillis() - t.startedAt
         return err
     }
@@ -598,7 +601,7 @@ class Controller(private val app: App) {
         progress(t, Phrase.CHECK)
         val raw = runCatching {
             t.modelCalls++
-            engine.call(EngineRequest(Lines.VERIFY, Lines.verifyUser(t.goal, t.plan.text(), t.history, where, now.describe()),
+            engine.call(EngineRequest(Lines.VERIFY, Lines.verifyUser(t.goal, t.plan.text(), t.history, where, now.describe(), t.counts),
                 maxOutputTokens = 40, timeoutMs = 9000))
         }.getOrNull().orEmpty()
         Log.i("FST_LIVE", "점검 '${t.goal}' ($where): ${raw.trim().take(60)}")

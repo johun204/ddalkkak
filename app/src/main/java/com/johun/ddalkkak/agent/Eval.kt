@@ -19,7 +19,7 @@ object Eval {
 
     fun cases(json: String): List<Case> = JSONArray(json).let { a ->
         (0 until a.length()).map { a.getJSONObject(it) }.map { o ->
-            Case(o.getString("id"), o.getString("goal"), o.optString("pkg").ifEmpty { null },
+            Case(o.getString("id"), o.getString("goal"), if (o.isNull("pkg")) null else o.getString("pkg"),
                 o.optJSONArray("text")?.let { t -> (0 until t.length()).map { t.getString(it) } }.orEmpty(), o.optInt("maxSteps", 99))
         }
     }
@@ -45,7 +45,7 @@ object Eval {
                 val r = withTimeoutOrNull(150_000) { app.controller.hearAndWait(c.goal) } ?: run { app.controller.stopNow(); delay(1000); Result("막힘", "시간 초과") }
                 val ms = System.currentTimeMillis() - t0
                 val end = FstAccessibilityService.instance?.readScreen(withShot = false)
-                val texts = end?.elements?.map { it.label }.orEmpty() + end?.title.orEmpty() + ScreenReader.allText(FstAccessibilityService.instance?.rootInActiveWindow)
+                val texts = end?.allLabels.orEmpty() + end?.title.orEmpty() + ScreenReader.allText(FstAccessibilityService.instance?.rootInActiveWindow)
                 val pass = end != null && pass(c, r.status, end.pkg, texts, r.steps)
                 if (pass) ok++
                 Log.i(TAG, "${if (pass) "통과" else "실패"} ${c.id} · ${r.status} · 단계 ${r.steps}(모델 ${r.modelCalls}) · ${ms / 1000.0}초 · 토큰 0 · ${r.text.take(80)}")
