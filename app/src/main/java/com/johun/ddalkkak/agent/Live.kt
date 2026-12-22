@@ -34,7 +34,7 @@ tap 번호            (누르기)
 hold 번호           (길게 누르기)
 keys 글자 글자 …    (버튼에 적힌 글자를 띄어 써서 차례로 누르기. 예: keys C 1 2 + 3 4 = )
 double 번호         (두 번 누르기: 좋아요, 사진·지도 확대)
-type 번호 글 enter  (입력칸에 글 입력. 엔터까지면 끝에 enter. 번호를 모르면 -)
+type 번호 글 enter  (입력칸에 글 입력. 엔터까지면 끝에 enter. 번호를 모르면 -. 입력칸은 먼저 tap 하거나 지우지 말고 바로 type — 커서를 놓고 있던 글을 바꾸는 것까지 앱이 한다)
 scroll up|down|left|right   (내용 쪽: 아래 내용을 보려면 down)
 scroll top|bottom           (맨 위·맨 아래까지)
 media pause|play|next|prev  (재생 중인 영상·음악 멈춤·재생·다음 곡·이전 곡. 플레이어 버튼은 금방 사라지므로 누르지 말고 이것으로. 쇼츠·릴스 넘기기는 swipe)
@@ -50,6 +50,7 @@ say 짧은말          (질문의 답. 동작만 하면 쓰지 않음)
 ask 질문            (꼭 필요한 것을 사용자에게 물을 때)
 done 결과           (말한 일이 이 줄들로 끝나면 마지막 줄에. 밀기·누르기를 몇 번 하라는 일이면 그 횟수만큼 쓰고 바로 done. 이미 끝났으면 done 한 줄만)
 되돌리기 어려운 동작이면 줄 끝에 !send(보내기·게시) !money(결제·송금·구매) !delete(삭제·탈퇴) !other 를 붙인다.
+화면을 찾아/보여/열어 달라는 말이면 그 화면이 보이면 done — 그 안의 스위치나 선택지(라이트·다크 등)는 누르지 않는다.
 번호는 언제나 목록 맨 앞 [ ] 안의 숫자다. 글자가 숫자인 버튼도 그 글자가 아니라 [ ] 번호를 쓴다(예: `[19] 버튼 "3"` 을 누르려면 tap 19).
 같은 동작이 '화면 그대로'였으면 다른 방법을 쓴다.
 메시지·전화·송금의 상대(사람·대화방)를 고를 때만: 말한 이름과 같은 이름만 누르고, 다르면(별명일 수 있어도) find 나 ask.
@@ -173,6 +174,7 @@ done 결과           (말한 일이 이 줄들로 끝나면 마지막 줄에. �
         if (tips.isNotBlank()) append("[앱 요령] $tips\n")
         if (hint.isNotBlank()) append("[도움] $hint\n")
         append("[화면] $where\n요소:\n").append(list.ifBlank { "(요소 없음)" })
+        appendLine(); append("이 화면에서 이어 할 수 있는 동작은 한 번에 모두 쓴다(글자가 적힌 자판은 keys 한 줄로 끝까지).")
     }
 }
 
@@ -281,6 +283,15 @@ object Judge {
     /** 새로 읽은 화면에서 같은 요소: 이름·종류가 같고 자리도 거의 같은 것, 없으면 이름이 같은 유일한 것 */
     fun again(el: UiElement, els: List<UiElement>): UiElement? =
         els.firstOrNull { it.label == el.label && it.kind == el.kind && kotlin.math.abs(it.box.cx - el.box.cx) <= 24 && kotlin.math.abs(it.box.cy - el.box.cy) <= 24 } ?: Executor.same(el, els)
+
+    /** 고르기 카드에 올릴 만한 후보만(누를 수 있고 이름이 있음). 둘 이상 냈는데 하나 이하만 남으면 null */
+    fun pickable(els: List<UiElement>): List<UiElement>? =
+        els.filter { it.clickable && it.label.isNotBlank() }.takeIf { it.isNotEmpty() && (it.size >= 2 || els.size == 1) }
+
+    private val LOOK = Regex("(찾아|보여|열어|들어가|가|알려|확인해) ?(줘|주세요|줄래|봐|봐줘|달라|주라)?[.!?]?$")
+    private val CHANGE = Regex("켜|꺼|끄|바꿔|바꾸고|변경해|설정해|선택해|골라|눌러|해제|적용|틀어|멈춰")
+    /** 보기만 하라는 말인지("다크 모드 있는 화면 찾아 줘"에 다크 모드를 켜 버린 일, 12-23): 이때 스위치·선택지는 누르지 않는다 */
+    fun lookOnly(goal: String) = LOOK.containsMatchIn(goal.trim()) && !CHANGE.containsMatchIn(goal)
 
     /** 다른 화면으로 갔으면 "화면 바뀜 (앱: 제목)", 같은 화면에서 내용만 바뀌었으면 새로 보인 항목 3개 */
     fun changeText(whereBefore: String, whereAfter: String, before: List<String>, after: List<String>): String {

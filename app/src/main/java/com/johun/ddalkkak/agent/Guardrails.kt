@@ -59,7 +59,7 @@ object Guardrails {
         return Verdict.Ok
     }
 
-    private val MUST = Regex("로그인|로그아웃|회원 ?가입|탈퇴|계정(으로|을|를)? ?(사용|연결|추가|선택|계속|전환|삭제)|계정 연동|결제|구매|송금|이체|주문하기|초기화|재설정|" +
+    private val MUST = Regex("로그인|다른 (아이디|계정)|아이디로 |로그아웃|회원 ?가입|탈퇴|계정(으로|을|를)? ?(사용|연결|추가|선택|계속|전환|삭제)|계정 연동|결제|구매|송금|이체|주문하기|초기화|재설정|" +
         "sign ?(in|out|up)|log ?(in|out)|purchase|checkout|factory reset|\\bpay\\b|\\bbuy\\b", RegexOption.IGNORE_CASE)
     private val GO_ON = Regex("^(계속|확인|동의|동의하고 계속|허용|예|네|다음|완료|연결|continue|ok|yes|agree|allow|next)$", RegexOption.IGNORE_CASE)
     /** 시계의 스톱워치·타이머 '초기화'는 되돌리기 어려운 일이 아니다 */
@@ -67,8 +67,9 @@ object Guardrails {
 
     /** 버튼 이름이 그런 것이거나, 그런 안내가 뜬 작은 화면(대화 상자)의 '계속·확인' 버튼 */
     fun mustAsk(label: String, pkg: String?, texts: List<String>): Verdict.Confirm? {
+        if (pkg in CLOCKS) return null
         val l = label.trim()
-        if (l.length <= 40 && MUST.containsMatchIn(l) && !(pkg in CLOCKS && l.contains("초기화"))) return Verdict.Confirm(Kind.SENSITIVE, "계정·결제·초기화처럼 되돌리기 어려운 동작이라 확인받아요")
+        if (l.length <= 40 && MUST.containsMatchIn(l)) return Verdict.Confirm(Kind.SENSITIVE, "계정·결제·초기화처럼 되돌리기 어려운 동작이라 확인받아요")
         if (GO_ON.matches(l) && texts.distinct().size <= 25) texts.firstOrNull { it.length <= 120 && MUST.containsMatchIn(it) }
             ?.let { return Verdict.Confirm(Kind.SENSITIVE, "'${it.take(40)}' 창의 버튼이라 확인받아요") }
         return null

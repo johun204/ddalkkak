@@ -93,7 +93,7 @@ object ScreenReader {
                 if (text.isBlank() && desc.isBlank() && !n.isEditable) text = childText(n, 0).take(80)
                 raw += UiElement(0, r, if (n.isPassword) "" else text.trim(), desc.trim(), n.className?.toString().orEmpty(),
                     n.isClickable || n.isLongClickable, n.isEditable, n.isScrollable, n.isPassword,
-                    if (n.isCheckable) n.isChecked else null) to n
+                    if (n.isCheckable) n.isChecked else radio(n, 0)) to n
             }
             else if (words && !actionable && r.w > 4 && r.h > 4 && !n.isPassword)
                 (n.text?.toString().orEmpty().ifBlank { n.contentDescription?.toString().orEmpty() }).replace('\n', ' ').trim().takeIf { it.isNotEmpty() && !ID_LIKE.matches(it) }?.let {
@@ -125,6 +125,17 @@ object ScreenReader {
         if (n == null || depth > 40) return emptyList()
         val own = listOfNotNull(n.text?.toString(), n.contentDescription?.toString()).filter { it.isNotBlank() }
         return own + (0 until n.childCount).flatMap { allText(n.getChild(it), depth + 1) }
+    }
+
+    /** 안에 라디오 버튼이 든 줄(라이트/다크 고르기)이면 그 상태 — 누르면 설정이 바로 바뀌는 것이라 스위치처럼 다룬다(12-23) */
+    private fun radio(n: AccessibilityNodeInfo, depth: Int): Boolean? {
+        if (depth > 3) return null
+        for (i in 0 until n.childCount) {
+            val c = n.getChild(i) ?: continue
+            if (c.className?.contains("RadioButton") == true) return c.isChecked
+            if (!c.isClickable || c.isCheckable) radio(c, depth + 1)?.let { return it }
+        }
+        return null
     }
 
     private fun childText(n: AccessibilityNodeInfo, depth: Int): String {

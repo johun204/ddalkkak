@@ -321,12 +321,26 @@ class FlowTest {
         assertEquals(1, Judge.turns(tap, el("시작", "android.widget.Button"))); assertEquals(2, Judge.turns(tap, el("디스플레이")))
         assertEquals(2, Judge.turns(Action("type", text = "a", submit = true), null)); assertEquals(0, Judge.turns(Action("swipe", direction = "up"), null))
         val G = com.johun.ddalkkak.agent.Guardrails
-        for (x in listOf("동훈님의 계정 사용", "로그인", "결제하기", "공장 데이터 초기화", "Google 계정으로 계속", "Sign in")) assertNotNull(x, G.mustAsk(x, "a.b", emptyList()))
+        for (x in listOf("동훈님의 계정 사용", "로그인", "결제하기", "공장 데이터 초기화", "Google 계정으로 계속", "다른 아이디로", "Sign in")) assertNotNull(x, G.mustAsk(x, "a.b", emptyList()))
         for (x in listOf("계정 및 백업", "저장공간", "검색", "Paypal 뉴스", "디스플레이")) assertNull(x, G.mustAsk(x, "a.b", emptyList()))
         assertNull(G.mustAsk("초기화", "com.sec.android.app.clockpackage", emptyList()))
+        assertNull(G.mustAsk("계속", "com.sec.android.app.clockpackage", listOf("초기화")))
         assertNotNull(G.mustAsk("계속", "a.b", listOf("TV에서 로그인할까요?", "취소"))); assertNull(G.mustAsk("계속", "a.b", listOf("스톱워치")))
         // AI 가 확인이 필요 없다고 해도 확인받는다
         assertTrue(G.check(tap.copy(confirm = "none"), el("로그인"), "a.b", null, com.johun.ddalkkak.agent.Guardrails.Rules()) is com.johun.ddalkkak.agent.Guardrails.Verdict.Confirm)
+    }
+
+    @Test fun lookOnly() {
+        for (x in listOf("설정에서 다크 모드 있는 화면 찾아 줘", "와이파이 설정 화면 보여 줘", "블루투스 설정으로 가 줘", "글자 크기 설정 열어")) assertTrue(x, Judge.lookOnly(x))
+        for (x in listOf("다크 모드 켜 줘", "블루투스 꺼 줘", "와이파이 화면 열어서 켜 줘", "벨소리를 바꿔 줘", "다크 눌러 줘")) assertFalse(x, Judge.lookOnly(x))
+    }
+
+    @Test fun pickable() {
+        fun el(m: Int, t: String, click: Boolean = true) = UiElement(m, Box(0, m * 50, 50, m * 50 + 40), t, "", "View", click, false, !click)
+        assertNull(Judge.pickable(listOf(el(1, "설정", false), el(2, "")))) // 목록 전체와 이름 없는 것
+        assertNull(Judge.pickable(listOf(el(1, "검색"), el(2, "")))); assertNull(Judge.pickable(emptyList()))
+        assertEquals(2, Judge.pickable(listOf(el(1, "가"), el(2, "나"), el(3, "")))!!.size)
+        assertEquals(1, Judge.pickable(listOf(el(1, "가")))!!.size)
     }
 
     @Test fun planContext() {

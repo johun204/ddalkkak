@@ -366,7 +366,13 @@ class Controller(private val app: App) {
                     s.settle(maxMs = 3000)
                     // 새 화면이 다 뜰 때까지(앱·제목이 바뀌고 요소가 보일 때까지, 최대 3초) — 덜 뜬 화면('?')으로 끝 확인하던 것
                     var now = s.readScreen(withShot = false)
-                    repeat(15) { if (now.pkg != null && now.elements.isNotEmpty() && !(now.pkg == screen.pkg && now.title == screen.title)) return@repeat; delay(200); now = s.readScreen(withShot = false) }
+// 여는 앱을 알면 그 앱이 뜰 때까지(처음 켤 때 3초 넘게 걸려 "안 열렸다"고 다시 열던 것, 12-23). 다른 앱으로 넘어갔으면 3초에서 그만
+                    val want = (t.plan.start as? Plan.Start.App)?.let { s.resolveApp(it.name)?.first }
+                    for (i in 0 until 40) {
+                        val moved = now.pkg != null && !(now.pkg == screen.pkg && now.title == screen.title)
+                        if (now.elements.isNotEmpty() && (if (want != null) now.pkg == want || (i >= 15 && moved && now.pkg?.contains("launcher") != true) else moved || i >= 15)) break
+                        delay(200); now = s.readScreen(withShot = false)
+                    }
                     now = see(s, stableScreen(s, now))
                     // 시작 위치로 간 것만으로 끝났을 수 있다("와이파이 설정 열어 줘", "유튜브 켜 줘") → 바로 끝 확인
                     cached = now
@@ -443,8 +449,10 @@ class Controller(private val app: App) {
                         is Lines.Cmd.Find -> {
                             // 모델이 확실하지 않은 대상: 후보에 번호를 붙여 보여 주고 사용자가 고른 것을 누른다
                             Log.i("FST_LIVE", "고르기 카드: " + c.marks.joinToString { "[$it] ${screen.element(it)?.label?.take(20)}" })
-                            val el = c.marks.mapNotNull { screen.element(it) }.takeIf { it.isNotEmpty() }?.let { pickNumbered(s, screen, it) }
-                            if (el == null) err = CANCELLED else {
+                            // 사람이 고를 수 없는 후보(목록 전체·이름 없는 것)뿐이면 묻지 않는다: 안 보이는 것을 찾을 땐 스크롤(12-23)
+                            val cands = Judge.pickable(c.marks.mapNotNull { screen.element(it) })
+                            val el = cands?.let { pickNumbered(s, screen, it) }
+                            if (cands == null) err = "고를 만한 후보가 아니에요. 찾는 것이 목록에 없으면 scroll 이나 검색으로 찾으세요" else if (el == null) err = CANCELLED else {
                                 val a = Action("tap", mark = el.mark, confirm = "none")
                                 err = act(s, a, screen, el, t)
                                 if (err == null) { done += a; lastEl = el }
@@ -500,7 +508,7 @@ class Controller(private val app: App) {
             val edge = !changed && done.lastOrNull()?.let { it.type == "scroll" && it.amount == "end" } == true // 이미 끝이라 그대로
             val outcome = err ?: if (media) "지금 재생 소리: ${if (s.playing()) "나는 중" else "멈춤"}" else if (edge) "더 움직이지 않음: 이미 ${if (done.last().direction == "up") "맨 위" else "맨 아래"}" else if (changed) Judge.changeText(Judge.whereText(appName, screen.title, listOfNotNull(screen.heading)),
                 Judge.whereText(appName(after.pkg), after.title, listOfNotNull(after.heading)), screen.allLabels, after.allLabels) else "화면 그대로"
-            t.history += "${t.step}. ${done.joinToString(", ") { it.describe() + (if (it.mark != null) " '${screen.element(it.mark)?.label?.take(15).orEmpty()}'" else "") }} → $outcome${if (cut) " (화면이 바뀌어 나머지는 멈춤)" else ""}"
+            t.history += "${t.step}. ${done.joinToString(", ") { it.describe() + (if (it.mark != null) " '${screen.element(it.mark)?.label?.take(15).orEmpty()}'" else "") }} → $outcome${if (done.lastOrNull()?.type == "tap" && lastEl?.editable == true) " (입력칸에 커서가 있음 — 또 누르지 말고 type 으로 글을 넣는다)" else ""}${if (cut) " (화면이 바뀌어 나머지는 멈춤)" else ""}"
             val last = done.lastOrNull() ?: Action("wait")
             // 끝 판정은 모델에게 따로 묻는다(글자 규칙 대신, 정확도 우선 — 사용자 12-21)
             if (wantReplan != null) { replan(t, "실행 중 발견: $wantReplan", steps)?.let { return it }; continue }
@@ -537,6 +545,7 @@ class Controller(private val app: App) {
         val appPkg = if (a.type == "open_app") (s.resolveApp(a.app.orEmpty())?.first ?: return "'${a.app}' 앱이 설치돼 있지 않거나 꺼져 있어요") else null
         val texts = if (a.type in setOf("tap", "long_press", "double_tap", "type")) screen.elements.map { it.label } + com.johun.ddalkkak.screen.ScreenReader.allText(s.rootInActiveWindow) else emptyList()
         if (readOnly && el?.checked != null && a.type in setOf("tap", "long_press", "double_tap")) return "시험 중(읽기 전용)이라 스위치는 누르지 않아요"
+        if (t != null && el?.checked != null && a.type in setOf("tap", "long_press", "double_tap") && Judge.lookOnly(t.goal)) return "보여 달라는 말이라 스위치·선택지는 바꾸지 않아요. 화면이 보이면 done"
         when (val v = Guardrails.check(a, el, screen.pkg, appPkg, app.prefs.rules(), texts)) {
             is Guardrails.Verdict.Blocked -> return v.reason
             Guardrails.Verdict.Password -> {
