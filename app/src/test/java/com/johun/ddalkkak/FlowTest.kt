@@ -343,6 +343,29 @@ class FlowTest {
         assertEquals(1, Judge.pickable(listOf(el(1, "가")))!!.size)
     }
 
+    @Test fun cardPhrases() {
+        val P = com.johun.ddalkkak.agent.Phrase
+        assertEquals("민지에게 이렇게 보낼까요?", P.sendAsk("민지")); assertEquals("이대로 보낼까요?", P.sendAsk(null))
+        assertEquals("‘로그인’을 누르면 계정이 연결돼요. 누를까요?", P.riskAsk("로그인"))
+        assertEquals("‘결제하기’를 누르면 돈이 나갈 수 있어요. 누를까요?", P.riskAsk("결제하기"))
+        assertEquals("‘초기화’를 누르면 되돌릴 수 없어요. 누를까요?", P.riskAsk("초기화"))
+        assertEquals("‘계속’을 누르면 계정이 연결돼요. 누를까요?", P.riskAsk("계속", "'TV에서 로그인할까요?' 창의 버튼"))
+        assertEquals("‘뉴스’로 들렸는데, 혹시 ‘릴스’예요?", P.heardAsk(listOf("뉴스", "릴스")))
+        assertEquals("‘알람’으로 들렸는데, 혹시 ‘사람’이에요?", P.heardAsk(listOf("알람", "사람")))
+    }
+
+    @Test fun refusals() {
+        for (x in listOf("보내지 마", "보내지 말아 줘", "안 보낼래요", "누르지 마", "누르지 않을래", "취소해 줘", "그만두기", "아니 됐어")) assertTrue(x, QuickCommand.refuses(x))
+        for (x in listOf("보내 줘", "보내기", "눌러 줘", "계속해", "응 보내")) assertFalse(x, QuickCommand.refuses(x))
+    }
+
+    @Test fun logText() {
+        val L = com.johun.ddalkkak.ui.LogText
+        assertEquals("끝까지 못 했어요. 앱이 없어요", L.result("막힘: 앱이 없어요")); assertEquals("멈췄어요", L.result("부분 완료: 멈췄어요")); assertEquals("시계를 열었어요", L.result("시계를 열었어요"))
+        assertTrue(L.failed("부분 완료: 멈췄어요")); assertFalse(L.failed("46을 계산했어요"))
+        assertEquals("조금 전", L.ago(0, 60_000)); assertEquals("12분 전", L.ago(0, 12 * 60_000)); assertEquals("3시간 전", L.ago(0, 200 * 60_000)); assertEquals("2일 전", L.ago(0, 50 * 3_600_000L))
+    }
+
     @Test fun planContext() {
         val P = com.johun.ddalkkak.agent.Plan
         val c = P.context(listOf("릴스 눌러"), "[1] 탭 \"홈\"\n[2] 탭 \"릴스\"", listOf("'인스타 켜 줘' → 완료: 끝났어요 (Instagram)"))

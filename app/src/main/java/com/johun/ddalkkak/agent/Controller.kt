@@ -297,7 +297,7 @@ class Controller(private val app: App) {
         while (true) {
             t.step++
             if (t.step > limit) {
-                if (ask("${limit}단계를 했어요", "아직 끝나지 않았어요. 이어서 더 할까요?", listOf("계속", "멈춤")).index != 0)
+                if (ask(Phrase.LONG_ASK, "", listOf("계속하기", "멈추기")).index != 0)
                     return Result("부분 완료", "${limit}단계까지 했지만 끝내지 못했어요")
                 limit += MAX_STEPS
             }
@@ -346,7 +346,7 @@ class Controller(private val app: App) {
                 t.plan.answer?.let { return Result("완료", it) }
                 // 들린 말이 애매하면 실행하지 않고 되묻는다 → 고른 말로 다시 설계
                 if (t.plan.choices.isNotEmpty()) {
-                    val a = ask("이 말이 맞아요?", "어느 쪽인지 애매해요. 고르거나 번호를 말해 주세요.", t.plan.choices + "멈춤", numbered = t.plan.choices.size)
+                    val a = ask(Phrase.heardAsk(t.plan.choices), "", t.plan.choices + "멈추기", numbered = t.plan.choices.size)
                     if (a.index !in t.plan.choices.indices) return Result("부분 완료", "멈췄어요")
                     t.goal = t.plan.choices[a.index]; lastAlts = emptyList(); lastScores = emptyList(); t.needPlan = true
                     t.history += "(사용자가 고름: ${t.goal})"; steps += "고름: ${t.goal}"
@@ -483,7 +483,7 @@ class Controller(private val app: App) {
             }
             if (done.isEmpty() && err == null) {
                 question?.let { q ->
-                    val a = ask(q, "", listOf("답하기", "멈춤"), input = true)
+                    val a = ask(q, "", listOf("답하기", "멈추기"), input = true)
                     if (a.index != 0) return Result("부분 완료", "멈췄어요")
                     t.history += "${t.step}. 질문 \"$q\" → 답: ${a.text.orEmpty()}"
                     continue
@@ -549,15 +549,22 @@ class Controller(private val app: App) {
         when (val v = Guardrails.check(a, el, screen.pkg, appPkg, app.prefs.rules(), texts)) {
             is Guardrails.Verdict.Blocked -> return v.reason
             Guardrails.Verdict.Password -> {
-                // 비밀번호는 모델에도 FST 에도 넘기지 않는다: 직접 입력받고 이어감
-                return if (ask("비밀번호 칸이에요", "직접 입력하고 '계속'을 눌러 주세요.", listOf("계속", "멈춤")).index == 0) null else CANCELLED
+                // 비밀번호는 모델에 넘기지 않는다: 통합 창의 가려진 입력칸으로 받아 그 칸에 바로 넣고, 기록·로그에도 남기지 않는다(사용자 12-23 시안)
+                val pw = ask(Phrase.PASSWORD_ASK, "", listOf("넣기", "멈추기"), password = true)
+                if (pw.index != 0 || pw.text.isNullOrEmpty()) return CANCELLED
+                return Executor(s).exec(a, screen, el, password = pw.text)
             }
             is Guardrails.Verdict.Confirm -> {
                 if (readOnly) { Log.i("FST_LIVE", "확인받을 동작(시험이라 하지 않음): '${el?.label.orEmpty().take(30)}' — ${v.reason}"); return "시험 중이라 확인이 필요한 버튼은 누르지 않아요" }
                 val shot = screen.shot ?: s.screenshot().first
-                val (body, img) = Previews.confirmCard(a, el, screen.withShot(shot), v.reason, if (v.kind == Guardrails.Kind.SEND) draftOf(screen) else "")
                 val send = v.kind == Guardrails.Kind.SEND
-                if (ask(if (send) "보낼까요?" else "진행할까요?", body, listOf(if (send) "보내기" else "진행", "취소"), image = img).index != 0) return CANCELLED
+                val label = el?.label.orEmpty()
+                val room = if (send) Previews.room(screen) else null
+                val name = appName(screen.pkg)
+                val r = if (send) ask(Phrase.sendAsk(room), draftOf(screen).ifBlank { a.text ?: "‘${label.take(20)}’ 버튼" }, listOf("보내기", "그만두기"), small = listOfNotNull(name, room).joinToString(" · "))
+                    else ask(Phrase.riskAsk(label, v.reason.takeIf { it.contains("창의 버튼") }.orEmpty(), v.kind == Guardrails.Kind.PERMISSION), if (label.isBlank()) "" else "‘${label.take(30)}’ 버튼",
+                        listOf("누르기", "누르지 않기"), small = name, image = if (label.isBlank()) Previews.crop(screen.withShot(shot), el) else null)
+                if (r.index != 0) return CANCELLED
             }
             Guardrails.Verdict.Ok -> {}
         }
@@ -592,7 +599,7 @@ class Controller(private val app: App) {
             repeat(20) {
                 s.overlay.focus(cur.box)
                 val name = cur.label.ifBlank { "이름 없는 항목" }.take(30)
-                val a = ask("이거 맞아요?", "'$name' — 맞으면 '맞아', 아니면 '다른 거'나 '위·아래·왼쪽·오른쪽'", listOf("맞아", "다른 거", "멈춤"), focus = true)
+                val a = ask("이거 맞아요?", name, listOf("맞아요", "다른 거", "멈추기"), focus = true, small = "‘다른 거’나 ‘위·아래·왼쪽·오른쪽’으로 말해도 돼요")
                 when {
                     a.index == 0 -> return cur
                     a.index >= DIR_BASE -> Focus.neighbor(cur, screen.elements, DIRS[a.index - DIR_BASE])?.let { cur = it; seen += it.mark } ?: say("그쪽엔 더 없어요")
@@ -617,8 +624,7 @@ class Controller(private val app: App) {
         if (list.size <= 1) return list.firstOrNull()?.let { pickTarget(s, screen, it, emptyList()) }
         try {
             s.overlay.numbered(list.map { it.box })
-            val body = list.mapIndexed { i, e -> "${i + 1} '${e.label.ifBlank { "이름 없음" }.take(14)}'" }.joinToString("  ·  ")
-            val a = ask("이걸 누를까요?", "$body\n번호를 말하거나 눌러 주세요", list.indices.map { "${it + 1}" } + listOf("다른 거", "멈춤"), numbered = list.size)
+            val a = ask(Phrase.pickAsk(list.size), "", list.map { it.label.ifBlank { "이름 없음" }.take(30) } + listOf("다른 거 보기", "멈추기"), numbered = list.size)
             return when {
                 a.index in list.indices -> list[a.index]
                 a.index == list.size -> { s.overlay.numbered(emptyList()); pickTarget(s, screen, list.first(), list.drop(1)) }
@@ -697,12 +703,12 @@ class Controller(private val app: App) {
 
     /** 화면 위 카드로 묻고(말로도 답할 수 있음) 기다린다. timeoutMs 안에 답이 없으면 defaultIndex. */
     private suspend fun ask(title: String, body: String, buttons: List<String>, password: Boolean = false, input: Boolean = false,
-                            image: Bitmap? = null, timeoutMs: Long = 0, defaultIndex: Int = 0, focus: Boolean = false, numbered: Int = 0): Answer {
+                            image: Bitmap? = null, timeoutMs: Long = 0, defaultIndex: Int = 0, focus: Boolean = false, numbered: Int = 0, small: String? = null): Answer {
         val d = CompletableDeferred<Answer>()
         pending = d
         prompt.value = PromptUi(title, body, buttons, input, password, focus, numbered)
-        svc?.overlay?.prompt(title, body, buttons, password, input, image) { i, v -> d.complete(Answer(i, v)) }
-        if (live && !password) scope.launch { voice.speak("$title. ${body.take(120)}") }
+        svc?.overlay?.prompt(title, small, body, buttons, numbered, password, input, image) { i, v -> d.complete(Answer(i, v)) }
+        if (live && !password) scope.launch { voice.speak(title + (if (numbered > 0) buttons.take(numbered).mapIndexed { i, b -> " ${i + 1}번 $b." }.joinToString("") else if (body.isNotBlank()) " ${body.take(120)}" else "")) }
         return try {
             if (timeoutMs > 0) withTimeoutOrNull(timeoutMs) { d.await() } ?: Answer(defaultIndex, null) else d.await()
         } finally {
@@ -733,6 +739,7 @@ class Controller(private val app: App) {
             pr?.focus == true && Regex("^(아니|아냐|다른|다음|그거 말고)").containsMatchIn(t) -> p.complete(Answer(1, null))
             pr?.focus == true && Regex("^(맞아|응|네|그거|어|예|ㅇㅇ|좋아|그래)").containsMatchIn(t) -> p.complete(Answer(0, null))
             pr?.input == true -> p.complete(Answer(0, t))
+            QuickCommand.refuses(t) -> p.complete(Answer(buttons.lastIndex, null)) // 버튼 이름보다 먼저: "보내지 말아 줘"
             idx >= 0 -> p.complete(Answer(idx, null))
             cmd == QuickCommand.Cmd.Yes || cmd == QuickCommand.Cmd.Continue -> p.complete(Answer(0, null))
             cmd == QuickCommand.Cmd.No -> p.complete(Answer(buttons.lastIndex, null))
@@ -763,8 +770,8 @@ class Controller(private val app: App) {
                     if (t.userTouched) continue
                     val now = s.readScreen(withShot = false)
                     if (TouchPolicy.resumeWithoutAsking(t.lastPkg, t.lastTitle, now.pkg, now.title)) { t.events += "사용자 터치, 화면 그대로 → 이어감"; continue }
-                    val a = ask("화면을 만지셨어요", "멈출까요? 5초 안에 답이 없으면 지금 화면부터 계속해요.", listOf("멈춤", "계속"), timeoutMs = 5_000, defaultIndex = 1)
-                    if (a.index <= 0) return false
+                    val a = ask(Phrase.TOUCH_ASK, "5초 안에 답이 없으면 이어서 할게요", listOf("계속하기", "멈추기"), timeoutMs = 5_000, defaultIndex = 0)
+                    if (a.index != 0) return false
                     t.events += "사용자가 화면을 바꿈 → 지금 화면부터 이어감"
                 }
                 else -> return true

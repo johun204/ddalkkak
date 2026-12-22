@@ -7,11 +7,15 @@ import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,7 +23,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
@@ -27,7 +30,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -47,7 +49,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 최근 기록과 큰 '말하기' 버튼. 작업이 시작되면 조작할 화면이 보이게 뒤로 비켜 준다. */
+/** 첫 화면. 작업이 시작되면 조작할 화면이 보이게 뒤로 비켜 준다. */
 class MainActivity : ComponentActivity() {
     private val app get() = App.get(this)
     /** 설정에서 돌아올 때마다 다시 읽는 서버 */
@@ -89,12 +91,14 @@ fun fstColors(): ColorScheme {
     // 배경화면 색(보라 등)을 따르지 않는 고정 색: 하늘·파랑 + 잉크
     return if (dark) darkColorScheme(primary = Azure, onPrimary = Ink, primaryContainer = Color(0xFF0C3A55), onPrimaryContainer = Color(0xFFBAE6FD),
         secondary = Sky, onSecondary = Ink, tertiary = Color(0xFFFBBF24),
-        background = Ink, surface = Ink, onSurface = Color(0xFFE8EEF4), onSurfaceVariant = Color(0xFF9AA8B6), outline = Color(0xFF6B7886),
+        error = Color(0xFFFCA5A5), onError = Ink, errorContainer = Color(0xFF3A1A1C), onErrorContainer = Color(0xFFFBE4E4),
+        onBackground = Color(0xFFE8EEF4), background = Ink, surface = Ink, onSurface = Color(0xFFE8EEF4), onSurfaceVariant = Color(0xFF9AA8B6), outline = Color(0xFF6B7886),
         surfaceVariant = Color(0xFF18212B), surfaceContainerLowest = Color(0xFF060A0F), surfaceContainerLow = Color(0xFF10171F),
         surfaceContainer = Color(0xFF141C25), surfaceContainerHigh = Color(0xFF1A232D), surfaceContainerHighest = Color(0xFF212B36))
     else lightColorScheme(primary = Color(0xFF0284C7), onPrimary = Color.White, primaryContainer = Color(0xFFE0F2FE), onPrimaryContainer = Color(0xFF0C4A6E),
         secondary = Color(0xFF2563EB), tertiary = Color(0xFFB45309),
-        background = Color(0xFFF6F9FB), surface = Color(0xFFF6F9FB), onSurface = Color(0xFF0F1720), onSurfaceVariant = Color(0xFF52606E), outline = Color(0xFF8893A0),
+        error = Color(0xFFB42318), errorContainer = Color(0xFFFDECEA), onErrorContainer = Color(0xFF4A1410),
+        onBackground = Color(0xFF0F1720), background = Color(0xFFF6F9FB), surface = Color(0xFFF6F9FB), onSurface = Color(0xFF0F1720), onSurfaceVariant = Color(0xFF52606E), outline = Color(0xFF8893A0),
         surfaceVariant = Color(0xFFEAF0F5), surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF0F4F8),
         surfaceContainer = Color(0xFFE8EEF4), surfaceContainerHigh = Color(0xFFE4EBF2), surfaceContainerHighest = Color(0xFFDDE5EE))
 }
@@ -103,97 +107,100 @@ private val Azure = Color(0xFF38BDF8)
 private val Sky = Color(0xFF7DD3FC)
 private val Ink = Color(0xFF0A1018)
 
-/** 첫 화면: 큰 제목·상태 · 접근성 경고(필요할 때만) · 최근 기록 · 둥근 말하기 버튼 */
+/**
+ * 첫 화면 '바로 말하기'(사용자 12-23 시안 1): 말 걸기 쉽게 비워 두고, 최근 한 일은 둘만. 아래 칸에 말하거나 쓴다.
+ * 서버 주소·응답 시간은 보여 주지 않고, 손볼 것이 있을 때만 알린다.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Home(app: App, server: com.johun.ddalkkak.Profile?) {
     val c = app.controller
     val ctx = LocalContext.current
     val log by app.store.log.collectAsState()
     val liveOn by c.liveOn.collectAsState()
-    val hearing by c.listening.collectAsState()
     val a11y by FstAccessibilityService.connected.collectAsState()
     var open by remember { mutableStateOf<Long?>(null) }
-    val fmt = remember { SimpleDateFormat("M/d HH:mm", Locale.KOREA) }
+    var all by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 20.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("딸깍", fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (a11y && server != null) cs.primary else cs.error))
-                    Text("  " + (server?.let { "${android.net.Uri.parse(it.baseUrl).host ?: it.baseUrl} · ${it.model}" } ?: "AI 서버 필요") + (if (a11y) "" else " · 권한 필요"),
-                        fontSize = 13.sp, color = cs.onSurfaceVariant, maxLines = 1)
+    BackHandler(all) { all = false }
+    val settings = { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) }
+    val allow = { ctx.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+    // 준비가 안 됐으면 시키는 대신 그 화면으로
+    val run = { text: String -> if (server == null) settings() else if (!a11y) allow() else c.hear(text) }
+    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 10.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (all) { IconButton(onClick = { all = false }) { Ic(R.drawable.ic_s_back, cs.onSurface, 24) }; Text("지금까지 한 일", Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.Bold) }
+            else Text("딸깍", Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            IconButton(onClick = settings) { Icon(Icons.Default.Settings, "설정", Modifier.size(24.dp), cs.onSurfaceVariant) }
+        }
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!all) {
+                if (server == null) item { Notice("AI 서버를 넣어 주세요", "주소와 모델만 넣으면 돼요.", "설정 열기", settings) }
+                if (!a11y) item { Notice(if (app.prefs.a11yWasOn) "화면 조작 권한이 꺼졌어요" else "화면 조작 권한을 켜 주세요", "켜야 대신 눌러 드릴 수 있어요. 설치된 앱에서 딸깍을 고르면 돼요.", "권한 켜러 가기", allow) }
+                item {
+                    Text("무엇을 대신" + System.lineSeparator() + "눌러 드릴까요?", fontSize = 31.sp, lineHeight = 41.sp, fontWeight = FontWeight.Bold, letterSpacing = (-.6).sp,
+                        modifier = Modifier.padding(start = 4.dp, top = if (server == null || !a11y) 14.dp else 56.dp, bottom = 6.dp))
                 }
-            }
-            IconButton(onClick = { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) }) { Icon(Icons.Default.Settings, "설정", tint = cs.onSurfaceVariant) }
-        }
-        if (server == null) Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(cs.primaryContainer)) {
-            Column(Modifier.padding(18.dp)) {
-                Text("AI 서버를 넣어 주세요", fontWeight = FontWeight.Bold)
-                Text("OpenAI 호환 서버 주소·모델(키·헤더는 필요하면)", fontSize = 13.sp)
-                TextButton(onClick = { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) }, contentPadding = PaddingValues(0.dp)) { Text("설정 열기") }
-            }
-        }
-        if (!a11y) Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(cs.errorContainer)) {
-            Column(Modifier.padding(18.dp)) {
-                Text(if (app.prefs.a11yWasOn) "화면 조작 권한이 꺼졌어요" else "화면 조작 권한을 켜 주세요", fontWeight = FontWeight.Bold)
-                Text("설정 > 접근성 > 설치된 앱 > 딸깍", fontSize = 13.sp)
-                TextButton(onClick = { ctx.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, contentPadding = PaddingValues(0.dp)) { Text("접근성 설정 열기") }
-            }
-        }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (log.isEmpty()) item {
-                Column(Modifier.fillMaxWidth().padding(top = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("화면을 보면서 말하면, 딸깍.", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(14.dp))
-                    listOf("유튜브 열어", "로그인 눌러", "뒤로", "위로 스와이프").forEach {
-                        Text("“$it”", fontSize = 14.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(vertical = 3.dp)
-                            .clip(RoundedCornerShape(999.dp)).background(cs.surfaceContainerHigh).padding(horizontal = 14.dp, vertical = 6.dp))
+                item {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        (if (log.isEmpty()) listOf("유튜브에서 노래 찾아 줘", "알람 목록 보여 줘", "저장공간 얼마나 남았어?") else listOf("유튜브 쇼츠 틀어 줘", "카톡 열어 줘", "내일 날씨 찾아 줘")).forEach { t ->
+                            Text(t, fontSize = 15.sp, modifier = Modifier.clip(CircleShape).background(cardColor()).border(1.dp, cs.outline.copy(alpha = .22f), CircleShape).clickable { run(t) }.padding(horizontal = 16.dp, vertical = 10.dp))
+                        }
                     }
                 }
-            } else item { Text("최근", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, bottom = 2.dp)) }
-            items(log, key = { it.time }) { e -> LogRow(e, fmt, open == e.time) { open = if (open == e.time) null else e.time } }
+                if (log.isNotEmpty()) item {
+                    Spacer(Modifier.height(18.dp))
+                    Group("방금 한 일") {
+                        log.take(2).forEachIndexed { i, e -> if (i > 0) Line(); LogRow(e, open == e.time) { open = if (open == e.time) null else e.time } }
+                        if (log.size > 2) { Line(); Item(null, "모두 보기", arrow = true, onClick = { all = true }) }
+                    }
+                }
+            } else items(log, key = { it.time }) { e -> Group(null) { LogRow(e, open == e.time) { open = if (open == e.time) null else e.time } } }
         }
-        TalkButton(liveOn, hearing) { AgentService.start(ctx, mic = true); c.startLive() }
+        if (!all) TalkBar(liveOn, run) { if (server == null) settings() else if (!a11y) allow() else { AgentService.start(ctx, mic = true); c.startLive() } }
     }
 }
 
-/** 둥근 말하기 버튼. 듣는 중이면 바깥 고리가 퍼진다. */
+/** 아래 말하기 칸: 쓰면 보내기, 비어 있으면 마이크, 듣는 중이면 멈추기 */
 @Composable
-private fun TalkButton(liveOn: Boolean, hearing: Boolean, onClick: () -> Unit) {
-    val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(0f, 1f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "p")
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(132.dp), contentAlignment = Alignment.Center) {
-            if (hearing) Box(Modifier.size(88.dp + 44.dp * pulse).clip(CircleShape).background(Azure.copy(alpha = .28f * (1 - pulse))))
-            Box(Modifier.size(88.dp).clip(CircleShape)
-                .background(if (liveOn) Brush.linearGradient(listOf(Color(0xFFF97316), Color(0xFFEF4444))) else Brush.linearGradient(listOf(Sky, Azure)))
-                .clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-                if (liveOn) Box(Modifier.size(26.dp).clip(RoundedCornerShape(6.dp)).background(Color.White))
-                else Icon(painterResource(R.drawable.ic_mic), "말하기", tint = Ink, modifier = Modifier.size(38.dp))
-            }
-        }
-        Text(if (liveOn) (if (hearing) "듣는 중 · 눌러서 끝내기" else "눌러서 끝내기") else "눌러서 말하기", fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun LogRow(e: Entry, fmt: SimpleDateFormat, expanded: Boolean, onClick: () -> Unit) {
+private fun TalkBar(liveOn: Boolean, send: (String) -> Unit, talk: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val failed = e.result.contains("실패") || e.result.contains("못")
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick)
-        .background(cs.surfaceContainerLowest).border(1.dp, cs.surfaceContainerHighest, RoundedCornerShape(18.dp)).padding(16.dp)) {
-        Box(Modifier.padding(top = 6.dp).size(8.dp).clip(CircleShape).background(if (failed) cs.error else cs.primary))
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(e.said, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.weight(1f), maxLines = 2)
-                Text(fmt.format(Date(e.time)), fontSize = 11.sp, color = cs.outline)
-            }
-            Text(e.result + (if (e.ms >= 0) "  ·  ${e.ms}ms" else ""), fontSize = 13.sp, color = cs.onSurfaceVariant, maxLines = if (expanded) 6 else 1)
-            if (expanded) e.steps.forEachIndexed { i, s -> Text("${i + 1}. $s", fontSize = 12.sp, color = cs.outline) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var text by remember { mutableStateOf("") }
+    val go = { val t = text.trim(); if (t.isNotEmpty()) { text = ""; keyboard?.hide(); send(t) } }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp).shadow(10.dp, CircleShape, ambientColor = Ink.copy(alpha = .25f), spotColor = Ink.copy(alpha = .25f)).clip(CircleShape).background(cardColor())
+        .border(1.dp, cs.outline.copy(alpha = .2f), CircleShape).heightIn(min = 64.dp).padding(start = 22.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        BasicTextField(text, { text = it }, Modifier.weight(1f).padding(end = 10.dp), singleLine = true, textStyle = TextStyle(color = cs.onSurface, fontSize = 16.sp), cursorBrush = SolidColor(cs.primary),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { go() }),
+            decorationBox = { f -> if (text.isEmpty()) Text(if (liveOn) "듣고 있어요" else "말하거나 써 주세요", fontSize = 16.sp, color = cs.onSurfaceVariant); f() })
+        when {
+            text.isNotBlank() -> RoundButton(R.drawable.ic_s_up, "보내기", cs.primary, cs.onPrimary) { go() }
+            liveOn -> RoundButton(R.drawable.ic_ov_stop, "듣기 멈추기", cs.error, cs.onError) { talk() }
+            else -> RoundButton(R.drawable.ic_s_mic, "말하기", cs.primary, cs.onPrimary) { talk() }
         }
+    }
+}
+
+/** 기록 한 줄. 누르면 무엇을 눌렀는지 펼친다 */
+@Composable
+private fun LogRow(e: Entry, expanded: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val failed = LogText.failed(e.result)
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Item(if (failed) R.drawable.ic_s_info else R.drawable.ic_s_check, e.said, LogText.result(e.result), LogText.ago(e.time), tint = if (failed) cs.error else cs.primary)
+        val did = e.steps.filterNot { s -> listOf("계획", "새 말", "고름").any { s.startsWith(it) } }
+        if (expanded && did.isNotEmpty()) Column(Modifier.padding(start = 52.dp, end = 17.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            did.forEachIndexed { i, s -> Text("${i + 1}. $s", fontSize = 13.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant) }
+        }
+    }
+}
+
+/** 기록에 보이는 글(테스트하기 쉽게 따로) */
+object LogText {
+    fun failed(r: String) = listOf("막힘", "부분 완료", "확인 필요").any { r.startsWith("$it: ") } || r.contains("실패") || r.contains("못")
+    fun result(r: String) = if (r.startsWith("막힘: ")) "끝까지 못 했어요. " + r.removePrefix("막힘: ").take(60) else r.removePrefix("부분 완료: ").removePrefix("확인 필요: ")
+    fun ago(t: Long, now: Long = System.currentTimeMillis()): String {
+        val m = (now - t) / 60_000
+        return when { m < 2 -> "조금 전"; m < 60 -> "${m}분 전"; m < 60 * 24 -> "${m / 60}시간 전"; m < 60 * 24 * 7 -> "${m / 1440}일 전"; else -> SimpleDateFormat("M월 d일", Locale.KOREA).format(Date(t)) }
     }
 }

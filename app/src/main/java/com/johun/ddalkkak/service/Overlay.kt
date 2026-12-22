@@ -90,7 +90,13 @@ class Overlay(private val ctx: Context) {
     private var marks: MarksView? = null
     private var subtitle: TextView? = null
     private var watcher: View? = null
-    private var prompt: View? = null
+    /** 확인 카드 내용(통합 창 안, 사용자 12-23 시안 1 '창이 그대로 커지기'). 있으면 창 윗줄이 질문이 된다 */
+    private var card: LinearLayout? = null
+    private var heard: TextView? = null
+    private var stopBtn: View? = null
+    /** 작업 표시 없이 카드만 물으려고 창을 만들었으면 닫을 때 창도 치운다 */
+    private var cardOnly = false
+    private var sayBefore: CharSequence = ""
     private var glow: EdgeFrameView? = null
 
     private fun lp(w: Int, h: Int, flags: Int, gravity: Int = Gravity.TOP or Gravity.START) =
@@ -162,7 +168,8 @@ class Overlay(private val ctx: Context) {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             addView(sh)
             addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f); addView(gt); addView(tv) })
-            addView(iconButton(com.johun.ddalkkak.R.drawable.ic_ov_stop, Color.parseColor("#26FFFFFF"), 38) { onStopTap() })
+            stopBtn = iconButton(com.johun.ddalkkak.R.drawable.ic_ov_stop, Color.parseColor("#26FFFFFF"), 38) { onStopTap() }
+            addView(stopBtn)
         }
         val w = WaveView(ctx, density).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(34)).apply { topMargin = dp(10) }; visibility = View.GONE }
         val et = pillField("말하거나 여기에 입력").apply {
@@ -181,9 +188,8 @@ class Overlay(private val ctx: Context) {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(10), dp(10), dp(10))
             background = glass()
-            onRealTap { expanded = !expanded; if (!expanded) stopTyping(); layoutPanel() }
+            onRealTap { if (card != null) return@onRealTap; expanded = !expanded; if (!expanded) stopTyping(); layoutPanel() }
             addView(top); addView(w); addView(bottom)
-            addOnLayoutChangeListener { _, _, t, _, b2, _, ot, _, ob -> if (b2 - t != ob - ot) placePrompt() }
             rise()
         }
         bannerText = tv; wave = w; field = et; shape = sh; goalText = gt; foot = bottom
@@ -200,9 +206,9 @@ class Overlay(private val ctx: Context) {
     private fun layoutPanel() {
         fun View.show(on: Boolean) { if (on != (visibility == View.VISIBLE)) { visibility = if (on) View.VISIBLE else View.GONE; if (on) rise() } }
         foot?.show(expanded || typing || answerTo != null)
-        wave?.show(hearing && !typing && (goal == null || expanded))
+        wave?.show(hearing && !typing && card == null && (goal == null || expanded))
         if (answerTo == null) field?.hint = if (goal == null) "말하거나 여기에 입력" else "더 시킬 일이 있나요?"
-        goalText?.let { it.text = goal; it.visibility = if (goal == null) View.GONE else View.VISIBLE }
+        goalText?.let { it.text = goal; it.visibility = if (goal == null || card != null) View.GONE else View.VISIBLE }
     }
 
     /** 통합 창 위치(아래에서): 키보드가 있으면 그 바로 위, 없으면 앱 하단 탭 막대를 덜 가리게 살짝 띄운다(사용자 12-22) */
@@ -246,7 +252,6 @@ class Overlay(private val ctx: Context) {
         imeH = 0
         expanded = false; layoutPanel()
         setPanelFocusable(false)
-        placePrompt()
         updateScrim()
     }
 
@@ -258,7 +263,7 @@ class Overlay(private val ctx: Context) {
     @SuppressLint("ClickableViewAccessibility")
     private fun updateScrim() {
         if (!typing) { scrim?.let { runCatching { wm.removeView(it) } }; scrim = null; return }
-        val top = listOfNotNull(banner, prompt).filter { it.isAttachedToWindow }
+        val top = listOfNotNull(banner).filter { it.isAttachedToWindow }
             .minOfOrNull { IntArray(2).also(it::getLocationOnScreen)[1] }?.takeIf { it > 0 } ?: return
         val v = scrim ?: View(ctx).apply {
             setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_DOWN && typing) { stopTyping(); onTypingEnd() }; true }
@@ -281,7 +286,7 @@ class Overlay(private val ctx: Context) {
             val screenH = runCatching { wm.currentWindowMetrics.bounds.height() }.getOrDefault(ctx.resources.displayMetrics.heightPixels)
             val h = if (ime != null && r.height() > 0) (screenH - r.top).coerceAtLeast(0) else 0
             if (typing && h > 0) imeSeenAt = SystemClock.uptimeMillis()
-            if (h != imeH) { imeH = h; setPanelFocusable(typing); placePrompt() }
+            if (h != imeH) { imeH = h; setPanelFocusable(typing) }
             if (typing && h == 0 && imeSeenAt > 0 && SystemClock.uptimeMillis() - imeSeenAt > 600) { stopTyping(); onTypingEnd() }
             updateScrim()
             main.postDelayed(this, 150)
@@ -303,6 +308,8 @@ class Overlay(private val ctx: Context) {
     /** 문구 바꾸기: 새 문구가 아래에서 살짝 떠오른다 */
     private fun setSay(text: String, animate: Boolean = true) {
         val v = bannerText ?: return
+        // 카드가 떠 있으면 윗줄은 질문 자리: 듣고 있는 말은 카드 안 작은 줄에
+        if (card != null) { heard?.let { it.text = text; it.visibility = View.VISIBLE }; return }
         v.animate().cancel()
         if (!animate || v.text.isNullOrEmpty()) { v.text = text; v.alpha = 1f; v.translationY = 0f; return }
         if (v.text.toString() == text) { v.alpha = 1f; v.translationY = 0f; return }
@@ -353,7 +360,7 @@ class Overlay(private val ctx: Context) {
         stopTyping()
         listOf(border, marks, banner).forEach { v -> v?.let { runCatching { wm.removeView(it) } } }
         main.removeCallbacks(nextPhrase)
-        border = null; marks = null; banner = null; bannerText = null; wave = null; field = null; shape = null; goalText = null; foot = null; goal = null; expanded = false
+        border = null; marks = null; banner = null; bannerText = null; wave = null; field = null; shape = null; goalText = null; foot = null; goal = null; expanded = false; card = null; heard = null; stopBtn = null; cardOnly = false
         onCursor { pointer?.let { runCatching { wm.removeView(it) } }; pointer = null }
         stopWatcher()
     }
@@ -378,14 +385,6 @@ class Overlay(private val ctx: Context) {
     private val hearOff: Runnable = Runnable { hearing = false; layoutPanel() }
     private fun removeSubtitle() { subtitle?.let { runCatching { wm.removeView(it) } }; subtitle = null }
     private val hideSubtitle: Runnable = Runnable { subtitle(null) }
-
-    /** 확인 카드 위치(아래에서): 통합 창(과 키보드) 바로 위 */
-    private fun promptY() = panelY() + (banner?.takeIf { it.isAttachedToWindow }?.height?.let { it + dp(10) } ?: dp(20))
-    private fun placePrompt() = ui {
-        val v = prompt ?: return@ui
-        val lp = v.layoutParams as? LP ?: return@ui
-        if (lp.gravity and Gravity.BOTTOM == Gravity.BOTTOM) { lp.y = promptY(); runCatching { wm.updateViewLayout(v, lp) } }
-    }
 
     /** 자막. 4초 뒤 저절로 사라진다(결과 '확인 필요: 취소했어요'가 계속 떠 있던 것) */
     fun subtitle(text: String?): Unit = ui {
@@ -434,7 +433,7 @@ class Overlay(private val ctx: Context) {
     /** 스크린샷 직전에 잠깐 감춘다(요소 목록·화면에 오버레이가 섞이지 않게). */
     fun setCaptureHidden(hidden: Boolean) = ui {
         // 번호 표시층도 감춘다 → 화면 에이전트 스크린샷에는 사용자용 번호가 들어가지 않는다
-        listOf(border, marks, banner, subtitle, prompt).forEach { it?.alpha = if (hidden) 0f else 1f }
+        listOf(border, marks, banner, subtitle).forEach { it?.alpha = if (hidden) 0f else 1f }
         // 마우스는 제 스레드에서 — 캡처 전에 확실히 숨도록 잠깐(최대 0.1초) 기다린다
         val latch = java.util.concurrent.CountDownLatch(1)
         onCursor { pointer?.alpha = if (hidden) 0f else 1f; latch.countDown() }
@@ -447,11 +446,11 @@ class Overlay(private val ctx: Context) {
         watcher = View(ctx).apply {
             setOnTouchListener { _, e ->
                 if (e.action == MotionEvent.ACTION_OUTSIDE) {
-                    android.util.Log.w("FST", "바깥 터치 dev=${e.deviceId} src=${e.source} flags=${e.flags} tool=${e.getToolType(0)} 자기동작후=${SystemClock.elapsedRealtime() - gestureUntil}ms prompt=${prompt != null} xy=${e.rawX},${e.rawY}")
+                    android.util.Log.w("FST", "바깥 터치 dev=${e.deviceId} src=${e.source} flags=${e.flags} tool=${e.getToolType(0)} 자기동작후=${SystemClock.elapsedRealtime() - gestureUntil}ms prompt=${card != null} xy=${e.rawX},${e.rawY}")
                     // 접근성으로 주입된 터치(FST 자신의 제스처: 장치 -1, 접근성 플래그)는 시간과 상관없이 사용자 터치가 아니다
                     // 좌표가 남아 있으면 FST 자신의 창(PiP·배너·카드)을 건드린 것(다른 앱 창이면 Android 가 좌표를 0 으로 지움) → 작업 화면 터치 아님
                     val ownWindow = e.rawX != 0f || e.rawY != 0f
-                    if (!isInjected(e.deviceId, e.flags) && !ownWindow && SystemClock.elapsedRealtime() > gestureUntil && prompt == null)
+                    if (!isInjected(e.deviceId, e.flags) && !ownWindow && SystemClock.elapsedRealtime() > gestureUntil && card == null)
                         onUserTouch("장치 ${e.deviceId}, 도구 ${e.getToolType(0)}")
                 }
                 false
@@ -463,89 +462,85 @@ class Overlay(private val ctx: Context) {
     private fun stopWatcher() { watcher?.let { runCatching { wm.removeView(it) } }; watcher = null }
 
     /**
-     * 확인 카드. 버튼을 누르면 onResult(버튼 번호, 비밀번호 입력값).
-     * password=true 면 가려진 입력칸을 띄운다 — 값은 모델을 거치지 않고 바로 대상 칸에 넣는다.
+     * 확인 카드: 통합 창이 위로 커지며 묻는다. 버튼·줄을 누르면 onResult(번호, 입력값).
+     * small·body 는 무엇에 대한 것인지(앱·상대, 보낼 글). 앞의 rows 개 버튼은 번호 붙은 줄로, 나머지는 아래 버튼으로.
+     * input·password 면 창의 입력칸으로 답을 받는다 — 비밀번호는 가려지고 모델을 거치지 않는다.
      */
-    fun prompt(title: String, body: String, buttons: List<String>, password: Boolean = false, input: Boolean = false,
+    fun prompt(title: String, small: String?, body: String, buttons: List<String>, rows: Int = 0, password: Boolean = false, input: Boolean = false,
                image: android.graphics.Bitmap? = null, onResult: (Int, String?) -> Unit) = ui {
         dismissPrompt()
-        val box = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(20), dp(22), dp(18))
-            background = glass(opaque = true)
+        if (banner == null) { makePanel(); cardOnly = true }
+        val panel = banner ?: return@ui
+        val typed = password || input
+        fun pick(i: Int) {
+            val v = if (typed) field?.text?.toString() else null
+            if (typed && typing) { stopTyping(); onTypingEnd() }
+            dismissPrompt()
+            onResult(i, v)
         }
-        box.addView(TextView(ctx).apply { text = title; setTextColor(Color.WHITE); textSize = 17f; typeface = medium })
-        // 누를 대상 미리보기(버튼 주변 크롭). 캡처가 막힌 화면이면 이름만.
-        image?.let { b ->
-            box.addView(android.widget.ImageView(ctx).apply {
-                setImageBitmap(b); adjustViewBounds = true; maxHeight = dp(140)
-                clipToOutline = true; background = GradientDrawable().apply { cornerRadius = dp(14).toFloat() }
-                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) }
-            })
-        }
-        if (body.isNotBlank()) box.addView(TextView(ctx).apply { text = body; setTextColor(Color.parseColor("#B3FFFFFF")); textSize = 14f; setLineSpacing(0f, 1.25f); setPadding(0, dp(8), 0, dp(4)); maxLines = 8 })
-        // 입력은 통합 창 입력칸 하나에서(카드는 알릴 내용만, 사용자 12-22). 통합 창이 없을 때만 카드에 입력칸
-        val usePanel = (password || input) && field != null
-        if (usePanel) field?.let { f ->
+        fun soft(color: String, radius: Int) = GradientDrawable().apply { setColor(Color.parseColor(color)); cornerRadius = dp(radius).toFloat() }
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(2), dp(6), dp(6)) }
+        fun under(v: View, top: Int = 10) = box.addView(v, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(top) })
+        // 이름 없는 버튼이면 그 주변 그림으로 무엇인지 보여 준다
+        image?.let { b -> under(android.widget.ImageView(ctx).apply { setImageBitmap(b); adjustViewBounds = true; maxHeight = dp(120); clipToOutline = true; background = soft("#12FFFFFF", 14) }) }
+        if (!small.isNullOrBlank() || body.isNotBlank()) under(LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL; background = soft("#14FFFFFF", 14); setPadding(dp(13), dp(10), dp(13), dp(11))
+            if (!small.isNullOrBlank()) addView(TextView(ctx).apply { text = small; setTextColor(Color.parseColor("#9FB1C1")); textSize = 12.5f; maxLines = 2 })
+            if (body.isNotBlank()) addView(TextView(ctx).apply { text = com.johun.ddalkkak.agent.Phrase.keep(body); setTextColor(Color.parseColor("#DCE6EE")); textSize = 14.5f; setLineSpacing(0f, 1.2f); maxLines = 8; ellipsize = android.text.TextUtils.TruncateAt.END })
+        })
+        for (i in 0 until rows) under(LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; background = soft("#14FFFFFF", 14); setPadding(dp(12), dp(11), dp(12), dp(11))
+            addView(TextView(ctx).apply { text = "${i + 1}"; setTextColor(Brand.INK); textSize = 13f; typeface = medium; gravity = Gravity.CENTER; background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Brand.AZURE) } }, LinearLayout.LayoutParams(dp(23), dp(23)).apply { marginEnd = dp(11) })
+            addView(TextView(ctx).apply { text = buttons[i]; setTextColor(Color.WHITE); textSize = 14.5f; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
+            onRealTap { pick(i) }
+        }, if (i == 0) 10 else 6)
+        val h = TextView(ctx).apply { setTextColor(Color.parseColor("#7DD3FC")); textSize = 13f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; visibility = View.GONE }
+        under(h, 6)
+        // 버튼은 줄 너비를 나눠 채운다. 첫 버튼(하겠다는 쪽)이 오른쪽 끝의 하늘색 버튼
+        if (!typed && buttons.size > rows) under(LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; layoutDirection = View.LAYOUT_DIRECTION_RTL
+            for (i in rows until buttons.size) addView(TextView(ctx).apply {
+                val main = i == 0
+                text = buttons[i]; textSize = 15f; typeface = medium; gravity = Gravity.CENTER; maxLines = 1
+                setTextColor(if (main) Brand.INK else Color.WHITE); setPadding(dp(8), dp(12), dp(8), dp(12))
+                background = GradientDrawable().apply { setColor(if (main) Brand.AZURE else Color.parseColor("#1FFFFFFF")); cornerRadius = dp(15).toFloat() }
+                onRealTap { pick(i) }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > rows) marginStart = dp(8) })
+        })
+        if (typed) field?.let { f ->
             answerTo = { v -> dismissPrompt(); onResult(0, v) }
             f.text?.clear()
-            f.hint = if (password) "비밀번호 입력 · AI 에 보내지 않아요" else "여기에 답 입력"
+            f.hint = if (password) "비밀번호" else "말하거나 여기에 답을 써 주세요"
             if (password) f.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
-        val pw = if ((password || input) && !usePanel) pillField(if (password) "비밀번호" else "입력").apply {
-            if (password) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
-            // 키보드의 보내기(엔터)로도 첫 버튼처럼
-            setOnEditorActionListener { _, _, _ -> val v = text?.toString(); text?.clear(); dismissPrompt(); onResult(0, v); true }
-            box.addView(this)
-        } else null
-        // 버튼은 줄 너비를 나눠 채운다(요즘 앱의 아래쪽 버튼 줄). 첫 버튼이 주 버튼 — 오른쪽 끝에 둔다
-        val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; layoutDirection = View.LAYOUT_DIRECTION_RTL; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) } }
-        buttons.forEachIndexed { i, label ->
-            row.addView(TextView(ctx).apply {
-                text = label; textSize = 15f; typeface = medium; gravity = Gravity.CENTER; maxLines = 1
-                setTextColor(if (i == 0) Brand.INK else Color.WHITE)
-                setPadding(dp(12), dp(13), dp(12), dp(13))
-                background = GradientDrawable().apply { setColor(if (i == 0) Brand.AZURE else Color.parseColor("#1FFFFFFF")); cornerRadius = dp(16).toFloat() }
-                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = dp(8) }
-                isClickable = true
-                setOnClickListener {
-                    val v = if (usePanel) field?.text?.toString() else pw?.text?.toString()
-                    pw?.text?.clear()
-                    if (usePanel && typing) { stopTyping(); onTypingEnd() }
-                    dismissPrompt()
-                    onResult(i, v)
-                }
-            })
-        }
-        box.addView(row)
-        box.rise()
-        prompt = FrameLayout(ctx).apply { addView(box); setPadding(dp(12), 0, dp(12), 0) }
-        val focus = (password || input) && !usePanel
-        val flags = if (focus) 0 else LP.FLAG_NOT_FOCUSABLE
-        // 키보드를 쓰는 카드(비밀번호·답)는 위쪽, 나머지는 아래 통합 창 바로 위(겹치지 않게)
-        wm.addView(prompt, lp(LP.MATCH_PARENT, LP.WRAP_CONTENT, flags or LP.FLAG_NOT_TOUCH_MODAL, if (focus) Gravity.TOP else Gravity.BOTTOM).apply {
-            y = if (focus) dp(56) else promptY()
-            if (focus) softInputMode = LP.SOFT_INPUT_STATE_VISIBLE or LP.SOFT_INPUT_ADJUST_RESIZE
-        })
-        pw?.requestFocus()
-        // 오버레이 창은 키보드가 저절로 안 올라온다(실기기 12-22) → 창이 붙은 뒤 직접 부른다
-        pw?.postDelayed({ ctx.getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(pw, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }, 200)
+        main.removeCallbacks(nextPhrase)
+        bannerText?.let { it.animate().cancel(); it.alpha = 1f; it.translationY = 0f; sayBefore = it.text; it.maxLines = 5; it.textSize = 16f; it.text = com.johun.ddalkkak.agent.Phrase.keep(title) }
+        shape?.done = false
+        expanded = false
+        card = box; heard = h
+        stopBtn?.visibility = if (typed) View.VISIBLE else View.GONE // 버튼이 있는 카드는 그 버튼으로 그만둔다
+        panel.background = glass(opaque = true)
+        panel.addView(box, 1)
         layoutPanel()
-        if (usePanel && !typing) startTyping()
+        box.rise()
+        if (typed && !typing) startTyping()
     }
 
     /** 카드가 통합 창 입력칸으로 답을 받는 중이면, 보낸 글을 여기로(모델·일반 명령으로 가지 않는다 — 비밀번호 포함) */
     private var answerTo: ((String) -> Unit)? = null
 
     fun dismissPrompt() = ui {
-        prompt?.let { runCatching { wm.removeView(it) } }; prompt = null
+        val box = card ?: return@ui
+        card = null; heard = null
+        banner?.let { it.removeView(box); it.background = glass() }
+        bannerText?.let { it.maxLines = 2; it.textSize = 15f; it.text = sayBefore } // 답한 뒤 질문이 남아 있지 않게
+        stopBtn?.visibility = View.VISIBLE
         if (answerTo != null) {
             answerTo = null
             if (typing) { stopTyping(); onTypingEnd() } // 말로 답했거나 작업이 멈춰 카드가 닫힘 → 열어 둔 키보드도
             field?.apply { text?.clear(); inputType = InputType.TYPE_CLASS_TEXT }
-            layoutPanel()
         }
+        if (cardOnly) hideOperating() else layoutPanel()
     }
 
     fun destroy() { hideOperating(); subtitle(null); dismissPrompt(); cursorThread.quitSafely() }

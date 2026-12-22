@@ -18,11 +18,4 @@ class MarksTest {
         assertEquals(Box(52, 52, 248, 248), Elements.cropBox(Box(100, 100, 200, 200), 1080, 2340))
     }
 
-    @Test fun cardTextShowsNameNotLongExplanation() {
-        val el = UiElement(7, Box(0, 0, 10, 10), "송금하기", "", "android.widget.Button", true, false, false)
-        val t = Previews.cardText(Action("tap", mark = 7), el, "민감한 동작이에요", "")
-        assertTrue(t.startsWith("'송금하기' 누르기"))
-        assertFalse(t.contains("보낼 내용"))
-        assertTrue(Previews.cardText(Action("tap"), el, "x", "곧 도착해").contains("보낼 내용: 곧 도착해"))
-    }
 }

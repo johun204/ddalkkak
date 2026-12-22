@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -40,6 +39,7 @@ import com.johun.ddalkkak.App
 import com.johun.ddalkkak.Header
 import com.johun.ddalkkak.Prefs
 import com.johun.ddalkkak.Profile
+import com.johun.ddalkkak.R
 import com.johun.ddalkkak.Updater
 import com.johun.ddalkkak.engine.RemoteApiEngine
 import com.johun.ddalkkak.service.AppResolver
@@ -53,7 +53,7 @@ class SettingsActivity : ComponentActivity() {
     }
 }
 
-private enum class Page(val title: String) { HOME("설정"), SERVER("내 AI 서버"), BLOCKED("손대지 않을 앱"), CONFIRM("확인받을 앱"), KEYWORDS("항상 확인할 낱말") }
+private enum class Page(val title: String) { HOME("설정"), SERVER("AI 서버"), BLOCKED("손대지 않을 앱"), CONFIRM("늘 확인받을 앱"), KEYWORDS("늘 확인받을 낱말") }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,9 +61,9 @@ private fun SettingsRoot(app: App, close: () -> Unit) {
     var page by remember { mutableStateOf(Page.HOME) }
     BackHandler(page != Page.HOME) { page = Page.HOME }
     Scaffold(topBar = {
-        TopAppBar(title = { Text(page.title) }, navigationIcon = {
-            IconButton(onClick = { if (page == Page.HOME) close() else page = Page.HOME }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로") }
-        })
+        TopAppBar(title = { Text(page.title, fontSize = 19.sp, fontWeight = FontWeight.Bold) }, navigationIcon = {
+            IconButton(onClick = { if (page == Page.HOME) close() else page = Page.HOME }) { Icon(androidx.compose.ui.res.painterResource(com.johun.ddalkkak.R.drawable.ic_s_back), "뒤로") }
+        }, colors = TopAppBarDefaults.topAppBarColors(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.background))
     }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize().padding(horizontal = 16.dp)) {
             when (page) {
@@ -77,76 +77,79 @@ private fun SettingsRoot(app: App, close: () -> Unit) {
     }
 }
 
-/** 한 화면: 준비(권한·AI) → AI 고르기 → 동작 → 안전. 지금 값이 바로 보이게. */
+/** 한 화면(사용자 12-23 시안 1 '묶음별로 한눈에'): 손볼 것 → 움직임 → 말하기와 듣기 → 누르기 전에 확인 → AI와 앱. 지금 값이 바로 보이고 바로 바꾼다. */
 @Composable
 private fun Home(app: App, open: (Page) -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val cs = MaterialTheme.colorScheme
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1500); tick++ } }
     val a11y by FstAccessibilityService.connected.collectAsState()
     val mic = remember(tick) { ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
     val battery = remember(tick) { ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName) }
     val server = remember(tick / 4) { app.prefs.server() }
+    val me = Uri.parse("package:${ctx.packageName}")
+    val detail = { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, me)) }
     var speed by remember { mutableIntStateOf(app.prefs.actionSpeed) }
     var unlock by remember { mutableStateOf(app.prefs.unlockEnabled) }
+    var codeOpen by remember { mutableStateOf(false) }
+    var ready by remember { mutableStateOf(false) }
 
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Section("준비")
-        Check("화면 조작 허용(접근성)", a11y, "켜기") { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        if (!a11y) Text("스위치가 회색이면: 앱 정보 → 오른쪽 위 ⋮ → '제한된 설정 허용' 뒤 다시 켜기", fontSize = 12.sp,
-            modifier = Modifier.clickable { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) }.padding(start = 30.dp))
-        Check("마이크", mic, "허용") { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) }
-        Check("배터리 절전 예외(꺼지지 않게)", battery, "열기") { ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))) }
-
-        Section("AI 서버")
-        Nav(server?.let { "${Uri.parse(it.baseUrl).host ?: it.baseUrl}" } ?: "서버 넣기", server?.let { "${it.model.ifBlank { "모델 고르기 필요" }} · 바꾸기·연결 확인" } ?: "OpenAI 호환 서버 주소·모델(키·헤더는 필요하면)") { open(Page.SERVER) }
-
-        Section("동작")
-        Text("동작 속도", fontWeight = FontWeight.Bold)
-        Row { listOf("신중", "보통", "빠름").forEachIndexed { i, label -> FilterChip(speed == i, { speed = i; app.prefs.actionSpeed = i }, { Text(label) }, Modifier.padding(end = 8.dp)) } }
-        Text("누를 곳을 ${listOf("0.6초", "0.3초", "바로")[speed]} 보여 준 뒤 눌러요. 그 사이 화면을 만지면 멈춰요.", fontSize = 12.sp)
-        var speak by remember { mutableStateOf(app.prefs.speakResults) }
-        Row(verticalAlignment = Alignment.CenterVertically) { Switch(speak, { speak = it; app.prefs.speakResults = it }); Text(" 작업 결과 소리로 읽기", fontWeight = FontWeight.Bold) }
-        Text("끄면 결과는 자막으로만 보여요. '보낼까요?' 같은 확인 질문은 늘 읽어요.", fontSize = 12.sp)
-        var after by remember { mutableIntStateOf(app.prefs.afterDoneSec) }
-        Text("작업이 끝난 뒤 더 듣기", fontWeight = FontWeight.Bold)
-        Row { listOf(0, 3, 5, 10, 20).forEach { sec -> FilterChip(after == sec, { after = sec; app.prefs.afterDoneSec = sec }, { Text(if (sec == 0) "안 함" else "${sec}초") }, Modifier.padding(end = 6.dp)) } }
-        Row(verticalAlignment = Alignment.CenterVertically) { Switch(unlock, { unlock = it; app.prefs.unlockEnabled = it }); Text(" 잠겨 있어도 작업(잠금 풀기)", fontWeight = FontWeight.Bold) }
-        if (unlock) UnlockCode(app)
-        Nav("측면 버튼으로 부르기", "디지털 어시스턴트 앱을 딸깍으로 고르면 측면 버튼 길게로 바로 들어요") {
-            runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        if (a11y && mic && battery && server != null) Group(null) {
+            Item(R.drawable.ic_s_check, "모두 준비됐어요", if (ready) null else "화면 조작, 마이크, 절전 예외, AI 서버", arrow = !ready, onClick = { ready = !ready })
+            if (ready) listOf("화면 조작 권한" to { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, "마이크" to detail, "꺼지지 않게(절전 예외)" to detail).forEach { (t, f) -> Line(); Item(null, t, value = "켜짐", arrow = true, onClick = f) }
+        } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (!a11y) {
+                Notice("화면 조작 권한이 꺼져 있어요", "켜야 대신 눌러 드릴 수 있어요. 설치된 앱에서 딸깍을 고르면 돼요.", "권한 켜러 가기") { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                Text("스위치가 회색이면 여기를 눌러 앱 정보로 간 뒤, 오른쪽 위 점 세 개에서 '제한된 설정 허용'을 고르고 다시 켜 주세요.", fontSize = 13.sp, lineHeight = 19.sp, color = cs.onSurfaceVariant, modifier = Modifier.clickable { detail() }.padding(horizontal = 6.dp))
+            }
+            if (server == null) Notice("AI 서버를 넣어 주세요", "주소와 모델만 넣으면 돼요.", "서버 넣기") { open(Page.SERVER) }
+            if (!mic) Notice("마이크를 쓸 수 없어요", "허용하면 말로 시킬 수 있어요.", "허용하러 가기") { detail() }
+            if (!battery) Notice("폰이 딸깍을 끌 수 있어요", "절전에서 빼 두면 꺼지지 않아요.", "절전에서 빼기") { ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, me)) }
         }
 
-        Section("안전")
-        Text("보내기·결제·삭제처럼 되돌리기 어려운 건 누르기 전에 물어봐요.", fontSize = 12.sp)
-        Nav("손대지 않을 앱", "${app.prefs.blockedApps.size}개 · 열거나 누르지 않아요") { open(Page.BLOCKED) }
-        Nav("확인받을 앱", "${app.prefs.confirmApps.size}개 · 누를 때마다 물어봐요") { open(Page.CONFIRM) }
-        Nav("항상 확인할 낱말", "${app.prefs.keywords.size}개 · 이 글자의 버튼은 늘 물어봐요") { open(Page.KEYWORDS) }
-        TextButton(onClick = { app.store.clear() }, Modifier.padding(top = 8.dp)) { Text("기록 모두 지우기") }
+        Group("움직임") {
+            Item(R.drawable.ic_s_speed, "누르는 속도", listOf("누를 곳을 0.6초 보여 주고 눌러요", "누를 곳을 0.3초 보여 주고 눌러요", "누를 곳을 바로 눌러요")[speed])
+            Choice(listOf("신중", "보통", "빠름"), speed, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) { speed = it; app.prefs.actionSpeed = it }
+            Line()
+            val code = remember(tick, codeOpen) { app.prefs.unlockCode }
+            Item(R.drawable.ic_s_lock, "잠겨 있어도 하기", if (!unlock) "잠금을 풀어 주시면 해요" else if (code.isEmpty()) "여기를 눌러 잠금 코드를 넣어 주세요" else if (code.startsWith("P:")) "패턴으로 풀어요" else "PIN·비밀번호로 풀어요",
+                onClick = { if (unlock) codeOpen = !codeOpen }) { Switch(unlock, { unlock = it; app.prefs.unlockEnabled = it; codeOpen = it && code.isEmpty() }) }
+            if (unlock && codeOpen) Column(Modifier.padding(start = 17.dp, end = 17.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { UnlockCode(app) }
+        }
 
-        Section("정보")
-        VersionRow()
-        Spacer(Modifier.height(24.dp))
+        Group("말하기와 듣기") {
+            var speak by remember { mutableStateOf(app.prefs.speakResults) }
+            Item(R.drawable.ic_s_talk, "결과 읽어 주기", if (speak) null else "글로만 보여 줘요. 확인 질문은 늘 읽어요") { Switch(speak, { speak = it; app.prefs.speakResults = it }) }
+            Line()
+            val secs = listOf(0, 3, 5, 10, 20)
+            var after by remember { mutableIntStateOf(app.prefs.afterDoneSec) }
+            Item(R.drawable.ic_s_ear, "끝난 뒤 더 듣기", if (after == 0) "끝나면 바로 꺼져요" else "이어서 말할 수 있어요")
+            Choice(secs.map { if (it == 0) "안 함" else "${it}초" }, secs.indexOf(after), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) { after = secs[it]; app.prefs.afterDoneSec = after }
+            Line()
+            Item(R.drawable.ic_s_side, "측면 버튼으로 부르기", "디지털 어시스턴트를 딸깍으로 고르면, 길게 눌러 바로 들어요", arrow = true, onClick = { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) } })
+        }
+
+        Group("누르기 전에 확인") {
+            Item(R.drawable.ic_s_ban, "손대지 않을 앱", "열거나 누르지 않아요", "${app.prefs.blockedApps.size}개", true, onClick = { open(Page.BLOCKED) })
+            Line()
+            Item(R.drawable.ic_s_ask, "늘 확인받을 앱", "누를 때마다 물어봐요", "${app.prefs.confirmApps.size}개", true, onClick = { open(Page.CONFIRM) })
+            Line()
+            Item(R.drawable.ic_s_word, "늘 확인받을 낱말", "이 글자가 있는 버튼은 물어봐요", "${app.prefs.keywords.size}개", true, onClick = { open(Page.KEYWORDS) })
+        }
+        Text(com.johun.ddalkkak.agent.Phrase.keep("보내기, 결제, 로그인, 초기화처럼 되돌리기 어려운 건 따로 적지 않아도 늘 물어봐요."), fontSize = 13.sp, lineHeight = 19.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 6.dp).offset(y = (-8).dp))
+
+        Group("AI와 앱") {
+            Item(R.drawable.ic_s_ai, "AI 서버", server?.model?.ifBlank { "모델을 골라 주세요" } ?: "아직 없어요", arrow = true, onClick = { open(Page.SERVER) })
+            Line()
+            var sure by remember { mutableStateOf(false) }
+            LaunchedEffect(sure) { if (sure) { kotlinx.coroutines.delay(4000); sure = false } }
+            Item(R.drawable.ic_s_trash, if (sure) "한 번 더 누르면 지워요" else "기록 모두 지우기", tint = if (sure) cs.error else cs.primary, onClick = { if (sure) { app.store.clear(); sure = false } else sure = true })
+            Line()
+            VersionRow()
+        }
     }
-}
-
-@Composable
-private fun Section(t: String) = Text(t, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(top = 16.dp))
-
-@Composable
-private fun Check(title: String, ok: Boolean, action: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (ok) "✅" else "⬜", fontSize = 18.sp)
-        Text(title, Modifier.weight(1f).padding(horizontal = 10.dp))
-        if (!ok) FilledTonalButton(onClick = onClick) { Text(action) }
-    }
-}
-
-@Composable
-private fun Nav(title: String, sub: String, onClick: () -> Unit) {
-    ListItem(headlineContent = { Text(title) }, supportingContent = { Text(sub, fontSize = 12.sp, maxLines = 2) },
-        trailingContent = { Text("›", fontSize = 20.sp) }, modifier = Modifier.clickable(onClick = onClick))
 }
 
 /** 서버: ① 주소 ② 키 ③ 모델(불러오기) · 연결 확인. 헤더·이미지는 고급에. */
@@ -325,9 +328,8 @@ private fun VersionRow() {
             else -> "최신 버전이에요"
         }
     }
-    Text("버전 $mine", fontWeight = FontWeight.Bold)
     val installed by Updater.installState.collectAsState()
-    Text(installed ?: state, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Item(R.drawable.ic_s_info, "버전 $mine", installed ?: state)
     val l = latest
     if (l != null && Updater.newer(l.version, mine)) Button(onClick = {
         // 이 앱이 설치를 할 수 있게 허용돼 있어야 한다(처음 한 번)
@@ -342,5 +344,5 @@ private fun VersionRow() {
                 .onSuccess { state = "설치 창을 띄워요"; runCatching { Updater.install(ctx, it) }.onFailure { e -> state = "설치하지 못했어요: ${e.message}" } }
                 .onFailure { state = "내려받지 못했어요: ${it.message}" }
         }
-    }, modifier = Modifier.padding(top = 6.dp)) { Text("업데이트 (${l.version})") }
+    }, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) { Text("${l.version}으로 업데이트") }
 }
