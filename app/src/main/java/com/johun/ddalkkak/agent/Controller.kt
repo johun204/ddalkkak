@@ -370,7 +370,7 @@ class Controller(private val app: App) {
             // 모델 한 번: 줄이 끝나는 대로 실행
             val shot = screen.shot
             val req = EngineRequest(Lines.SYSTEM,
-                Lines.user(t.goal, t.plan.text(), t.history, t.amendments, Judge.whereText(appName, screen.title, screen.texts),
+                Lines.user(t.goal, t.plan.text(), t.history, t.amendments, Judge.whereText(appName, screen.title, listOfNotNull(screen.heading)),
                     AppTips.of(app, screen.pkg), Judge.goalHint(t.goal, appName, screen.elements), screen.describe()),
                 shot?.let { SetOfMark.draw(it, screen.elements, screen.pip) })
             val done = mutableListOf<Action>()
@@ -468,13 +468,15 @@ class Controller(private val app: App) {
             // 바뀌는 중이면 다 바뀔 때까지 보고 나서 끝 확인('빠름'에서 검색 결과가 뜨기 전에 확인해 검색을 되풀이하던 것, 12-22)
             val after = if (changed) stableScreen(s, after0) else after0
             cached = after
-            val outcome = err ?: if (changed) Judge.changeText(Judge.whereText(appName, screen.title, screen.texts),
-                Judge.whereText(appName(after.pkg), after.title, after.texts), screen.allLabels, after.allLabels) else "화면 그대로"
+            val media = done.lastOrNull()?.type == "media" // 재생 신호는 화면이 안 바뀔 수 있어 소리로 확인
+            val edge = !changed && done.lastOrNull()?.let { it.type == "scroll" && it.amount == "end" } == true // 이미 끝이라 그대로
+            val outcome = err ?: if (media) "지금 재생 소리: ${if (s.playing()) "나는 중" else "멈춤"}" else if (edge) "더 움직이지 않음: 이미 ${if (done.last().direction == "up") "맨 위" else "맨 아래"}" else if (changed) Judge.changeText(Judge.whereText(appName, screen.title, listOfNotNull(screen.heading)),
+                Judge.whereText(appName(after.pkg), after.title, listOfNotNull(after.heading)), screen.allLabels, after.allLabels) else "화면 그대로"
             t.history += "${t.step}. ${done.joinToString(", ") { it.describe() + (if (it.mark != null) " '${screen.element(it.mark)?.label?.take(15).orEmpty()}'" else "") }} → $outcome${if (cut) " (화면이 바뀌어 나머지는 멈춤)" else ""}"
             val last = done.lastOrNull() ?: Action("wait")
             // 끝 판정은 모델에게 따로 묻는다(글자 규칙 대신, 정확도 우선 — 사용자 12-21)
             if (wantReplan != null) { replan(t, "실행 중 발견: $wantReplan", steps)?.let { return it }; continue }
-            if (err == null && changed) when (val v = check(t, after)) {
+            if (err == null && (changed || media || edge)) when (val v = check(t, after)) {
                 Lines.Verdict.Done -> if (t.mailbox.isEmpty()) return Result("완료", t.plan.done)
                 is Lines.Verdict.Off -> { replan(t, v.why, steps)?.let { return it }; recovered = false; stuckSig = null; detector.reset(); continue }
                 Lines.Verdict.NotYet -> {}
@@ -507,6 +509,8 @@ class Controller(private val app: App) {
         val appPkg = if (a.type == "open_app") (s.resolveApp(a.app.orEmpty())?.first ?: return "'${a.app}' 앱이 설치돼 있지 않거나 꺼져 있어요") else null
         val texts = if (a.type in setOf("tap", "long_press", "double_tap", "type")) screen.elements.map { it.label } + com.johun.ddalkkak.screen.ScreenReader.allText(s.rootInActiveWindow) else emptyList()
         if (readOnly && el?.checked != null && a.type in setOf("tap", "long_press", "double_tap")) return "시험 중(읽기 전용)이라 스위치는 누르지 않아요"
+        // 시험 중엔 되돌리기 어려운 버튼도 누르지 않는다(12-22 시험에서 TV 계정 연결 버튼을 누른 일)
+        if (readOnly && a.type in setOf("tap", "long_press", "double_tap") && el != null && TEST_BLOCK.containsMatchIn(el.label)) return "시험 중이라 '${el.label.take(20)}' 버튼은 누르지 않아요"
         when (val v = Guardrails.check(a, el, screen.pkg, appPkg, app.prefs.rules(), texts)) {
             is Guardrails.Verdict.Blocked -> return v.reason
             Guardrails.Verdict.Password -> {
@@ -593,7 +597,7 @@ class Controller(private val app: App) {
             val ctx = Plan.context(Judge.altsText(lastAlts, lastScores).filter { it != t.goal }, screen.describe(), synchronized(recent) { recent.toList() })
             Log.i("FST_LIVE", "계획 맥락: " + ctx.replace('\n', '⏎').take(400))
             engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal + Judge.altsText(lastAlts, lastScores).filter { it != t.goal }.takeIf { it.isNotEmpty() }?.let { "   (음성 인식, 다른 후보: ${it.joinToString(" / ")})" }.orEmpty(),
-                Judge.whereText(appName, screen.title, screen.texts), appLabels) + ctx + feedback, maxOutputTokens = 160, timeoutMs = 12_000))
+                Judge.whereText(appName, screen.title, listOfNotNull(screen.heading)), appLabels) + ctx + feedback, maxOutputTokens = 160, timeoutMs = 12_000))
         }.getOrNull().orEmpty()
         val plan = Plan.parse(raw, t.goal) ?: return Plan.fallback(t.goal).also { Log.i("FST_LIVE", "계획 틀 못 지킴: ${raw.take(120)}") }
         if (plan.choices.isEmpty()) return plan
@@ -603,7 +607,7 @@ class Controller(private val app: App) {
         Log.i("FST_LIVE", "되묻기 무시(들린 후보 아님): ${plan.choices}")
         val again = runCatching {
             t.modelCalls++
-            engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal, Judge.whereText(appName, screen.title, screen.texts), appLabels) +
+            engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal, Judge.whereText(appName, screen.title, listOfNotNull(screen.heading)), appLabels) +
                 System.lineSeparator() + "[문제] 되묻지 말고 계획을 세운다(들린 말은 하나뿐이다). 대상이 불분명하면 지금 화면·[이전 대화]로 짐작하고, 정말 모르면 답 한 줄로 무엇을 할지 묻는다.",
                 maxOutputTokens = 160, timeoutMs = 12_000))
         }.getOrNull().orEmpty()
@@ -615,7 +619,7 @@ class Controller(private val app: App) {
      * 어긋남이면 다시 설계한다(크롬 대신 Google Home 이 열리고도 그 안에서 이것저것 시도하던 것, 12-21). 알아듣지 못하면 '아직'.
      */
     private suspend fun check(t: Turn, now: ScreenState): Lines.Verdict {
-        val where = Judge.whereText(appName(now.pkg), now.title, now.texts)
+        val where = Judge.whereText(appName(now.pkg), now.title, listOfNotNull(now.heading))
         progress(t, Phrase.CHECK)
         val raw = runCatching {
             t.modelCalls++
@@ -790,6 +794,7 @@ class Controller(private val app: App) {
     companion object {
         const val MAX_STEPS = 25
         const val CANCELLED = "취소했어요"
+        private val TEST_BLOCK = Regex("계정|로그인|연결하기|동의|허용|설치|구매|결제|보내기|전송|통화|전화 걸기|삭제|구독하|좋아요|싫어요|팔로우|저장|공유|게시|초기화|재설정|reset|install|buy|sign in|allow", RegexOption.IGNORE_CASE)
         private const val DIR_BASE = 100
         private const val FIRST_LISTEN_MS = 7000L
         /** 한 작업에서 다시 설계하는 최대 횟수(끝없이 돌지 않게) */

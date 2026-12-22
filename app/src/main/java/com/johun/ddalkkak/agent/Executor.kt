@@ -71,6 +71,7 @@ class Executor(private val svc: FstAccessibilityService) {
                 val (pkg, _) = svc.resolveApp(a.app.orEmpty()) ?: return "'${a.app}' 앱을 찾지 못했어요"
                 if (svc.launch(pkg, fresh = a.amount == "fresh")) null else "앱을 열지 못했어요"
             }
+            "media" -> { svc.media(a.direction.orEmpty()); delay(700); null }
             // 작은 창 가운데를 잡고 위↔아래 반대편으로 끈다(천천히 — 빠르면 화면 밖으로 던져 닫힌다)
             "move_pip" -> s.pip?.let { b ->
                 if (svc.swipe(b.cx, b.cy, b.cx, if (b.cy > s.h / 2) b.h / 2 + s.h / 12 else s.h - b.h / 2 - s.h / 12, 900)) { delay(600); null } else "작은 창을 옮기지 못했어요"

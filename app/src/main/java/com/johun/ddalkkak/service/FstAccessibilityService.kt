@@ -228,6 +228,16 @@ class FstAccessibilityService : AccessibilityService() {
         return null
     }
 
+    private val audio by lazy { getSystemService(android.media.AudioManager::class.java) }
+    /** 이어폰 버튼처럼 재생 신호 보내기(화면 버튼이 사라져도 된다) */
+    fun media(what: String) {
+        val code = when (what) { "pause" -> android.view.KeyEvent.KEYCODE_MEDIA_PAUSE; "next" -> android.view.KeyEvent.KEYCODE_MEDIA_NEXT; "prev" -> android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS; else -> android.view.KeyEvent.KEYCODE_MEDIA_PLAY }
+        audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
+        audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
+    }
+    /** 지금 소리가 재생되는지(멈췄는지 확인용) */
+    fun playing() = audio.isMusicActive
+
     /** 지금 입력 초점이 있는 칸 */
     fun focusedInput(): AccessibilityNodeInfo? = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable && it.packageName != packageName }
 

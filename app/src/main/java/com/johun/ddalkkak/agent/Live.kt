@@ -36,6 +36,8 @@ keys 글자 글자 …    (버튼에 적힌 글자를 띄어 써서 차례로 �
 double 번호         (두 번 누르기: 좋아요, 사진·지도 확대)
 type 번호 글 enter  (입력칸에 글 입력. 엔터까지면 끝에 enter. 번호를 모르면 -)
 scroll up|down|left|right   (내용 쪽: 아래 내용을 보려면 down)
+scroll top|bottom           (맨 위·맨 아래까지)
+media pause|play|next|prev  (재생 중인 영상·음악 멈춤·재생·다음 곡·이전 곡. 플레이어 버튼은 금방 사라지므로 누르지 말고 이것으로. 쇼츠·릴스 넘기기는 swipe)
 swipe up|down|left|right    (손가락 쪽. "위로 밀어/넘겨"는 언제나 swipe up. 쇼츠·릴스 넘기기는 scroll 이 아니라 swipe — 다음 영상은 swipe up)
 back / home / open 앱이름 / notifications(알림창 내리기) / recents(최근 앱)
 wait 초             (기다리기. 사용자가 "3초 기다렸다가"처럼 시간을 말했으면 그 초, 아니면 숫자 없이. 이미 한 동작의 결과가 아직 덜 떴으면(불러오는 중) 같은 동작을 되풀이하지 말고 wait)
@@ -127,7 +129,8 @@ done 결과           (말한 일이 이 줄들로 끝나면 마지막 줄에. �
                 text = text.trim().trim('"', '\'', '“', '”')
                 if (text.isEmpty()) null else Cmd.Act(Action("type", mark = m, text = text, submit = enter, confirm = if (enter) confirm else "none"))
             }
-            "scroll" -> dir(rest)?.let { Cmd.Act(Action("scroll", direction = it)) }
+            "media" -> rest.trim().lowercase().substringBefore(' ').takeIf { it in setOf("pause", "play", "next", "prev") }?.let { Cmd.Act(Action("media", direction = it)) }
+            "scroll" -> if (rest.trim().startsWith("top", true)) Cmd.Act(Action("scroll", direction = "up", amount = "end")) else if (rest.trim().startsWith("bottom", true)) Cmd.Act(Action("scroll", direction = "down", amount = "end")) else dir(rest)?.let { Cmd.Act(Action("scroll", direction = it)) }
             "swipe" -> dir(rest)?.let { Cmd.Act(Action("swipe", direction = it)) }
             "back" -> Cmd.Act(Action("back"))
             "home" -> Cmd.Act(Action("home"))
@@ -137,7 +140,7 @@ done 결과           (말한 일이 이 줄들로 끝나면 마지막 줄에. �
             "keys" -> rest.split(' ', ',').map { it.trim('"', '`', '‘', '’', '[', ']') }.filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }?.let { Cmd.Keys(it.take(40)) }
             "movepip" -> Cmd.Act(Action("move_pip"))
             "double", "double_tap", "doubletap" -> mark(rest)?.let { Cmd.Act(Action("double_tap", mark = it, confirm = confirm)) }
-            "open" -> rest.takeIf { it.isNotBlank() }?.let { Cmd.Act(Action("open_app", app = it)) }
+            "open" -> if (rest.trim() in Plan.HOME) Cmd.Act(Action("home")) else rest.takeIf { it.isNotBlank() }?.let { Cmd.Act(Action("open_app", app = it)) }
             "setting" -> rest.trim().lowercase().takeIf { it in Plan.SETTINGS }?.let { Cmd.Act(Action("open_setting", app = it)) }
             "point" -> mark(rest.substringBefore(' '))?.let { Cmd.Act(Action("point", mark = it, text = rest.substringAfter(' ', "").ifBlank { "여기예요" })) }
             "find" -> rest.split(' ', ',').mapNotNull { mark(it) }.distinct().take(4).takeIf { it.isNotEmpty() }?.let { Cmd.Find(it) }
@@ -243,7 +246,7 @@ object Judge {
      * 말에 그 방향으로 넘기라는 말이 있을 때만 같은 방향 swipe 로 바로잡는다.
      */
     fun flick(goal: String, a: Action): Action {
-        if (a.type != "scroll") return a
+        if (a.type != "scroll" || a.amount != null) return a
         val dir = when (FLICK.find(goal)?.groupValues?.get(1)) { "위로" -> "up"; "아래로" -> "down"; else -> return a }
         return if (a.direction == dir) Action("swipe", direction = dir) else a
     }
@@ -276,9 +279,10 @@ object Judge {
      * 버튼 이름은 넣지 않는다: 쇼츠의 ⋮ 버튼 "추가 작업"을 제목으로 넘겨 AI 가 메뉴가 열렸다고 착각했다(12-22).
      */
     fun whereText(app: String, title: String, labels: List<String>): String {
-        val t = title.trim().takeIf { it.isNotEmpty() && it != app }
-            ?: labels.map { it.trim() }.firstOrNull { l -> l.isNotEmpty() && NAV_WORDS.none { l.startsWith(it, true) } }
-        return app + (t?.take(20)?.let { ": $it" } ?: "")
+        title.trim().takeIf { it.isNotEmpty() && it != app }?.let { return "$app: ${it.take(20)}" }
+        // 제목이 아니라 짐작임을 그대로 적는다(로고 "YouTube Premium"을 광고 화면으로 오해, 12-23)
+        val t = labels.map { it.trim() }.firstOrNull { l -> l.isNotEmpty() && NAV_WORDS.none { l.startsWith(it, true) } }
+        return app + (t?.take(20)?.let { " (맨 위 글자: $it)" } ?: "")
     }
 
     /**

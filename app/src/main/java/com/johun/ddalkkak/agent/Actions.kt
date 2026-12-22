@@ -37,6 +37,7 @@ data class Action(
         "open_setting" -> "설정 열기 ${Plan.SETTINGS[app]?.second ?: app.orEmpty()}"
         "notifications" -> "알림창"
         "wait" -> "기다리기" + (amount?.let { " ${it}초" } ?: "")
+        "media" -> "재생 " + when (direction) { "pause" -> "멈추기"; "next" -> "다음으로"; "prev" -> "이전으로"; else -> "하기" }
         "move_pip" -> "작은 창 옮기기"
         "double_tap" -> "두 번 누르기 ${where()}"
         "point" -> "가리키기 ${where()}"

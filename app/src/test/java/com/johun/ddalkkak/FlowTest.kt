@@ -74,7 +74,7 @@ class FlowTest {
         assertEquals("화면 바뀜 (설정: 연결)", Judge.changeText("설정: 설정", "설정: 연결", emptyList(), emptyList()))
         assertEquals("화면 바뀜 (새로 보임: 블루투스)", Judge.changeText("설정", "설정", listOf("Wi-Fi"), listOf("Wi-Fi", "블루투스")))
         assertEquals("설정: 연결", Judge.whereText("설정", "연결", emptyList()))
-        assertEquals("설정: Wi-Fi", Judge.whereText("설정", "", listOf("상위 메뉴로 이동", "Wi-Fi")))
+        assertEquals("설정 (맨 위 글자: Wi-Fi)", Judge.whereText("설정", "", listOf("상위 메뉴로 이동", "Wi-Fi")))
         // 목표 낱말 도움은 맞는 요소가 있을 때만(없을 때 '스크롤하세요'로 오도하지 않게)
         val settings = listOf(el(1, "디스플레이", 0, 0, 100, 100), el(2, "배터리", 0, 100, 100, 200))
         assertEquals("목표 낱말과 같은 요소: [2] '배터리'", Judge.goalHint("배터리 얼마나 남았는지 보여줘", "설정", settings))
@@ -304,6 +304,14 @@ class FlowTest {
         assertEquals("swipe", Judge.flick("쇼츠 열어서 위로 두 번 넘겨 줘", up).type)
         assertEquals("scroll", Judge.flick("설정 맨 위로 올라가 줘", up).type)
         assertEquals("scroll", Judge.flick("아래로 세 번 내려 줘", Action("scroll", direction = "down")).type)
+    }
+
+    @Test fun mediaTopHome() {
+        fun act(l: String) = (com.johun.ddalkkak.agent.Lines.parse(l) as com.johun.ddalkkak.agent.Lines.Cmd.Act).action
+        assertEquals("pause", act("media pause").direction); assertNull(com.johun.ddalkkak.agent.Lines.parse("media x"))
+        assertEquals("up" to "end", act("scroll top").let { it.direction to it.amount }); assertNull(act("scroll down").amount)
+        assertEquals("home", act("open 홈").type); assertEquals("open_app", act("open 홈픽").type)
+        assertEquals(com.johun.ddalkkak.agent.Plan.Start.Home, com.johun.ddalkkak.agent.Plan.start("앱:홈"))
     }
 
     @Test fun planContext() {

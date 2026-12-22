@@ -122,13 +122,15 @@ data class Plan(
             return Plan(kv.getValue("목표"), start(kv["시작"].orEmpty()), steps.take(6), kv["끝"].orEmpty().ifBlank { kv.getValue("목표") }, kv["위험"].orEmpty().ifBlank { "없음" }, done = kv["마침"].orEmpty().trim('"', '“', '”').ifBlank { Phrase.DONE })
         }
 
+        /** 앱 이름이 아니라 폰 홈 화면을 가리키는 말('홈'으로 '홈픽' 앱을 열던 것, 12-23) */
+        val HOME = setOf("홈", "홈 화면", "홈화면", "바탕화면", "One UI 홈")
         private val KEYS = setOf("목표", "시작", "단계", "끝", "위험", "마침", "답", "되묻기")
 
         fun start(s: String): Start {
             val t = s.trim()
             return when {
                 t.startsWith("설정:") || t.startsWith("설정 :") -> t.substringAfter(':').trim().lowercase().let { k -> if (k in SETTINGS) Start.Setting(k) else Start.App("설정") }
-                t.startsWith("앱:") -> t.substringAfter(':').trim().ifBlank { null }?.let { Start.App(it) } ?: Start.Here
+                t.startsWith("앱:") -> t.substringAfter(':').trim().ifBlank { null }?.let { if (it in HOME) Start.Home else Start.App(it) } ?: Start.Here
                 t.startsWith("홈") -> Start.Home
                 else -> Start.Here
             }

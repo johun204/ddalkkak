@@ -20,6 +20,8 @@ class ScreenState(
     val title: String = "",
     /** 누를 수 없는 일반 글자(영상 제목·계산 결과·본문). 요소 이름과 겹치는 것은 뺀다 */
     val texts: List<String> = emptyList(),
+    /** 화면 위쪽(5분의 1)의 첫 일반 글자 — 창 제목이 없을 때의 제목. 아래쪽 글자(작은 플레이어의 "동영상 플레이어", 영상 길이)를 제목으로 넘겨 AI 가 착각했다(12-23) */
+    val heading: String? = null,
 ) {
     val sig = Elements.signature(elements)
     val shotHash = shot?.let(::aHash) ?: 0L
@@ -27,7 +29,7 @@ class ScreenState(
     fun element(mark: Int?) = mark?.let { m -> elements.firstOrNull { it.mark == m } }
 
     /** 확인 카드용으로 나중에 찍은 스크린샷을 붙인 사본 */
-    fun withShot(b: Bitmap?) = ScreenState(elements, nodes, pkg, w, h, b, captureBlocked || b == null, pip, readMs, title, texts)
+    fun withShot(b: Bitmap?) = ScreenState(elements, nodes, pkg, w, h, b, captureBlocked || b == null, pip, readMs, title, texts, heading)
 
     /** 화면에 보이는 모든 글자(요소 이름 + 일반 글자) */
     val allLabels get() = elements.map { it.label } + texts
@@ -80,6 +82,7 @@ object ScreenReader {
         val raw = mutableListOf<Pair<UiElement, AccessibilityNodeInfo>>()
         val screen = Box(0, 0, w, h)
         val plain = LinkedHashSet<String>()
+        var heading: String? = null
         fun walk(n: AccessibilityNodeInfo, depth: Int, words: Boolean) {
             if (depth > 60 || !n.isVisibleToUser) return
             val r = Rect().also(n::getBoundsInScreen).toBox().clip(screen)
@@ -93,7 +96,10 @@ object ScreenReader {
                     if (n.isCheckable) n.isChecked else null) to n
             }
             else if (words && !actionable && r.w > 4 && r.h > 4 && !n.isPassword)
-                (n.text?.toString().orEmpty().ifBlank { n.contentDescription?.toString().orEmpty() }).replace('\n', ' ').trim().takeIf { it.isNotEmpty() && !ID_LIKE.matches(it) }?.let { plain += it }
+                (n.text?.toString().orEmpty().ifBlank { n.contentDescription?.toString().orEmpty() }).replace('\n', ' ').trim().takeIf { it.isNotEmpty() && !ID_LIKE.matches(it) }?.let {
+                    plain += it
+                    if (heading == null && r.b < h / 5 && it.length in 2..30 && it.any { ch -> ch.isLetter() }) heading = it
+                }
             for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, depth + 1, words) }
         }
         roots.forEach { (r, words) -> walk(r, 0, words) }
@@ -111,7 +117,7 @@ object ScreenReader {
             e.copy(mark = i + 1, covered = pip != null && Elements.visiblePoint(e.box, pip) == null)
         }
         return ScreenState(els, sorted.mapIndexed { i, p -> (i + 1) to p.second }.toMap(), pkg, w, h, shot, captureBlocked, pip,
-            System.currentTimeMillis() - t0, title, els.map { it.label }.let { ls -> plain.filter { p -> ls.none { it.contains(p) } } })
+            System.currentTimeMillis() - t0, title, els.map { it.label }.let { ls -> plain.filter { p -> ls.none { it.contains(p) } } }, heading)
     }
 
     /** 화면의 모든 글자(누를 수 없는 글 포함) — 승인 판단을 흔드는 문구 검사·채점용 */
