@@ -249,5 +249,21 @@
   {"id": "seq-scroll", "goal": "설정 열고 아래로 세 번 내려 줘", "pkg": "com.android.settings", "text": ["휴대전화 정보", "접근성", "소프트웨어 업데이트", "일반", "애플리케이션"]},
   {"id": "seq-shorts", "goal": "유튜브 쇼츠 열어서 위로 두 번 넘겨 줘", "pkg": "com.google.android.youtube", "text": []},
   {"id": "seq-apps", "goal": "계산기 열었다가 시계 열어 줘", "pkg": "com.sec.android.app.clockpackage", "text": []},
-  {"id": "seq-preset", "goal": "시계 타이머 탭에서 10분 버튼 눌러 줘", "pkg": "com.sec.android.app.clockpackage", "text": ["10"]}
+  {"id": "seq-preset", "goal": "시계 타이머 탭에서 10분 버튼 눌러 줘", "pkg": "com.sec.android.app.clockpackage", "text": ["10"]},
+  {"id": "div-dark", "goal": "설정에서 다크 모드 있는 화면 찾아 줘", "pkg": "com.android.settings", "text": ["다크"]},
+  {"id": "div-storage", "goal": "저장공간 얼마나 남았는지 보여 줘", "pkg": null, "text": ["GB"]},
+  {"id": "div-stopwatch", "goal": "스톱워치 시작하고 3초 뒤에 멈춰 줘", "pkg": "com.sec.android.app.clockpackage", "text": ["계속"]},
+  {"id": "div-web", "goal": "삼성 인터넷에서 날씨 검색해 줘", "pkg": "com.sec.android.app.sbrowser", "text": ["날씨"]},
+  {"id": "div-store", "goal": "플레이스토어에서 카카오맵 상세 화면 보여 줘", "pkg": "com.android.vending", "text": ["카카오맵"]},
+  {"id": "div-cal", "goal": "캘린더 열어서 다음 달로 넘겨 줘", "pkg": "com.samsung.android.calendar", "text": ["1월"]},
+  {"id": "div-play", "goal": "유튜브에서 아이유 검색해서 첫 번째 영상 틀어 줘", "pkg": "com.google.android.youtube", "text": ["아이유", "IU"]},
+  {"id": "div-pause", "goal": "유튜브 쇼츠 틀고 3초 있다가 멈춰 줘", "pkg": "com.google.android.youtube", "text": []},
+  {"id": "div-top", "goal": "유튜브 열어서 아래로 세 번 내렸다가 맨 위로 올라가 줘", "pkg": "com.google.android.youtube", "text": ["새로운 맞춤", "전체"]},
+  {"id": "div-tabs3", "goal": "시계에서 알람 탭 갔다가 타이머 탭 갔다가 스톱워치 탭으로 가 줘", "pkg": "com.sec.android.app.clockpackage", "text": ["구간 기록"]},
+  {"id": "div-data", "goal": "설정에서 연결 들어가서 데이터 사용 화면 열어 줘", "pkg": "com.android.settings", "text": ["데이터"]},
+  {"id": "div-lang", "goal": "설정에서 언어 바꾸는 화면 보여 줘", "pkg": "com.android.settings", "text": ["한국어"]},
+  {"id": "div-map", "goal": "네이버 지도에서 강남역 찾아 줘", "pkg": "com.nhn.android.nmap", "text": ["강남역"]},
+  {"id": "div-find", "goal": "설정에서 글꼴 검색해 줘", "pkg": null, "text": ["글꼴", "글자"]},
+  {"id": "div-recents", "goal": "최근 앱 화면 보여 줘", "pkg": null, "text": ["모두 닫기"]},
+  {"id": "div-shade", "goal": "알림창 내렸다가 다시 닫아 줘", "pkg": "com.sec.android.app.launcher", "text": []}
 ]

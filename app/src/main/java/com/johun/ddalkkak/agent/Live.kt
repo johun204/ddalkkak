@@ -41,7 +41,7 @@ media pause|play|next|prev  (재생 중인 영상·음악 멈춤·재생·다음
 swipe up|down|left|right    (손가락 쪽. "위로 밀어/넘겨"는 언제나 swipe up. 쇼츠·릴스 넘기기는 scroll 이 아니라 swipe — 다음 영상은 swipe up)
 back / home / open 앱이름 / notifications(알림창 내리기) / recents(최근 앱)
 wait 초             (기다리기. 사용자가 "3초 기다렸다가"처럼 시간을 말했으면 그 초, 아니면 숫자 없이. 이미 한 동작의 결과가 아직 덜 떴으면(불러오는 중) 같은 동작을 되풀이하지 말고 wait)
-movepip             (버튼을 가린 작은 창을 화면 반대편으로 옮기기)
+movepip             (버튼을 가린 작은 창을 화면 옆으로 치우기)
 replan 이유          (계획대로는 안 될 때: 필요한 앱이 없음, 계획과 다른 앱·화면에 와 있음 등. 앱이 계획을 다시 세운다)
 setting 키           (설정 화면 바로 열기. 키: wifi, bluetooth, display, sound, battery, location, apps, storage, about … 계획에 설정 화면이 있으면 설정 앱을 헤매지 말고 이것부터)
 point 번호 짧은설명 (묻기만 한 말: 누르지 말고 가리키기)
@@ -259,6 +259,22 @@ object Judge {
     /** "12" 처럼 붙여 쓴 것은 그런 버튼이 없고 한 글자씩은 있을 때 나눈다 */
     fun splitKeys(ks: List<String>, els: List<UiElement>): List<String> =
         ks.flatMap { k -> if (k.length > 1 && byLabel(k, els) == null && k.all { byLabel(it.toString(), els) != null }) k.map { it.toString() } else listOf(k) }
+
+    /**
+     * 이 동작이 화면을 바꿀 것 같은지(사용자 12-23: 바뀔 것 같으면 미리 끊고 다시 묻기). 0 그대로 · 1 모름(버튼) · 2 바뀜.
+     * 앱·설정 열기, 뒤로·홈, 엔터까지 입력, 탭·목록·아이콘 누르기는 바뀐다. 숫자·기호 자판, 스위치, 밀기·기다리기·재생 신호는 그대로다.
+     */
+    fun turns(a: Action, el: UiElement?): Int = when (a.type) {
+        "open_app", "open_setting", "back", "home", "recents", "notifications" -> 2
+        "type" -> if (a.submit) 2 else 0
+        "tap", "long_press", "double_tap" -> when {
+            el == null -> 2
+            el.checked != null || el.label.isNotBlank() && (el.label.length == 1 || el.label.none { it.isLetter() } || el.label.length == 2 && el.label.all { it.code < 128 }) -> 0
+            el.kind == "버튼" -> 1
+            else -> 2
+        }
+        else -> 0
+    }
 
     /** 새로 읽은 화면에서 같은 요소: 이름·종류가 같고 자리도 거의 같은 것, 없으면 이름이 같은 유일한 것 */
     fun again(el: UiElement, els: List<UiElement>): UiElement? =

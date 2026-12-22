@@ -228,6 +228,10 @@ class FstAccessibilityService : AccessibilityService() {
         return null
     }
 
+    /** 작은 창(PiP)을 가까운 화면 옆으로 밀어 숨긴다: 안쪽 가장자리를 잡고 화면 끝까지 끌면 살짝만 걸쳐 남는다(영상은 계속, 누르면 다시 나옴) */
+    suspend fun stashPip(b: com.johun.ddalkkak.screen.Box, w: Int): Boolean =
+        if (b.cx >= w / 2) swipe(b.l + 36, b.cy, w - 2, b.cy, 600) else swipe(b.r - 36, b.cy, 2, b.cy, 600)
+
     private val audio by lazy { getSystemService(android.media.AudioManager::class.java) }
     /** 이어폰 버튼처럼 재생 신호 보내기(화면 버튼이 사라져도 된다) */
     fun media(what: String) {

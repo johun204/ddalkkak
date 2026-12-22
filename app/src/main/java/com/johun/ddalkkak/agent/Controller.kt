@@ -49,6 +49,8 @@ class Turn(goal: String, val startedAt: Long) {
     var modelCalls = 0
     /** 이번 작업에서 성공한 동작과 횟수(끝 확인에 준다) */
     val counts = linkedMapOf<String, Int>()
+    /** 작은 창을 이미 치워 봤음(한 작업에 한 번) */
+    var pipDone = false
     var firstActionMs: Long? = null
     /** 행동 설계(말을 이해한 계획). 실행·끝 확인은 이것을 기준으로 */
     var plan: Plan = Plan.fallback(goal)
@@ -92,6 +94,8 @@ class Controller(private val app: App) {
     @Volatile var uiForeground = false
     /** 시험용 읽기 전용(adb --ez readonly true): 켜고 끄는 스위치·체크 상자는 절대 누르지 않는다(사용자 12-21: 시험 때 설정을 바꾸지 말 것) */
     @Volatile var readOnly = false
+    /** 비교 시험용: 화면이 바뀔 것 같은 동작 뒤엔 미리 끊는다(adb --ez guard) */
+    @Volatile var guard = true
     @Volatile var locked = false
 
     @Volatile private var live = false
@@ -276,7 +280,7 @@ class Controller(private val app: App) {
         val res = r.copy(steps = t.step, modelCalls = t.modelCalls)
         synchronized(recent) {
             // 대화 한 쌍: 사용자가 한 말 / 딸깍이 실제로 한 동작과 결과(동작까지 있어야 "한 번 더" 같은 짧은 말을 모델이 이어받는다, 12-22)
-            val did = steps.filterNot { s -> listOf("계획", "새 말", "고름").any { s.startsWith(it) } }.take(6).joinToString(", ").ifBlank { "(조작 없음)" }
+            val did = steps.filterNot { s -> listOf("계획", "새 말", "고름", "작은 창 옆").any { s.startsWith(it) } }.take(6).joinToString(", ").ifBlank { "(조작 없음)" }
             recent.addLast("사용자: \"$goal\" / 딸깍: $did → ${res.status}${res.text.takeIf { it.isNotBlank() }?.let { ": ${it.take(60)}" }.orEmpty()}")
             while (recent.size > 3) recent.removeFirst()
         }
@@ -313,6 +317,12 @@ class Controller(private val app: App) {
             cached = null
             // 이미지는 서버가 볼 수 있을 때, 화면 글자가 빈약하거나 막혔을 때만(글만이면 서버 0.5초, 이미지면 3.5~5초 — 실기기 12-19)
             if (engine.vision && (!Elements.isRich(screen.elements) || stuckSig != null)) screen = screen.withShot(s.screenshot().first)
+            // 시킨 일과 상관없는 작은 창(PiP 영상)이 떠 있으면 작업 전에 한 번 화면 옆으로 치운다(닫지 않음, 사용자 12-23)
+            screen.pip?.takeIf { !t.pipDone && it.w > screen.w / 6 && !PIP_TALK.containsMatchIn(t.goal) }?.let { b ->
+                t.pipDone = true
+                s.overlay.goal(t.goal); s.overlay.banner("작은 영상을 옆으로 치우는 중")
+                if (s.stashPip(b, screen.w)) { delay(700); steps += "작은 창 옆으로 치움"; screen = s.readScreen(withShot = false) }
+            }
             t.lastPkg = screen.pkg; t.lastTitle = screen.title
             val appName = appName(screen.pkg)
             progress(t, Phrase.NEXT)
@@ -382,13 +392,20 @@ class Controller(private val app: App) {
             var wantReplan: String? = null
             var cut = false // 이어서 하던 중 화면이 바뀌어 나머지를 멈춤
             val t0 = System.currentTimeMillis()
+            var turn = 0 // 앞 동작이 화면을 바꿀 것 같은지(Judge.turns)
             // 동작 하나(모델이 쓴 줄 또는 keys 의 한 글자)
             suspend fun runAct(a: Action) {
                 if (a.type == "point") { screen.element(a.mark)?.let { point(s, it, a.text ?: "여기예요") }; return }
+                // 화면이 바뀔 것 같은 동작을 했으면 나머지는 하지 않고 새 화면을 보고 다시 묻는다(늦게 바뀌는 화면에서 옛 버튼 자리를 누르지 않게)
+                if (guard && done.isNotEmpty() && turn == 2 && a.type != "wait") { cut = true; return }
                 // 동작 사이 간격: 화면이 자리 잡을 때까지(0.2~1.2초)
                 if (done.isNotEmpty()) s.settle(maxMs = 1200)
                 // 번호는 처음 읽은 화면 기준(바뀌었으면 실행기가 거부), 번호 없는 동작은 지금 화면으로
                 var known = if (done.isEmpty()) screen else s.readScreen(withShot = false)
+                if (guard && done.isNotEmpty() && turn == 1 && a.type != "wait") {
+                    known = stableScreen(s, known, 1500) // 바뀔지 모르는 버튼 뒤엔 화면이 멎은 뒤에 견준다
+                    if (!Judge.sameFlow(screen.pkg, screen.title, screen.elements, known.pkg, known.title, known.elements)) { cut = true; return }
+                }
                 var el = screen.element(a.mark)
                 // 둘째 동작부터: 같은 화면이고 누를 것이 그대로 있을 때만 이어서, 아니면 나머지를 버리고 새 화면으로 다시 묻는다
                 if (done.isNotEmpty() && a.mark != null) {
@@ -401,7 +418,7 @@ class Controller(private val app: App) {
                     if (el == null) return
                 }
                 err = act(s, if (el != null) a.copy(mark = el.mark) else a, known, el, t)
-                if (err == null) { done += a; lastEl = el }
+                if (err == null) { done += a; lastEl = el; turn = maxOf(if (a.type == "wait") turn else 0, Judge.turns(a, el)) }
                 steps += a.describe() + (el?.label?.takeIf { it.isNotBlank() }?.let { " '${it.take(20)}'" } ?: "") + (err?.let { " → $it" } ?: "")
             }
             // 줄은 이 작업의 자식에서 실행: 멈춤(작업 취소)·실패면 남은 줄은 실행하지 않는다(예전엔 전역 scope 라 '멈춤' 뒤에도 실행될 수 있었음)
@@ -509,8 +526,6 @@ class Controller(private val app: App) {
         val appPkg = if (a.type == "open_app") (s.resolveApp(a.app.orEmpty())?.first ?: return "'${a.app}' 앱이 설치돼 있지 않거나 꺼져 있어요") else null
         val texts = if (a.type in setOf("tap", "long_press", "double_tap", "type")) screen.elements.map { it.label } + com.johun.ddalkkak.screen.ScreenReader.allText(s.rootInActiveWindow) else emptyList()
         if (readOnly && el?.checked != null && a.type in setOf("tap", "long_press", "double_tap")) return "시험 중(읽기 전용)이라 스위치는 누르지 않아요"
-        // 시험 중엔 되돌리기 어려운 버튼도 누르지 않는다(12-22 시험에서 TV 계정 연결 버튼을 누른 일)
-        if (readOnly && a.type in setOf("tap", "long_press", "double_tap") && el != null && TEST_BLOCK.containsMatchIn(el.label)) return "시험 중이라 '${el.label.take(20)}' 버튼은 누르지 않아요"
         when (val v = Guardrails.check(a, el, screen.pkg, appPkg, app.prefs.rules(), texts)) {
             is Guardrails.Verdict.Blocked -> return v.reason
             Guardrails.Verdict.Password -> {
@@ -518,6 +533,7 @@ class Controller(private val app: App) {
                 return if (ask("비밀번호 칸이에요", "직접 입력하고 '계속'을 눌러 주세요.", listOf("계속", "멈춤")).index == 0) null else CANCELLED
             }
             is Guardrails.Verdict.Confirm -> {
+                if (readOnly) { Log.i("FST_LIVE", "확인받을 동작(시험이라 하지 않음): '${el?.label.orEmpty().take(30)}' — ${v.reason}"); return "시험 중이라 확인이 필요한 버튼은 누르지 않아요" }
                 val shot = screen.shot ?: s.screenshot().first
                 val (body, img) = Previews.confirmCard(a, el, screen.withShot(shot), v.reason, if (v.kind == Guardrails.Kind.SEND) draftOf(screen) else "")
                 val send = v.kind == Guardrails.Kind.SEND
@@ -525,6 +541,8 @@ class Controller(private val app: App) {
             }
             Guardrails.Verdict.Ok -> {}
         }
+        // 시험 중엔 되돌리기 어려운 버튼도 누르지 않는다(12-22 시험에서 TV 계정 연결 버튼을 누른 일)
+        if (readOnly && a.type in setOf("tap", "long_press", "double_tap") && el != null && TEST_BLOCK.containsMatchIn(el.label)) return "시험 중이라 '${el.label.take(20)}' 버튼은 누르지 않아요"
         if (t != null) progress(t, listOf(Phrase.doing(a, el?.label)))
         // 누르기 전 가리키기(동작 속도 설정). 그 사이 화면을 만지면 취소
         val delayMs = app.prefs.pointDelayMs
@@ -794,7 +812,8 @@ class Controller(private val app: App) {
     companion object {
         const val MAX_STEPS = 25
         const val CANCELLED = "취소했어요"
-        private val TEST_BLOCK = Regex("계정|로그인|연결하기|동의|허용|설치|구매|결제|보내기|전송|통화|전화 걸기|삭제|구독하|좋아요|싫어요|팔로우|저장|공유|게시|초기화|재설정|reset|install|buy|sign in|allow", RegexOption.IGNORE_CASE)
+        private val PIP_TALK = Regex("작은 ?(창|영상|화면)|팝업|미니|pip|피아이피", RegexOption.IGNORE_CASE)
+        private val TEST_BLOCK = Regex("계정|로그인|연결하기|동의|허용|설치|구매|결제|보내기|전송|통화|전화 걸기|삭제|구독하|좋아요|싫어요|팔로우|저장(?!공간)|공유|게시|초기화|재설정|reset|install|buy|sign in|allow", RegexOption.IGNORE_CASE)
         private const val DIR_BASE = 100
         private const val FIRST_LISTEN_MS = 7000L
         /** 한 작업에서 다시 설계하는 최대 횟수(끝없이 돌지 않게) */

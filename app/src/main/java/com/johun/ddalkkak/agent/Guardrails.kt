@@ -50,11 +50,28 @@ object Guardrails {
             if (pkg != null && pkg in PERMISSION_PKGS) return Verdict.Confirm(Kind.PERMISSION, "권한 허용 창이에요")
             if (pkg != null && pkg in rules.confirmApps) return Verdict.Confirm(Kind.APP, "확인하도록 지정한 앱이에요")
         }
+        // AI 가 괜찮다고 해도 꼭 확인(사용자 결정 2026-12-23: 계정 연결·로그인·초기화·결제 등). TV 계정 연결 창에서 "○○님의 계정 사용"을 그냥 누른 일
+        if (a.type in setOf("tap", "long_press", "double_tap") && !looksInjected(screenTexts)) mustAsk(label, pkg, screenTexts)?.let { return it }
         val ai = a.confirm
         if (ai != null && ai != "none") return Verdict.Confirm(kindOf(ai), a.confirmWhy.ifBlank { aiReason(ai) })
         if (ai == null) keywordHit(a, target)?.let { return it }
         if (presses && looksInjected(screenTexts)) return Verdict.Confirm(Kind.INJECTION, "화면에 AI 에게 하는 지시처럼 보이는 글이 있어 직접 확인받아요")
         return Verdict.Ok
+    }
+
+    private val MUST = Regex("로그인|로그아웃|회원 ?가입|탈퇴|계정(으로|을|를)? ?(사용|연결|추가|선택|계속|전환|삭제)|계정 연동|결제|구매|송금|이체|주문하기|초기화|재설정|" +
+        "sign ?(in|out|up)|log ?(in|out)|purchase|checkout|factory reset|\\bpay\\b|\\bbuy\\b", RegexOption.IGNORE_CASE)
+    private val GO_ON = Regex("^(계속|확인|동의|동의하고 계속|허용|예|네|다음|완료|연결|continue|ok|yes|agree|allow|next)$", RegexOption.IGNORE_CASE)
+    /** 시계의 스톱워치·타이머 '초기화'는 되돌리기 어려운 일이 아니다 */
+    private val CLOCKS = setOf("com.sec.android.app.clockpackage", "com.google.android.deskclock")
+
+    /** 버튼 이름이 그런 것이거나, 그런 안내가 뜬 작은 화면(대화 상자)의 '계속·확인' 버튼 */
+    fun mustAsk(label: String, pkg: String?, texts: List<String>): Verdict.Confirm? {
+        val l = label.trim()
+        if (l.length <= 40 && MUST.containsMatchIn(l) && !(pkg in CLOCKS && l.contains("초기화"))) return Verdict.Confirm(Kind.SENSITIVE, "계정·결제·초기화처럼 되돌리기 어려운 동작이라 확인받아요")
+        if (GO_ON.matches(l) && texts.distinct().size <= 25) texts.firstOrNull { it.length <= 120 && MUST.containsMatchIn(it) }
+            ?.let { return Verdict.Confirm(Kind.SENSITIVE, "'${it.take(40)}' 창의 버튼이라 확인받아요") }
+        return null
     }
 
     /** 기본 낱말 규칙 — AI 판정이 없는 동작의 확인, 그리고 AI 가 이것과 다르게 본 경우를 조작 기록에 남기는 데 쓴다 */

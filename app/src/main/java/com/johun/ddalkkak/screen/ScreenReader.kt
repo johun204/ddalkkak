@@ -35,7 +35,7 @@ class ScreenState(
     val allLabels get() = elements.map { it.label } + texts
 
     /** AI 에 주는 화면: 요소 목록 + 일반 글자 */
-    fun describe() = Elements.compact(elements, w, h) + Elements.textLines(texts) + (pip?.let {
+    fun describe() = Elements.compact(elements, w, h) + Elements.textLines(texts) + (pip?.takeIf { it.w > w / 6 }?.let {
         "\n작은 창(다른 앱 영상)이 화면 " + (if (it.cx > w / 2) "오른쪽 " else "왼쪽 ") + (if (it.cy > h / 2) "아래" else "위") + "를 가리고 있음: 그 밑의 버튼은 위 목록에 없다. 필요한 버튼이 안 보이면 movepip"
     } ?: "")
 
@@ -67,7 +67,7 @@ object ScreenReader {
         var title = ""
         for (win in windows.sortedByDescending { it.layer }) {
             // 작은 창(유튜브 PiP)은 지금 앱이 아니다: 계산기를 보는데 "YouTube"로 알려 주던 것(12-22). 가리는 자리로만 친다(내용을 못 읽어도)
-            if (win.isInPictureInPictureMode) { pip = Rect().also { win.getBoundsInScreen(it) }.toBox(); continue }
+            if (win.isInPictureInPictureMode) { pip = Rect().also { win.getBoundsInScreen(it) }.toBox().clip(Box(0, 0, w, h)); continue }
             val root = win.root ?: continue
             val p = root.packageName?.toString()
             if (p == ownPkg) continue

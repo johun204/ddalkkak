@@ -28,7 +28,9 @@ class RulesTest {
         assertEquals(V, Guardrails.check(Action("tap", confirm = "none"), btn("메일 삭제 설정 보기"), "x", null, rules)) // 낱말엔 걸려도 AI 가 불필요로 보면 진행
         assertTrue(Guardrails.check(Action("type", text = "안녕", submit = true, confirm = "send"), btn("메시지", edit = true), "x", null, rules) is Guardrails.Verdict.Confirm)
         // AI 가 판정한 동작은 AI 판정만으로(낱말로 뒤집지 않음)
-        assertEquals(V, Guardrails.check(Action("tap", confirm = "none"), btn("송금"), "x", null, rules))
+        assertEquals(V, Guardrails.check(Action("tap", confirm = "none"), btn("삭제 안내"), "x", null, rules))
+        // 단, 결제·송금·로그인·계정 연결·초기화는 AI 가 불필요로 봐도 확인(사용자 결정 2026-12-23)
+        assertTrue(Guardrails.check(Action("tap", confirm = "none"), btn("송금"), "x", null, rules) is Guardrails.Verdict.Confirm)
         // AI 를 거치지 않은 직접 명령(판정 없음)은 보내기·결제처럼 보이면 확인(사용자 결정 2026-12-19)
         assertEquals(Guardrails.Kind.SEND, (Guardrails.check(Action("tap"), btn("보내기"), "com.kakao.talk", null, rules) as Guardrails.Verdict.Confirm).kind)
         assertTrue(Guardrails.check(Action("tap"), btn("결제하기"), "x", null, rules) is Guardrails.Verdict.Confirm)

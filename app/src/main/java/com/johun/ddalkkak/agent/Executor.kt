@@ -72,10 +72,7 @@ class Executor(private val svc: FstAccessibilityService) {
                 if (svc.launch(pkg, fresh = a.amount == "fresh")) null else "앱을 열지 못했어요"
             }
             "media" -> { svc.media(a.direction.orEmpty()); delay(700); null }
-            // 작은 창 가운데를 잡고 위↔아래 반대편으로 끈다(천천히 — 빠르면 화면 밖으로 던져 닫힌다)
-            "move_pip" -> s.pip?.let { b ->
-                if (svc.swipe(b.cx, b.cy, b.cx, if (b.cy > s.h / 2) b.h / 2 + s.h / 12 else s.h - b.h / 2 - s.h / 12, 900)) { delay(600); null } else "작은 창을 옮기지 못했어요"
-            } ?: "작은 창이 없어요"
+            "move_pip" -> s.pip?.let { b -> if (svc.stashPip(b, s.w)) { delay(700); null } else "작은 창을 옮기지 못했어요" } ?: "작은 창이 없어요"
             // 말한 만큼 기다리기("3초 기다렸다가"). 초가 없으면 2초, 길어도 1분
             "wait" -> { delay(((a.amount?.toDoubleOrNull() ?: 2.0).coerceIn(0.3, 60.0) * 1000).toLong()); null }
             else -> "모르는 동작 ${a.type}"
