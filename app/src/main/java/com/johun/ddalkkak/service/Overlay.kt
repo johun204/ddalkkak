@@ -467,7 +467,7 @@ class Overlay(private val ctx: Context) {
      * input·password 면 창의 입력칸으로 답을 받는다 — 비밀번호는 가려지고 모델을 거치지 않는다.
      */
     fun prompt(title: String, small: String?, body: String, buttons: List<String>, rows: Int = 0, password: Boolean = false, input: Boolean = false,
-               image: android.graphics.Bitmap? = null, onResult: (Int, String?) -> Unit) = ui {
+               image: android.graphics.Bitmap? = null, keyboard: Boolean = true, onResult: (Int, String?) -> Unit) = ui {
         dismissPrompt()
         if (banner == null) { makePanel(); cardOnly = true }
         val panel = banner ?: return@ui
@@ -523,7 +523,8 @@ class Overlay(private val ctx: Context) {
         panel.addView(box, 1)
         layoutPanel()
         box.rise()
-        if (typed && !typing) startTyping()
+        // 듣는 중이면 키보드를 저절로 열지 않는다: 열면 음성이 꺼져 "말하거나 써 주세요"라면서 말을 못 들었다(사용자 12-23). 칸을 누르면 열린다
+        if (typed && keyboard && !typing) startTyping()
     }
 
     /** 카드가 통합 창 입력칸으로 답을 받는 중이면, 보낸 글을 여기로(모델·일반 명령으로 가지 않는다 — 비밀번호 포함) */

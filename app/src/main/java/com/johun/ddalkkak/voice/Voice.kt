@@ -53,6 +53,7 @@ class Voice(private val ctx: Context) {
     suspend fun speak(text: String) {
         if (text.isBlank() || !ttsReady.await()) return
         speaking = true
+        cancelListening() // 이미 듣고 있었으면 끊는다: 읽어 주는 소리를 사용자의 답으로 듣지 않게(12-23)
         try {
             suspendCancellableCoroutine { cont ->
                 val id = UUID.randomUUID().toString()
@@ -60,9 +61,10 @@ class Voice(private val ctx: Context) {
                     override fun onStart(u: String?) {}
                     override fun onDone(u: String?) { if (u == id && cont.isActive) cont.resume(Unit) }
                     @Deprecated("") override fun onError(u: String?) { if (cont.isActive) cont.resume(Unit) }
-                    override fun onStop(u: String?, interrupted: Boolean) { if (cont.isActive) cont.resume(Unit) }
+                    override fun onStop(u: String?, interrupted: Boolean) { if (u == id && cont.isActive) cont.resume(Unit) }
                 })
-                tts?.speak(text.take(TextToSpeech.getMaxSpeechInputLength() - 1), TextToSpeech.QUEUE_FLUSH, null, id)
+                // 읽기를 시작도 못 했으면 콜백이 안 온다 → 바로 끝(speaking 이 켜진 채면 영영 듣지 않는다)
+                if (tts?.speak(text.take(TextToSpeech.getMaxSpeechInputLength() - 1), TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS && cont.isActive) cont.resume(Unit)
                 cont.invokeOnCancellation { tts?.stop() }
             }
         } finally { speaking = false }

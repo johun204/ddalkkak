@@ -707,11 +707,12 @@ class Controller(private val app: App) {
         val d = CompletableDeferred<Answer>()
         pending = d
         prompt.value = PromptUi(title, body, buttons, input, password, focus, numbered)
-        svc?.overlay?.prompt(title, small, body, buttons, numbered, password, input, image) { i, v -> d.complete(Answer(i, v)) }
-        if (live && !password) scope.launch { voice.speak(title + (if (numbered > 0) buttons.take(numbered).mapIndexed { i, b -> " ${i + 1}번 $b." }.joinToString("") else if (body.isNotBlank()) " ${body.take(120)}" else "")) }
+        svc?.overlay?.prompt(title, small, body, buttons, numbered, password, input, image, keyboard = password || !live || typing) { i, v -> d.complete(Answer(i, v)) }
+        val reading = if (!live || password) null else scope.launch { voice.speak(title + (if (numbered > 0) buttons.take(numbered).mapIndexed { i, b -> " ${i + 1}번 $b." }.joinToString("") else if (body.isNotBlank()) " ${body.take(120)}" else "")) }
         return try {
             if (timeoutMs > 0) withTimeoutOrNull(timeoutMs) { d.await() } ?: Answer(defaultIndex, null) else d.await()
         } finally {
+            reading?.cancel() // 답했으면 그만 읽는다: 읽는 동안은 듣지 않으므로 다음 말을 놓쳤다(12-23)
             pending = null
             prompt.value = null
             svc?.overlay?.dismissPrompt()
