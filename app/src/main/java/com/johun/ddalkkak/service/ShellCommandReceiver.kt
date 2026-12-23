@@ -36,6 +36,26 @@ class ShellCommandReceiver : BroadcastReceiver() {
             // 시험용: 다음 번 모델 답을 이 글로 바꾼다({글자}는 그 버튼 번호로, ';'는 줄바꿈)
             i.hasExtra("lines") -> { ctl.fakeLines = i.getStringExtra("lines"); Log.i(TAG, "다음 답: ${ctl.fakeLines}") }
             i.getBooleanExtra("voice", false) -> ctl.startLive()
+            i.getBooleanExtra("models", false) -> ctl.scope.launch { app.prefs.server()?.let { p -> runCatching { com.johun.ddalkkak.engine.RemoteApiEngine.listModels(p) }.let { r -> Log.i("FST_EVAL", "모델 목록 ${r.getOrNull() ?: r.exceptionOrNull()?.javaClass?.simpleName}") } } }
+            // 인식기 시험: stt=파일,파일 online=true(인터넷) service=패키지/클래스 → FST_EVAL 에 후보까지
+            i.hasExtra("stt") -> ctl.scope.launch {
+                for (f in i.getStringExtra("stt")!!.split(',')) {
+                    val h = ctl.voice.testRecognize(java.io.File(app.getExternalFilesDir(null), f).readBytes().let { it.copyOfRange(44, it.size) }, i.getStringExtra("service"), !i.getBooleanExtra("online", false))
+                    Log.i("FST_EVAL", "인식 $f → '${h.text}' 후보 ${h.alts} 점수 ${h.scores} 오류 ${h.error}")
+                }
+                Log.i("FST_EVAL", "인식 끝")
+            }
+            // '들린 말 가리기'만 채점: 앱 외부 파일 폴더의 글 파일, 한 줄 = 정답(지시|아님)|작업 중(1|0)|하던 일|물어본 것|들린 말 → FST_EVAL
+            i.hasExtra("ear") -> ctl.scope.launch {
+                var ok = 0; var n = 0
+                java.io.File(app.getExternalFilesDir(null), i.getStringExtra("ear")!!).readLines().map { it.split('|') }.filter { it.size == 5 }.forEach { (want, busy, doing, asked, t) ->
+                    val t0 = System.currentTimeMillis()
+                    val got = when (ctl.ear(t, emptyList(), doing.ifBlank { null }, busy == "1", asked.ifBlank { null }, "?")) { true -> "지시"; false -> "아님"; null -> "모름" }
+                    n++; if (got == want) ok++
+                    Log.i("FST_EVAL", "${if (got == want) "맞음" else "틀림"} $want→$got · ${System.currentTimeMillis() - t0}ms · [$doing${if (asked.isBlank()) "" else " ? $asked"}] '$t'")
+                }
+                Log.i("FST_EVAL", "가리기 요약: $ok/$n")
+            }
             // 소리 없이 음성 시험: 이제부터 마이크 대신 앱 외부 파일 폴더의 wav(16kHz 모노 16비트)를 인식기에 넣는다. say=on 무음만, say=off 다시 마이크
             i.hasExtra("say") -> when (val f = i.getStringExtra("say")!!) {
                 "off" -> ctl.voice.testAudio = null

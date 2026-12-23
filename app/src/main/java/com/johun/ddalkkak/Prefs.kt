@@ -69,6 +69,11 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("speakResults", true)
         set(v) = sp.edit().putBoolean("speakResults", v).apply()
 
+    /** 인터넷 음성 인식(꺼지면 폰 안에서만) */
+    var sttOnline: Boolean
+        get() = sp.getBoolean("sttOnline", true)
+        set(v) = sp.edit().putBoolean("sttOnline", v).apply()
+
     /** 작업이 끝난 뒤 더 듣는 시간(초) */
     var afterDoneSec: Int
         get() = sp.getInt("afterDoneSec", 5)

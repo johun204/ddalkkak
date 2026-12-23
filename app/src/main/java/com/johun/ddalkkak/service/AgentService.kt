@@ -41,6 +41,8 @@ class AgentService : Service() {
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && intent?.getBooleanExtra(EXTRA_MIC, false) == true
         val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or (if (mic) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
         runCatching { startForeground(App.NOTI_RUN, n, type) }.onFailure { startForeground(App.NOTI_RUN, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) }
+        starting = false
+        if (stopAfterStart) { stopAfterStart = false; stopSelf() }
         return START_STICKY
     }
 
@@ -63,10 +65,13 @@ class AgentService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        /** 켜는 중(startForeground 전)에 끄면 안드로이드가 앱을 죽인다(듣는 중 측면 버튼을 다시 누르면 나던 것, 12-23) → 다 켜진 뒤에 끈다 */
+        @Volatile private var starting = false
+        @Volatile private var stopAfterStart = false
         const val ACTION_STOP = "com.johun.ddalkkak.STOP"
         const val EXTRA_MIC = "mic"
         /** 앞에 보이는 화면(활동·타일)에서 불러야 마이크 유형으로 올라간다. */
-        fun start(c: Context, mic: Boolean) = runCatching { c.startForegroundService(Intent(c, AgentService::class.java).putExtra(EXTRA_MIC, mic)) }
-        fun stop(c: Context) = runCatching { c.stopService(Intent(c, AgentService::class.java)) }
+        fun start(c: Context, mic: Boolean) = runCatching { stopAfterStart = false; starting = true; c.startForegroundService(Intent(c, AgentService::class.java).putExtra(EXTRA_MIC, mic)) }
+        fun stop(c: Context) = runCatching { if (starting) stopAfterStart = true else c.stopService(Intent(c, AgentService::class.java)) }
     }
 }

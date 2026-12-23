@@ -61,6 +61,9 @@ class Turn(goal: String, val startedAt: Long) {
     var replanWhy: String? = null
     /** 작업 중 사용자가 새로 말해 다시 설계하는 중(다시 세운 횟수에 세지 않고, 새 계획의 목표로 바꾼다) */
     var userSaid = false
+    /** 이름이 맞는지 물은 횟수, 잘못 들었는지 이미 물었는지 */
+    var nameAsked = 0
+    var nameChecked = false
 }
 
 data class Result(val status: String, val text: String, val steps: Int = 0, val modelCalls: Int = 0)
@@ -77,7 +80,7 @@ object TouchPolicy {
  */
 class Controller(private val app: App) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    val voice by lazy { Voice(app) }
+    val voice by lazy { Voice(app) { app.prefs.sttOnline } }
 
     data class TaskUi(val goal: String, val step: Int, val last: String, val engine: String)
     data class PromptUi(val title: String, val body: String, val buttons: List<String>, val input: Boolean, val password: Boolean, val focus: Boolean = false, val numbered: Int = 0)
@@ -108,6 +111,9 @@ class Controller(private val app: App) {
     private val afterDoneMs get() = app.prefs.afterDoneSec * 1000L
     /** 이전 대화(말·한 동작·결과) 3개 — 이어지는 말의 맥락("인스타 켜 줘" 다음 "릴스 눌러", "위로 스와이프" 다음 "한 번 더") */
     private val recent = ArrayDeque<String>()
+    private var lastGoal: String? = null
+    /** 바로 앞 대화들에 나온 사람 이름(소리가 비슷한 이름으로 잘못 들었는지 견주는 데만) */
+    private val recentNames = ArrayDeque<String>()
     /** 마지막으로 들은 말의 인식 후보들(계획 모델이 화면과 맞춰 바로잡게) */
     @Volatile private var lastAlts: List<String> = emptyList()
     @Volatile private var lastScores: List<Float> = emptyList()
@@ -138,6 +144,7 @@ class Controller(private val app: App) {
         // 계속 열어 두면 주변 말을 명령으로 듣는다(공항에서 Wi-Fi 를 네 번 누른 일, 12-20).
         idleUntil = System.currentTimeMillis() + FIRST_LISTEN_MS
         liveJob = scope.launch {
+            var first = true // 버튼을 누르고 처음 한 말은 가리지 않는다(누른 사람이 한 말, 바로 시작)
             while (live) {
                 if (voice.speaking || typing) { delay(150); continue }
                 val busy = pending != null || turn != null
@@ -147,8 +154,15 @@ class Controller(private val app: App) {
                 if (!live) break
                 val t = h?.text?.trim().orEmpty()
                 Log.i("FST_LIVE", "듣기: ${if (t.isEmpty()) "못 들음(${h?.error})" else "'$t'"}${if (pending != null) " · 질문 중" else if (turn != null) " · 작업 중" else ""}")
-                if (t.isNotEmpty()) { lastAlts = h!!.alts; lastScores = h.scores; handle(t, h.sttMs) }
-                if (pending == null && turn == null && t.isNotEmpty()) idleUntil = System.currentTimeMillis() + afterDoneMs
+                if (t.isEmpty()) continue
+                if (!first && QuickCommand.parse(t) == null) {
+                    // 작업 중엔 가리는 동안에도 계속 듣는다. 쉬는 중엔 가린 뒤에 이어 간다(주변 대화가 듣는 시간을 늘리지 않게)
+                    if (turn != null && pending == null) { scope.launch { if (forMe(t, h!!.alts)) take(t, h) }; continue }
+                    if (!forMe(t, h!!.alts)) { if (turn == null) svc?.overlay?.banner(Phrase.LISTEN); continue }
+                }
+                first = false
+                take(t, h!!)
+                if (pending == null && turn == null) idleUntil = System.currentTimeMillis() + afterDoneMs
             }
             if (live) endVoice()
         }
@@ -177,30 +191,38 @@ class Controller(private val app: App) {
         else startLive(stopTask = false)
     }
 
+    private suspend fun take(t: String, h: Voice.Heard) { lastAlts = h.alts; lastScores = h.scores; handle(t, h.sttMs) }
+
+    /** 들린 말이 딸깍에게 한 말인지 모델에게 묻는다(0.5초쯤). 답을 못 받으면 예전처럼 지시로 본다 */
+    private suspend fun forMe(t: String, alts: List<String>): Boolean {
+        val pr = prompt.value
+        if (pr != null && Pick.number(t, pr.numbered) != null) return true
+        val doing = turn?.goal
+        val asked = pr?.let { p -> p.title + p.buttons.takeIf { !p.input }?.joinToString(" / ", " (", ")").orEmpty() }
+        val t0 = System.currentTimeMillis()
+        val ok = ear(t, alts, doing ?: lastGoal, doing != null, asked, turn?.let { appName(it.lastPkg) } ?: "?")
+        Log.i("FST_LIVE", "가리기 '$t' → ${when (ok) { true -> "지시"; false -> "아님(흘려들음)"; null -> "모름 → 지시로" }} · ${System.currentTimeMillis() - t0}ms")
+        return ok ?: true
+    }
+
+    /** 채점에서도 같은 길로 부른다 */
+    suspend fun ear(t: String, alts: List<String>, doing: String?, busy: Boolean, asked: String?, where: String): Boolean? =
+        runCatching { engine.call(EngineRequest(Ear.SYSTEM, Ear.user(t, alts, doing, busy, asked, where), maxOutputTokens = 8, timeoutMs = 4000)) }.getOrNull()?.let(Ear::parse)
+
     /** 한 번 듣기(말이 끝날 때까지). 말이 시작되면 화면을 미리 읽어 둔다. */
     private suspend fun listenOnce(silenceMs: Long): Voice.Heard? = listenLock.withLock {
         var first = true
         try {
             // '듣는 중' 표시(테두리 빛)는 인식기가 준비된 뒤에 켠다 — 먼저 켜면 그걸 보고 말한 첫 낱말이 잘렸다("릴스 켜 줘" → "켜 줘", 12-22)
-            voice.listen(silenceMs, biasStrings(), onReady = { svc?.overlay?.listening(true); listening.value = true }, onRms = { svc?.overlay?.wave(it) }) { part ->
+            voice.listen(silenceMs, onReady = { svc?.overlay?.listening(true); listening.value = true }, onRms = { svc?.overlay?.wave(it) }) { part ->
                 svc?.overlay?.subtitle(part)
                 if (first) { first = false; scope.launch { svc?.let { prefetched = it.readScreen(withShot = false) to System.currentTimeMillis() } } }
             }.also { svc?.overlay?.subtitle(it.text) }
         } finally { svc?.overlay?.listening(false); svc?.overlay?.waveClear(); listening.value = false }
     }
 
-    /** 설치된 앱 이름(인식 힌트용, 한 번만 읽음) */
+    /** 설치된 앱 이름(한 번만 읽음) */
     private val appLabels by lazy { AppResolver.installed(app).map { it.label } }
-
-    /**
-     * 인식 힌트: 지금 화면 글자(0.15초 안에 읽히면, 읽은 화면은 바로 쓰게 남겨 둠) + 묻는 카드 버튼 + 자주 쓰는 명령 + 앱 이름.
-     */
-    private suspend fun biasStrings(): List<String> {
-        val screen = svc?.let { s -> withTimeoutOrNull(150) { s.readScreen(withShot = false) } }
-        screen?.let { prefetched = it to System.currentTimeMillis() }
-        val buttons = prompt.value?.buttons.orEmpty().filter { it.length > 1 }
-        return Voice.biasList(screen?.elements?.filter { !it.covered }?.map { it.label }.orEmpty(), buttons + Voice.COMMANDS, appLabels)
-    }
 
     private suspend fun freshScreen(s: FstAccessibilityService): ScreenState =
         prefetched?.takeIf { System.currentTimeMillis() - it.second < 1500 }?.first?.also { prefetched = null } ?: s.readScreen(withShot = false)
@@ -279,6 +301,7 @@ class Controller(private val app: App) {
             idleUntil = System.currentTimeMillis() + afterDoneMs // 작업이 끝나면 5초만 더 듣는다
         }
         val res = r.copy(steps = t.step, modelCalls = t.modelCalls)
+        lastGoal = goal
         synchronized(recent) {
             // 대화 한 쌍: 사용자가 한 말 / 딸깍이 실제로 한 동작과 결과(동작까지 있어야 "한 번 더" 같은 짧은 말을 모델이 이어받는다, 12-22)
             val did = steps.filterNot { s -> listOf("계획", "새 말", "고름", "작은 창 옆").any { s.startsWith(it) } }.take(6).joinToString(", ").ifBlank { "(조작 없음)" }
@@ -341,9 +364,24 @@ class Controller(private val app: App) {
                     // 이어서 하는 일이면 이미 열린 앱을 새로 열지 않는다(하던 화면을 잃지 않게)
                     (t.plan.start as? Plan.Start.App)?.let { st -> if (s.resolveApp(st.name)?.first == screen.pkg) t.plan = t.plan.copy(start = Plan.Start.Here) }
                 }
+                // 이름을 잘못 들었을 수 있음: 바로 앞 대화의 이름·인식 후보·들린 말과 소리만 살짝 다르면 찾기 전에 묻는다
+                if (lastAlts.isNotEmpty() && !t.nameChecked && t.plan.name.isNotEmpty() && t.plan.choices.isEmpty()) {
+                    val name = t.plan.name
+                    val heard = if (Names.seen(name, listOf(t.goal))) name else Names.near(name, listOf(t.goal)).firstOrNull()
+                    val other = if (heard != null && heard != name) name else Names.near(name, recentNames + lastAlts).firstOrNull { !Names.seen(it, listOf(t.goal)) }
+                    if (heard != null && other != null) {
+                        t.nameChecked = true
+                        val two = listOf(heard, other)
+                        val a = ask(Phrase.heardAsk(two), "", two + "멈추기", numbered = 2)
+                        if (a.index !in 0..1) return Result("부분 완료", "멈췄어요")
+                        steps += "이름 확인: ${two[a.index]}"
+                        if (two[a.index] != name) { t.goal = t.goal.replace(heard, two[a.index]).let { if (two[a.index] in it) it else "$it (이름은 ${two[a.index]})" }; lastAlts = emptyList(); t.needPlan = true; continue }
+                    }
+                }
+                t.plan.name.takeIf { it.isNotEmpty() }?.let { n -> recentNames.remove(n); recentNames.addLast(n); while (recentNames.size > 3) recentNames.removeFirst() }
                 if (t.mailbox.isNotEmpty()) continue // 계획 세우는 사이 또 말함 → 그 말까지 넣어 다시
                 steps += "계획: ${t.plan.summary()}"
-                Log.i("FST_LIVE", "계획 '${t.goal}': ${t.plan.text().replace('\n', '⏎')} · 시작 ${t.plan.start}")
+                Log.i("FST_LIVE", "계획 '${t.goal}'${if (t.plan.name.isEmpty()) "" else " [이름 ${t.plan.name}]"}: ${t.plan.text().replace('\n', '⏎')} · 시작 ${t.plan.start}")
                 t.plan.answer?.let { return Result("완료", it) }
                 // 들린 말이 애매하면 실행하지 않고 되묻는다 → 고른 말로 다시 설계
                 if (t.plan.choices.isNotEmpty()) {
@@ -397,6 +435,7 @@ class Controller(private val app: App) {
             var err: String? = null
             var lastEl: UiElement? = null
             var wantReplan: String? = null
+            var noName: String? = null
             var cut = false // 이어서 하던 중 화면이 바뀌어 나머지를 멈춤
             val t0 = System.currentTimeMillis()
             var turn = 0 // 앞 동작이 화면을 바꿀 것 같은지(Judge.turns)
@@ -447,6 +486,7 @@ class Controller(private val app: App) {
                         is Lines.Cmd.Replan -> wantReplan = c.why
                         is Lines.Cmd.Say -> said = (said + " " + c.text).trim()
                         is Lines.Cmd.Ask -> question = c.question
+                        is Lines.Cmd.NoName -> noName = c.name
                         is Lines.Cmd.Find -> {
                             // 모델이 확실하지 않은 대상: 후보에 번호를 붙여 보여 주고 사용자가 고른 것을 누른다
                             Log.i("FST_LIVE", "고르기 카드: " + c.marks.joinToString { "[$it] ${screen.element(it)?.label?.take(20)}" })
@@ -482,6 +522,10 @@ class Controller(private val app: App) {
             if (done.isEmpty() && err == null && wantReplan != null && question == null && result == null && said.isBlank()) {
                 detector.parsed(); replan(t, "실행 중 발견: $wantReplan", steps)?.let { return it }; continue
             }
+            if (done.isEmpty() && err == null && noName != null) {
+                askName(t, noName!!, screen, steps)?.let { return it }
+                continue
+            }
             if (done.isEmpty() && err == null) {
                 question?.let { q ->
                     val a = ask(q, "", listOf("답하기", "멈추기"), input = true)
@@ -509,12 +553,19 @@ class Controller(private val app: App) {
             val edge = !changed && done.lastOrNull()?.let { it.type == "scroll" && it.amount == "end" } == true // 이미 끝이라 그대로
             val outcome = err ?: if (media) "지금 재생 소리: ${if (s.playing()) "나는 중" else "멈춤"}" else if (edge) "더 움직이지 않음: 이미 ${if (done.last().direction == "up") "맨 위" else "맨 아래"}" else if (changed) Judge.changeText(Judge.whereText(appName, screen.title, listOfNotNull(screen.heading)),
                 Judge.whereText(appName(after.pkg), after.title, listOfNotNull(after.heading)), screen.allLabels, after.allLabels) else "화면 그대로"
-            t.history += "${t.step}. ${done.joinToString(", ") { it.describe() + (if (it.mark != null) " '${screen.element(it.mark)?.label?.take(15).orEmpty()}'" else "") }} → $outcome${if (done.lastOrNull()?.type == "tap" && lastEl?.editable == true) " (입력칸에 커서가 있음 — 또 누르지 말고 type 으로 글을 넣는다)" else ""}${if (cut) " (화면이 바뀌어 나머지는 멈춤)" else ""}"
+            t.history += "${t.step}. ${done.joinToString(", ") { it.describe() + (if (it.mark != null) " '${screen.element(it.mark)?.label?.take(15).orEmpty()}'" else "") }} → $outcome${if (done.lastOrNull()?.type == "tap" && lastEl?.editable == true) " (입력칸에 커서가 있음 — 또 누르지 말고 type 으로 글을 넣는다)" else ""}${if (cut) " (화면이 바뀌어 나머지는 멈춤)" else ""}${missing(t, done, after)}"
             val last = done.lastOrNull() ?: Action("wait")
             // 끝 판정은 모델에게 따로 묻는다(글자 규칙 대신, 정확도 우선 — 사용자 12-21)
             if (wantReplan != null) { replan(t, "실행 중 발견: $wantReplan", steps)?.let { return it }; continue }
             if (err == null && (changed || media || edge)) when (val v = check(t, after)) {
-                Lines.Verdict.Done -> if (t.mailbox.isEmpty()) return Result("완료", t.plan.done)
+                Lines.Verdict.Done -> if (t.mailbox.isEmpty()) {
+                    // 찾는 이름이 결과에 없는데 끝났다고 하면(검색은 했으니까) 끝내지 말고 이름이 맞는지 묻는다(사용자 12-23)
+                    var now = after
+                    for (i in 0 until 6) { if (missing(t, done, now).isEmpty() || t.nameAsked > 0) break; delay(500); now = s.readScreen(withShot = false) } // 결과가 늦게 뜰 수 있다
+                    if (missing(t, done, now).isEmpty() || t.nameAsked > 0) return Result("완료", t.plan.done)
+                    cached = null
+                    askName(t, t.plan.name, now, steps)?.let { return it }
+                }
                 is Lines.Verdict.Off -> { replan(t, v.why, steps)?.let { return it }; recovered = false; stuckSig = null; detector.reset(); continue }
                 Lines.Verdict.NotYet -> {}
             }
@@ -675,6 +726,26 @@ class Controller(private val app: App) {
         return Lines.verdict(raw) ?: Lines.Verdict.NotYet
     }
 
+    /** 찾는 이름이 안 보임: 화면·앞 대화에 소리가 비슷한 이름이 있으면 후보로, 없으면 이름이 맞는지 묻는다. null 이 아니면 그 결과로 끝 */
+    private suspend fun askName(t: Turn, name: String, now: ScreenState, steps: MutableList<String>): Result? {
+        if (t.nameAsked++ >= 2) return Result("막힘", "‘$name’${Phrase.eul(name)} 찾지 못했어요")
+        val near = Names.near(name, now.allLabels + recentNames + lastAlts)
+        val a = ask(Phrase.noName(name, near.isNotEmpty()), "", near + listOf("답하기", "멈추기"), input = true, numbered = near.size)
+        val said = a.text?.trim()?.takeIf { it.isNotEmpty() } ?: near.getOrNull(a.index) ?: return Result("부분 완료", "멈췄어요")
+        steps += "이름 확인: $said"
+        if (YES_NAME.containsMatchIn(said) || said == name) t.history += "${t.step}. (사용자가 이름 ‘$name’${Phrase.iga(name)} 맞다고 함 — 다른 탭이나 이름 일부로 한 번 더 찾아보고, 그래도 없으면 say 로 못 찾았다고 알린다)"
+        else { lastAlts = emptyList(); t.mailbox += "찾는 이름은 ‘$name’${Phrase.iga(name)} 아니라: $said" }
+        return null
+    }
+
+    /** 이름을 쳐 넣었는데 화면(입력칸 빼고)에 그 이름이 없으면 실행 모델에게 알려 준다 */
+    private fun missing(t: Turn, done: List<Action>, now: ScreenState): String {
+        val name = t.plan.name.takeIf { n -> n.isNotEmpty() && done.any { it.type == "type" && Names.seen(n, listOf(it.text.orEmpty())) } } ?: return ""
+        val shown = now.elements.filter { !it.editable }.map { it.label } + now.texts
+        if (Names.seen(name, shown)) return ""
+        return " (화면에 ‘$name’ 없음" + Names.near(name, shown).takeIf { it.isNotEmpty() }?.let { ", 소리가 비슷한 이름: ${it.joinToString(", ")}" }.orEmpty() + ")"
+    }
+
     /** 다시 설계 표시: 이유를 피드백으로 남기고 다음 단계에서 새 계획. 이미 MAX_REPLANS 번 했으면 막힘으로 끝(null 이 아니면 그 결과로 끝) */
     private fun replan(t: Turn, why: String, steps: MutableList<String>): Result? {
         if (t.replans >= MAX_REPLANS) return Result("막힘", why)
@@ -732,11 +803,11 @@ class Controller(private val app: App) {
         when {
             cmd == QuickCommand.Cmd.Stop -> { p.complete(Answer(buttons.lastIndex, null)); stopNow() }
             n > 0 && Pick.number(t, n) != null -> p.complete(Answer(Pick.number(t, n)!!, null))
-            n > 0 && Regex("^(아니|아냐|없어|다른|그거 말고)").containsMatchIn(t) -> p.complete(Answer(n, null))
             // 되묻기처럼 버튼이 말 자체인 카드: 그 말(의 일부)을 말해도 고른다("캘린더" → '캘린더 켜 줘')
-            n > 0 && Judge.norm(t).length >= 2 && buttons.take(n).count { Judge.norm(it).contains(Judge.norm(t)) || Judge.norm(t).contains(Judge.norm(it)) } == 1 ->
-                p.complete(Answer(buttons.take(n).indexOfFirst { Judge.norm(it).contains(Judge.norm(t)) || Judge.norm(t).contains(Judge.norm(it)) }, null))
-            n > 0 -> {} // 번호 카드에선 '1' 같은 버튼 이름 부분 일치로 고르지 않는다
+            // "아니 정승우"처럼 앞에 붙은 말은 떼고 본다
+            n > 0 && Pick.byWords(t, buttons.take(n)) != null -> p.complete(Answer(Pick.byWords(t, buttons.take(n))!!, null))
+            n > 0 && pr?.input != true && Regex("^(아니|아냐|없어|다른|그거 말고)").containsMatchIn(t) -> p.complete(Answer(n, null))
+            n > 0 && pr?.input != true -> {} // 번호 카드에선 '1' 같은 버튼 이름 부분 일치로 고르지 않는다
             dir != null -> p.complete(Answer(DIR_BASE + DIRS.indexOf(dir), null))
             pr?.focus == true && Regex("^(아니|아냐|다른|다음|그거 말고)").containsMatchIn(t) -> p.complete(Answer(1, null))
             pr?.focus == true && Regex("^(맞아|응|네|그거|어|예|ㅇㅇ|좋아|그래)").containsMatchIn(t) -> p.complete(Answer(0, null))
@@ -845,6 +916,7 @@ class Controller(private val app: App) {
     companion object {
         const val MAX_STEPS = 25
         const val CANCELLED = "취소했어요"
+        private val YES_NAME = Regex("^(응|네|예|어|맞아|맞아요|그래|맞습니다)( |$|[.!,])")
         private val PIP_TALK = Regex("작은 ?(창|영상|화면)|팝업|미니|pip|피아이피", RegexOption.IGNORE_CASE)
         private val TEST_BLOCK = Regex("계정|로그인|연결하기|동의|허용|설치|구매|결제|보내기|전송|통화|전화 걸기|삭제|구독하|좋아요|싫어요|팔로우|저장(?!공간)|공유|게시|초기화|재설정|reset|install|buy|sign in|allow", RegexOption.IGNORE_CASE)
         private const val DIR_BASE = 100

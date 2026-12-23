@@ -164,7 +164,7 @@ class RemoteApiEngine(private val profile: () -> Profile?) : Engine {
                     return@withContext parseResponse(c.inputStream.bufferedReader().use { it.readText() }).also(onDelta)
                 }
                 val sb = StringBuilder()
-                c.inputStream.bufferedReader().useLines { lines -> lines.forEach { l -> sseDelta(l)?.let { d -> sb.append(d); onDelta(d) } } }
+                c.inputStream.bufferedReader().useLines { lines -> lines.forEach { l -> sseDelta(l)?.let { d -> sb.append(d); onDelta(d) } ?: l.takeIf { sb.isEmpty() && it.contains("\"error\"") }?.let { throw EngineException("서버 오류: " + it.take(200)) } } }
                 sb.toString()
             } catch (e: java.io.IOException) {
                 c?.disconnect(); throw EngineException(if (e is java.net.SocketTimeoutException) "응답 시간 초과" else "연결 실패: ${e.message}")

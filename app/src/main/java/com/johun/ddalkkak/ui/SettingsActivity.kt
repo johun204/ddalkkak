@@ -125,6 +125,10 @@ private fun Home(app: App, open: (Page) -> Unit) {
             var speak by remember { mutableStateOf(app.prefs.speakResults) }
             Item(R.drawable.ic_s_talk, "결과 읽어 주기", if (speak) null else "글로만 보여 줘요. 확인 질문은 늘 읽어요") { Switch(speak, { speak = it; app.prefs.speakResults = it }) }
             Line()
+            var net by remember { mutableStateOf(app.prefs.sttOnline) }
+            Item(R.drawable.ic_s_mic, "알아듣기", if (net) "시끄러운 곳에서 더 잘 들어요. 목소리가 구글로 가요" else "인터넷 없이 폰 안에서만 들어요")
+            Choice(listOf("정확하게", "폰 안에서만"), if (net) 0 else 1, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) { net = it == 0; app.prefs.sttOnline = net }
+            Line()
             val secs = listOf(0, 3, 5, 10, 20)
             var after by remember { mutableIntStateOf(app.prefs.afterDoneSec) }
             Item(R.drawable.ic_s_ear, "끝난 뒤 더 듣기", if (after == 0) "끝나면 바로 꺼져요" else "이어서 말할 수 있어요")

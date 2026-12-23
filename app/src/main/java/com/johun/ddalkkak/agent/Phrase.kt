@@ -46,6 +46,7 @@ object Phrase {
     fun eul(w: String) = if (batchim(w) != 0) "을" else "를"
     /** 받침이 없거나 ㄹ이면 '로' */
     fun ro(w: String) = if (batchim(w).let { it != 0 && it != 8 }) "으로" else "로"
+    fun iga(w: String) = if (batchim(w) != 0) "이" else "가"
     fun yeyo(w: String) = if (batchim(w) != 0) "이에요" else "예요"
 
     // ---- 확인 카드(사용자 12-23 시안 문구 B: 무슨 일인지까지)
@@ -70,6 +71,8 @@ object Phrase {
     fun pickAsk(n: Int) = "비슷한 게 ${n}개 있어요. 어느 걸 누를까요?"
     /** 인식 후보가 둘이면 "‘뉴스’로 들렸는데, 혹시 ‘릴스’예요?" */
     fun heardAsk(c: List<String>) = if (c.size == 2) "‘${c[0]}’${ro(c[0])} 들렸는데, 혹시 ‘${c[1]}’${yeyo(c[1])}?" else "이 중에 어느 말씀이세요?"
+    /** 검색했는데 그 이름이 없음(사용자 12-23) */
+    fun noName(name: String, some: Boolean) = "‘$name’${iga(name)} 안 보여요. " + if (some) "혹시 이 이름이에요?" else "이름이 맞아요?"
     const val PASSWORD_ASK = "비밀번호 칸이에요. 넣으신 건 AI에 보내지 않아요"
     const val TOUCH_ASK = "화면을 만지셨네요. 여기서 멈출까요?"
     const val LONG_ASK = "생각보다 오래 걸리네요. 계속할까요?"
