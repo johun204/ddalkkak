@@ -39,11 +39,15 @@ class Executor(private val svc: FstAccessibilityService) {
                 if (node != null && !node.isEditable && el.clickable && svc.focusedInput() == null && s.elements.none { it.editable && !it.covered }) {
                     svc.clickNode(node); delay(700)
                 }
-                val target = node?.takeIf { it.isEditable } ?: svc.focusedInput()
+                // 웹페이지 안의 입력칸은 목록에 없다: 목록의 입력칸(주소창)을 고른 게 아니고 키보드가 다른 칸에 붙어 있으면 거기에
+                if (node?.isEditable != true && svc.imeOnly()) return svc.imeType(text, a.submit, secret = password != null)
+                var target = node?.takeIf { it.isEditable } ?: svc.focusedInput()
                     ?: s.elements.firstOrNull { it.editable && !it.covered }?.let { s.nodes[it.mark] }
                     ?: return "입력칸을 찾지 못했어요"
                 svc.cursorTo(target); svc.overlay.cursorClick()
-                val typed = svc.setText(target, text) || run { svc.clickNode(target); delay(300); svc.setText(target, text) }
+                // 고른 칸이 글을 받지 않으면(지메일: 접힌 검색줄과 진짜 검색칸이 겹쳐 있음, 12-24) 커서가 있는 칸에
+                fun put(): Boolean = svc.setText(target, text) || svc.focusedInput()?.takeIf { it != target }?.let { f -> svc.setText(f, text).also { if (it) target = f } } == true
+                val typed = put() || run { svc.clickNode(target); delay(500); put() }
                 when {
                     !typed -> "입력하지 못했어요"
                     a.submit && !svc.imeEnter(target) -> "입력은 했지만 엔터를 보내지 못했어요. 검색 버튼을 누르세요"
@@ -66,6 +70,7 @@ class Executor(private val svc: FstAccessibilityService) {
             "home" -> if (svc.home()) null else "홈 실패"
             "recents" -> if (svc.global(GLOBAL_ACTION_RECENTS)) null else "최근 앱 실패"
             "notifications" -> if (svc.global(GLOBAL_ACTION_NOTIFICATIONS)) null else "알림창 실패"
+            "open_url" -> if (svc.openUrl(a.text.orEmpty(), s.pkg)) null else "주소를 열지 못했어요"
             "open_setting" -> if (svc.openSetting(a.app.orEmpty())) null else "설정 화면을 열지 못했어요"
             "open_app" -> {
                 val (pkg, _) = svc.resolveApp(a.app.orEmpty()) ?: return "'${a.app}' 앱을 찾지 못했어요"

@@ -34,6 +34,7 @@ data class Action(
         "home" -> "홈"
         "recents" -> "최근 앱"
         "open_app" -> "앱 열기 ${app.orEmpty()}"
+        "open_url" -> "주소 열기 ${text.orEmpty().take(40)}"
         "open_setting" -> "설정 열기 ${Plan.SETTINGS[app]?.second ?: app.orEmpty()}"
         "notifications" -> "알림창"
         "wait" -> "기다리기" + (amount?.let { " ${it}초" } ?: "")

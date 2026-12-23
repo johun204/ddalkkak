@@ -69,6 +69,7 @@ data class Plan(
 목표 말한 일을 한 문장으로
 시작 어디서 시작할지: 설정:키 | 앱:앱이름 | 지금 | 홈  (앱을 여는 일이면 앱:이름 — 홈에서 아이콘을 찾지 않는다. 폰 설정이면 아래 키 중 그것이 들어 있는 화면으로 설정:키 — 앱:설정 은 맞는 키가 없을 때만)
 설정 키: ${SETTINGS.entries.joinToString(", ") { "${it.key}=${it.value.second}" }}
+(설치된 앱 이름 뒤 괄호는 만든 곳과 기본 앱 여부다. 말한 앱을 그것으로 가려 고르고, 앱:에는 이름만 쓴다)
 단계 할 일을 순서대로, ' > ' 로 구분(1~5개)
 끝 다 됐을 때 화면이 어떤 상태인지(밀기·누르기 같은 동작 자체가 일이면 "○○을 N번 함")
 위험 없음 | 보내기 | 결제 | 삭제
@@ -146,7 +147,7 @@ data class Plan(
             val t = s.trim()
             return when {
                 t.startsWith("설정:") || t.startsWith("설정 :") -> t.substringAfter(':').trim().lowercase().let { k -> if (k in SETTINGS) Start.Setting(k) else Start.App("설정") }
-                t.startsWith("앱:") -> t.substringAfter(':').trim().ifBlank { null }?.let { if (it in HOME) Start.Home else Start.App(it) } ?: Start.Here
+                t.startsWith("앱:") -> t.substringAfter(':').replace(Regex(" \\((삼성|구글|기본)[^)]*\\)$"), "").trim().ifBlank { null }?.let { if (it in HOME) Start.Home else Start.App(it) } ?: Start.Here
                 t.startsWith("홈") -> Start.Home
                 else -> Start.Here
             }

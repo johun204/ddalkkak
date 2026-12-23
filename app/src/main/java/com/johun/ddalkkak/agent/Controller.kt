@@ -222,7 +222,7 @@ class Controller(private val app: App) {
     }
 
     /** 설치된 앱 이름(한 번만 읽음) */
-    private val appLabels by lazy { AppResolver.installed(app).map { it.label } }
+    private val appLabels by lazy { AppResolver.described(app) }
 
     private suspend fun freshScreen(s: FstAccessibilityService): ScreenState =
         prefetched?.takeIf { System.currentTimeMillis() - it.second < 1500 }?.first?.also { prefetched = null } ?: s.readScreen(withShot = false)
@@ -340,7 +340,8 @@ class Controller(private val app: App) {
             var screen = cached ?: s.readScreen(withShot = false)
             cached = null
             // 이미지는 서버가 볼 수 있을 때, 화면 글자가 빈약하거나 막혔을 때만(글만이면 서버 0.5초, 이미지면 3.5~5초 — 실기기 12-19)
-            if (engine.vision && screen.shot == null && (!Elements.isRich(screen.elements) || stuckSig != null || Elements.blind(screen.elements, screen.texts, screen.h))) screen = screen.withShot(s.screenshot().first)
+            screen = see(s, screen)
+            if (engine.vision && screen.shot == null && (!Elements.isRich(screen.elements) || stuckSig != null)) screen = screen.withShot(s.screenshot().first)
             // 시킨 일과 상관없는 작은 창(PiP 영상)이 떠 있으면 작업 전에 한 번 화면 옆으로 치운다(닫지 않음, 사용자 12-23)
             screen.pip?.takeIf { !t.pipDone && it.w > screen.w / 6 && !PIP_TALK.containsMatchIn(t.goal) }?.let { b ->
                 t.pipDone = true
@@ -427,7 +428,7 @@ class Controller(private val app: App) {
             val req = EngineRequest(Lines.SYSTEM,
                 Lines.user(t.goal, t.plan.text(), t.history, t.amendments, Judge.whereText(appName, screen.title, listOfNotNull(screen.heading)),
                     AppTips.of(app, screen.pkg), Judge.goalHint(t.goal, appName, screen.elements), screen.describe()),
-                shot?.let { SetOfMark.draw(it, screen.elements, screen.pip) })
+                shot?.takeIf { engine.vision }?.let { SetOfMark.draw(it, screen.elements, screen.pip) })
             val done = mutableListOf<Action>()
             var result: String? = null
             var said = ""
@@ -501,6 +502,16 @@ class Controller(private val app: App) {
                             }
                         }
                         is Lines.Cmd.Act -> runAct(Judge.flick(t.goal, c.action))
+                        // 목록에 없는 것(빈 검색창·아이콘)을 그림에서 보고 누르기: 이름과 그 자리 글자로 확인 규칙을 그대로 거친다
+                        is Lines.Cmd.Spot -> if (screen.shot == null) err = "그림이 없는 화면이라 위치로는 누를 수 없어요. 목록의 번호를 쓰세요" else if (done.isNotEmpty()) cut = true else {
+                            val x = (c.x * screen.w).toInt(); val y = (c.y * screen.h).toInt()
+                            val on = screen.elements.firstOrNull { !it.scrollable && it.box.contains(x, y) }
+                            val el = on ?: UiElement(-1, com.johun.ddalkkak.screen.Box(x - 24, y - 24, x + 24, y + 24), c.name, "", "Spot", clickable = true, editable = false, scrollable = false)
+                            val a = Action("tap", mark = el.mark, confirm = c.confirm)
+                            err = act(s, a, screen, el, t)
+                            if (err == null) { done += a; lastEl = el; turn = 2 }
+                            steps += "누르기 '${el.label.take(20)}' (그림에서 봄)" + (err?.let { " → $it" } ?: "")
+                        }
                         is Lines.Cmd.Keys -> for (k in Judge.splitKeys(c.labels, screen.elements)) {
                             if (err != null || cut || t.mailbox.isNotEmpty()) break
                             val el = Judge.byLabel(k, screen.elements)
@@ -593,7 +604,7 @@ class Controller(private val app: App) {
      * 실패면 이유(취소면 [CANCELLED]), 성공이면 null.
      */
     private suspend fun act(s: FstAccessibilityService, a: Action, screen: ScreenState, el0: UiElement?, t: Turn?): String? {
-        val el = el0 ?: if (a.type == "type") screen.elements.firstOrNull { it.editable && !it.covered } else null
+        val el = el0 ?: if (a.type == "type" && !s.imeOnly()) screen.elements.firstOrNull { it.editable && !it.covered } else null
         val appPkg = if (a.type == "open_app") (s.resolveApp(a.app.orEmpty())?.first ?: return "'${a.app}' 앱이 설치돼 있지 않거나 꺼져 있어요") else null
         val texts = if (a.type in setOf("tap", "long_press", "double_tap", "type")) screen.elements.map { it.label } + com.johun.ddalkkak.screen.ScreenReader.allText(s.rootInActiveWindow) else emptyList()
         if (readOnly && el?.checked != null && a.type in setOf("tap", "long_press", "double_tap")) return "시험 중(읽기 전용)이라 스위치는 누르지 않아요"
@@ -621,7 +632,7 @@ class Controller(private val app: App) {
             Guardrails.Verdict.Ok -> {}
         }
         // 시험 중엔 되돌리기 어려운 버튼도 누르지 않는다(12-22 시험에서 TV 계정 연결 버튼을 누른 일)
-        if (readOnly && a.type in setOf("tap", "long_press", "double_tap") && el != null && TEST_BLOCK.containsMatchIn(el.label)) return "시험 중이라 '${el.label.take(20)}' 버튼은 누르지 않아요"
+        if (readOnly && a.type in setOf("tap", "long_press", "double_tap") && el != null && TEST_BLOCK.containsMatchIn(el.label) && !el.label.endsWith("탭")) return "시험 중이라 '${el.label.take(20)}' 버튼은 누르지 않아요"
         if (t != null) progress(t, listOf(Phrase.doing(a, el?.label)))
         // 누르기 전 가리키기(동작 속도 설정). 그 사이 화면을 만지면 취소
         val delayMs = app.prefs.pointDelayMs
@@ -720,7 +731,7 @@ class Controller(private val app: App) {
         val raw = runCatching {
             t.modelCalls++
             engine.call(EngineRequest(Lines.VERIFY, Lines.verifyUser(t.goal, t.plan.text(), t.history, where, now.describe(), t.counts),
-                now.shot?.let { SetOfMark.draw(it, now.elements, now.pip) }, maxOutputTokens = 40, timeoutMs = if (now.shot != null) 20_000 else 9000))
+                now.shot?.takeIf { engine.vision }?.let { SetOfMark.draw(it, now.elements, now.pip) }, maxOutputTokens = 40, timeoutMs = if (now.shot != null) 20_000 else 9000))
         }.getOrNull().orEmpty()
         Log.i("FST_LIVE", "점검 '${t.goal}' ($where): ${raw.trim().take(60)}")
         return Lines.verdict(raw) ?: Lines.Verdict.NotYet
@@ -880,8 +891,15 @@ class Controller(private val app: App) {
     }
 
     /** 내용을 못 읽는 화면이면 그림을 붙인다(서버가 그림을 볼 수 있을 때만) */
-    private suspend fun see(s: FstAccessibilityService, x: ScreenState): ScreenState =
-        if (engine.vision && x.shot == null && Elements.blind(x.elements, x.texts, x.h)) x.withShot(s.screenshot().first) else x
+    suspend fun see(s: FstAccessibilityService, x: ScreenState): ScreenState {
+        if (x.shot != null || !Elements.blind(x.elements, x.texts, x.h)) return x
+        val shot = s.screenshot().first ?: return x
+        val t0 = System.currentTimeMillis()
+        val words = com.johun.ddalkkak.screen.Ocr.words(shot)
+        val shapes = kotlinx.coroutines.withContext(Dispatchers.Default) { com.johun.ddalkkak.screen.Shapes.find(shot) }
+        Log.i("FST_LIVE", "화면 읽기: 글자 ${words.size}개 모양 ${shapes.size}개 · ${System.currentTimeMillis() - t0}ms")
+        return x.withShot(shot).withWords(words, shapes)
+    }
 
     /**
      * 화면이 다 바뀔 때까지 기다린 화면: 0.4초 간격으로 두 번 읽어 요소가 같으면 그것(최대 maxMs).
@@ -892,7 +910,7 @@ class Controller(private val app: App) {
         val t0 = System.currentTimeMillis()
         while (System.currentTimeMillis() - t0 < maxMs) {
             delay(400)
-            val next = s.readScreen(withShot = false)
+            val next = see(s, s.readScreen(withShot = false))
             if (next.sameAs(cur)) return next
             cur = next
         }
@@ -918,7 +936,7 @@ class Controller(private val app: App) {
         const val CANCELLED = "취소했어요"
         private val YES_NAME = Regex("^(응|네|예|어|맞아|맞아요|그래|맞습니다)( |$|[.!,])")
         private val PIP_TALK = Regex("작은 ?(창|영상|화면)|팝업|미니|pip|피아이피", RegexOption.IGNORE_CASE)
-        private val TEST_BLOCK = Regex("계정|로그인|연결하기|동의|허용|설치|구매|결제|보내기|전송|통화|전화 걸기|삭제|구독하|좋아요|싫어요|팔로우|저장(?!공간)|공유|게시|초기화|재설정|reset|install|buy|sign in|allow", RegexOption.IGNORE_CASE)
+        private val TEST_BLOCK = Regex("전원|켜기|끄기|켜짐|꺼짐|실행|레슨|계정|로그인|연결하기|동의|허용|설치|구매|결제|보내기|전송|통화|전화 걸기|삭제|구독하|좋아요|싫어요|팔로우|저장(?!공간)|공유|게시|초기화|재설정|reset|install|buy|sign in|allow", RegexOption.IGNORE_CASE)
         private const val DIR_BASE = 100
         private const val FIRST_LISTEN_MS = 7000L
         /** 한 작업에서 다시 설계하는 최대 횟수(끝없이 돌지 않게) */

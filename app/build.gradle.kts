@@ -19,8 +19,8 @@ android {
         applicationId = "com.johun.ddalkkak"
         minSdk = 33
         targetSdk = 36
-        versionCode = 74
-        versionName = "4.11.1"
+        versionCode = 75
+        versionName = "4.12.0"
     }
 
     signingConfigs {
@@ -61,6 +61,8 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
+    // 웹페이지 글자 읽기(폰 안, 모델은 Play 서비스가 받음)
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition-korean:16.0.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")

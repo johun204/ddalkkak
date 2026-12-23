@@ -31,6 +31,9 @@ class ScreenState(
     /** 확인 카드용으로 나중에 찍은 스크린샷을 붙인 사본 */
     fun withShot(b: Bitmap?) = ScreenState(elements, nodes, pkg, w, h, b, captureBlocked || b == null, pip, readMs, title, texts, heading)
 
+    /** 폰 안에서 읽은 글자를 항목으로 더한 사본(앱이 내용을 주지 않는 화면) */
+    fun withWords(words: List<Ocr.Word>, shapes: List<Ocr.Word> = emptyList()) = if (words.isEmpty() && shapes.isEmpty()) this else ScreenState(Ocr.add(elements, words, h, shapes), nodes, pkg, w, h, shot, captureBlocked, pip, readMs, title, texts, heading)
+
     /** 화면에 보이는 모든 글자(요소 이름 + 일반 글자) */
     val allLabels get() = elements.map { it.label } + texts
 

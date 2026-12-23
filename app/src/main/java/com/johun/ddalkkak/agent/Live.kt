@@ -21,6 +21,8 @@ object Lines {
         data class Keys(val labels: List<String>) : Cmd
         /** 계획대로 할 수 없음(앱이 없음·계획과 다른 화면) → 이유를 들고 다시 설계 */
         data class Replan(val why: String) : Cmd
+        /** 그림에서 본 자리 누르기(가로·세로 0~1) */
+        data class Spot(val x: Float, val y: Float, val name: String, val confirm: String) : Cmd
         /** 찾는 이름이 결과에 없음 → 이름이 맞는지 사용자에게 묻는다 */
         data class NoName(val name: String) : Cmd
     }
@@ -33,6 +35,7 @@ object Lines {
 숫자판·계산기·자판처럼 글자가 적힌 버튼을 이어 누를 때는 번호 대신 keys 로 버튼 글자를 그대로 한 줄에 쓴다. 이미 입력된 값이 있으면 먼저 지우는 버튼부터.
 앱이 한 줄 할 때마다 화면을 보고, 다른 화면으로 바뀌면 나머지를 멈추고 새 화면으로 다시 묻는다. 그러니 다음 화면의 버튼 번호는 미리 짐작해 쓰지 않는다.
 tap 번호            (누르기)
+spot 가로 세로 이름  (그림이 함께 왔고, 누를 것이 목록에 없을 때만: 그림에서 본 위치를 목록과 같은 0~1 로, 이름은 그것이 무엇인지. 예: spot 0.50 0.13 검색창)
 hold 번호           (길게 누르기)
 keys 글자 글자 …    (버튼에 적힌 글자를 띄어 써서 차례로 누르기. 예: keys C 1 2 + 3 4 = )
 double 번호         (두 번 누르기: 좋아요, 사진·지도 확대)
@@ -45,6 +48,7 @@ back / home / open 앱이름 / notifications(알림창 내리기) / recents(최�
 wait 초             (기다리기. 사용자가 "3초 기다렸다가"처럼 시간을 말했으면 그 초, 아니면 숫자 없이. 이미 한 동작의 결과가 아직 덜 떴으면(불러오는 중) 같은 동작을 되풀이하지 말고 wait)
 movepip             (버튼을 가린 작은 창을 화면 옆으로 치우기)
 replan 이유          (계획대로는 안 될 때: 필요한 앱이 없음, 계획과 다른 앱·화면에 와 있음 등. 앱이 계획을 다시 세운다)
+url 주소             (웹사이트로 바로 가기. 주소창을 누르고 쓰는 대신 이것 한 줄. 예: url m.naver.com. 사이트 안에서 메뉴·글을 고르는 것은 화면의 번호로)
 setting 키           (설정 화면 바로 열기. 키: wifi, bluetooth, display, sound, battery, location, apps, storage, about … 계획에 설정 화면이 있으면 설정 앱을 헤매지 말고 이것부터)
 point 번호 짧은설명 (묻기만 한 말: 누르지 말고 가리키기)
 find 번호 번호 …    (누를 것이 확실하지 않을 때: 그럴듯한 후보 2~4개를 그럴듯한 순서로. 앱이 번호를 붙여 보여 주고 사용자가 고른다)
@@ -148,10 +152,12 @@ done 결과           (말한 일이 이 줄들로 끝나면 마지막 줄에. �
             "double", "double_tap", "doubletap" -> mark(rest)?.let { Cmd.Act(Action("double_tap", mark = it, confirm = confirm)) }
             "open" -> if (rest.trim() in Plan.HOME) Cmd.Act(Action("home")) else rest.takeIf { it.isNotBlank() }?.let { Cmd.Act(Action("open_app", app = it)) }
             "setting" -> rest.trim().lowercase().takeIf { it in Plan.SETTINGS }?.let { Cmd.Act(Action("open_setting", app = it)) }
+            "url" -> rest.trim('"', '<', '>', ' ').takeIf { Regex("^(https?://)?[\\w-]+(\\.[\\w-]+)+([/?#:]\\S*)?$").matches(it) }?.let { Cmd.Act(Action("open_url", text = it)) }
             "point" -> mark(rest.substringBefore(' '))?.let { Cmd.Act(Action("point", mark = it, text = rest.substringAfter(' ', "").ifBlank { "여기예요" })) }
             "find" -> rest.split(' ', ',').mapNotNull { mark(it) }.distinct().take(4).takeIf { it.isNotEmpty() }?.let { Cmd.Find(it) }
             "say" -> rest.takeIf { it.isNotBlank() }?.let { Cmd.Say(it) }
             "ask" -> rest.takeIf { it.isNotBlank() }?.let { Cmd.Ask(it) }
+            "spot" -> Regex("""^([01]?\.\d+|[01])[ ,]+([01]?\.\d+|[01])\s*(.*)$""").find(rest)?.let { m -> Cmd.Spot(m.groupValues[1].toFloat(), m.groupValues[2].toFloat(), m.groupValues[3].trim('"', ' ').ifBlank { "그림에서 본 것" }, confirm) }
             "noname" -> rest.trim('"', '\'', '‘', '’').takeIf { it.isNotBlank() }?.let { Cmd.NoName(it) }
             "done" -> Cmd.Done(rest)
             "replan" -> Cmd.Replan(rest.ifBlank { "계획대로 할 수 없음" })
@@ -279,7 +285,7 @@ object Judge {
      * 앱·설정 열기, 뒤로·홈, 엔터까지 입력, 탭·목록·아이콘 누르기는 바뀐다. 숫자·기호 자판, 스위치, 밀기·기다리기·재생 신호는 그대로다.
      */
     fun turns(a: Action, el: UiElement?): Int = when (a.type) {
-        "open_app", "open_setting", "back", "home", "recents", "notifications" -> 2
+        "open_app", "open_setting", "open_url", "back", "home", "recents", "notifications" -> 2
         "type" -> if (a.submit) 2 else 0
         "tap", "long_press", "double_tap" -> when {
             el == null -> 2

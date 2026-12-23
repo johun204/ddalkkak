@@ -136,6 +136,37 @@ class FlowTest {
         assertTrue(N.seen("정승호", listOf("프로필 명 정승호 abc"))); assertFalse(N.seen("정승호", listOf("정승우")))
     }
 
+    @Test fun wordsOnScreen() {
+        val O = com.johun.ddalkkak.screen.Ocr
+        fun w(t: String, l: Int, r: Int, y: Int = 900) = com.johun.ddalkkak.screen.Ocr.Word(t, Box(l, y, r, y + 30))
+        // 사이가 넓으면 따로, 붙어 있으면 한 글
+        assertEquals(listOf("뉴스", "엔터", "일본 여행 카페"), O.chunks(listOf(w("뉴스", 0, 60), w("엔터", 130, 190), w("일본", 300, 350), w("여행", 360, 410), w("카페", 420, 470))).map { it.text })
+        val bar = UiElement(4, Box(0, 100, 1200, 200), "m.naver.com", "", "android.widget.EditText", true, true, false, false)
+        val e = O.add(listOf(bar), listOf(com.johun.ddalkkak.screen.Ocr.Word("m.naver.com", Box(500, 130, 700, 160)), com.johun.ddalkkak.screen.Ocr.Word("뉴스", Box(600, 900, 660, 930)), com.johun.ddalkkak.screen.Ocr.Word("·", Box(1, 900, 9, 930))), 2000)
+        assertEquals(listOf(4, 5), e.map { it.mark }); assertEquals("뉴스", e.last().label) // 주소창 글자·기호는 빼고 다음 번호부터
+        val s = com.johun.ddalkkak.agent.Lines.parse("spot 0.50 0.13 검색창") as com.johun.ddalkkak.agent.Lines.Cmd.Spot
+        assertEquals("검색창", s.name); assertEquals(0.13f, s.y, 0.001f); assertNull(com.johun.ddalkkak.agent.Lines.parse("spot 검색창"))
+        assertEquals("money", (com.johun.ddalkkak.agent.Lines.parse("spot 0.5 0.9 결제하기 !money") as com.johun.ddalkkak.agent.Lines.Cmd.Spot).confirm)
+    }
+
+    @Test fun shapesOnScreen() {
+        val w = 312; val h = 400; val px = IntArray(w * h) { 0xFFFFFF }
+        fun ring(l: Int, t: Int, r: Int, b: Int) { for (x in l..r) { px[t * w + x] = 0x118833; px[b * w + x] = 0x118833 }; for (y in t..b) { px[y * w + l] = 0x118833; px[y * w + r] = 0x118833 } }
+        ring(15, 60, 297, 95) // 검색창
+        for (y in 70..84) for (x in 220..234) px[y * w + x] = 0x3344CC // 그 안의 아이콘
+        for (y in 200..330) for (x in 10..150) px[y * w + x] = if ((x + y) % 2 == 0) 0x202020 else 0xE0E0E0 // 사진
+        val r = com.johun.ddalkkak.screen.Shapes.find(px, w, h)
+        assertEquals(listOf("빈 칸", "그림"), r.map { it.first }); assertTrue(r[1].second.contains(227, 77))
+    }
+
+    @Test fun appNotesAndUrl() {
+        val A = com.johun.ddalkkak.service.AppResolver
+        assertEquals(" (삼성, 기본 웹 브라우저·인터넷)", A.note("com.sec.android.app.sbrowser", "웹 브라우저·인터넷")); assertEquals("", A.note("com.kieron.browser", null))
+        assertEquals(com.johun.ddalkkak.agent.Plan.Start.App("브라우저"), com.johun.ddalkkak.agent.Plan.start("앱:브라우저 (삼성, 기본 웹 브라우저·인터넷)"))
+        val L = com.johun.ddalkkak.agent.Lines
+        assertEquals("m.naver.com", (L.parse("url m.naver.com") as com.johun.ddalkkak.agent.Lines.Cmd.Act).action.text); assertNull(L.parse("url javascript:alert(1)")); assertNull(L.parse("url 네이버"))
+    }
+
     @Test fun pickByWords() {
         val o = listOf("카카오톡에서 정승우 검색해줘", "카카오톡에서 정승호 검색해 줘")
         assertEquals(0, com.johun.ddalkkak.agent.Pick.byWords("아니 정승우", o)); assertEquals(1, com.johun.ddalkkak.agent.Pick.byWords("정승호", o))

@@ -189,6 +189,26 @@ class FstAccessibilityService : AccessibilityService() {
         return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
+    /** 키보드는 붙어 있는데 어느 칸인지 앱이 알려 주지 않음(웹페이지 안 입력칸) */
+    fun imeOnly() = inputMethod?.currentInputStarted == true && inputMethod?.currentInputConnection != null && focusedInput() == null
+
+    /** 그런 칸에 키보드처럼 글을 넣는다. 안 되면 이유 */
+    fun imeType(text: String, enter: Boolean, secret: Boolean): String? {
+        val im = inputMethod ?: return "입력하지 못했어요"
+        val c = im.currentInputConnection ?: return "입력하지 못했어요"
+        val kind = (im.currentInputEditorInfo?.inputType ?: 0) and android.text.InputType.TYPE_MASK_VARIATION
+        if (!secret && kind in setOf(android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD, android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD, android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)) return "비밀번호 칸이라 넣지 않았어요. 사용자가 직접 넣어야 해요"
+        overlay.markOwnAction(1500)
+        c.performContextMenuAction(android.R.id.selectAll)
+        c.commitText(text, 1, null)
+        if (enter) {
+            val act = (im.currentInputEditorInfo?.imeOptions ?: 0) and android.view.inputmethod.EditorInfo.IME_MASK_ACTION
+            if (act > android.view.inputmethod.EditorInfo.IME_ACTION_NONE) c.performEditorAction(act)
+            else for (d in listOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP)) c.sendKeyEvent(android.view.KeyEvent(d, android.view.KeyEvent.KEYCODE_ENTER))
+        }
+        return null
+    }
+
     /** 입력칸에서 엔터(검색·전송 키) */
     fun imeEnter(n: AccessibilityNodeInfo): Boolean {
         overlay.markOwnAction(1500)
@@ -267,6 +287,15 @@ class FstAccessibilityService : AccessibilityService() {
     fun resolveApp(name: String): Pair<String, String>? = AppResolver.resolve(this, name)
 
     /** 설정 바로가기(Plan.SETTINGS 키) — 설정 안을 헤매지 않고 그 화면부터 */
+    /** 웹 주소를 바로 연다: 지금 앱이 브라우저면 그 앱에서, 아니면 기본 브라우저에서. 같은 탭을 다시 쓰게 해 탭이 쌓이지 않게 한다 */
+    fun openUrl(url: String, pkg: String?): Boolean {
+        overlay.markOwnAction(2500)
+        val uri = android.net.Uri.parse(if (url.startsWith("http")) url else "https://$url")
+        fun go(p: String?) = runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(p).putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+        val browsers = packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com")), android.content.pm.PackageManager.MATCH_ALL).map { it.activityInfo.packageName }
+        return (pkg != null && pkg in browsers && go(pkg)) || go(packageManager.resolveActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com")), 0)?.activityInfo?.packageName) || go(null)
+    }
+
     fun openSetting(key: String): Boolean {
         overlay.markOwnAction(2500)
         val action = com.johun.ddalkkak.agent.Plan.SETTINGS[key]?.first ?: return false

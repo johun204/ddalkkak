@@ -87,6 +87,22 @@ object AppResolver {
             .distinctBy { it.pkg }.sortedBy { it.label }
     }
 
+    /**
+     * AI 에게 줄 앱 목록: 이름 + 폰이 아는 정보(만든 곳, 기본 앱인지). 이름만 주니 "삼성 인터넷"에 AABrowser 를 골랐다(12-24).
+     */
+    fun described(ctx: Context): List<String> {
+        val pm = ctx.packageManager
+        fun handler(uri: String, action: String = Intent.ACTION_VIEW) = runCatching { pm.resolveActivity(Intent(action, android.net.Uri.parse(uri)), 0)?.activityInfo?.packageName }.getOrNull()
+        val roles = mapOf(handler("https://example.com") to "웹 브라우저·인터넷", handler("tel:1", Intent.ACTION_DIAL) to "전화", runCatching { android.provider.Telephony.Sms.getDefaultSmsPackage(ctx) }.getOrNull() to "문자")
+        return installed(ctx).map { a -> a.label + note(a.pkg, roles[a.pkg]) }
+    }
+
+    /** " (삼성, 기본 웹 브라우저·인터넷)" 같은 덧붙임. 알 것이 없으면 빈 글 */
+    fun note(pkg: String, role: String?): String {
+        val maker = when { pkg.startsWith("com.sec.") || pkg.startsWith("com.samsung.") -> "삼성"; pkg.startsWith("com.google.") -> "구글"; else -> null }
+        return listOfNotNull(maker, role?.let { "기본 $it" }).takeIf { it.isNotEmpty() }?.joinToString(", ", " (", ")").orEmpty()
+    }
+
     fun norm(s: String) = s.lowercase().replace(" ", "").replace("앱", "")
 
     fun resolve(ctx: Context, name: String): Pair<String, String>? = pick(installed(ctx), name)?.let { it.pkg to it.label }

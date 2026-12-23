@@ -36,6 +36,13 @@ class ShellCommandReceiver : BroadcastReceiver() {
             // 시험용: 다음 번 모델 답을 이 글로 바꾼다({글자}는 그 버튼 번호로, ';'는 줄바꿈)
             i.hasExtra("lines") -> { ctl.fakeLines = i.getStringExtra("lines"); Log.i(TAG, "다음 답: ${ctl.fakeLines}") }
             i.getBooleanExtra("voice", false) -> ctl.startLive()
+            // AI 가 보는 그림(테두리·번호)을 앱 외부 파일 폴더에 drawn.png 로
+            i.getBooleanExtra("drawn", false) -> ctl.scope.launch {
+                val s = FstAccessibilityService.instance ?: return@launch
+                val x = ctl.see(s, s.readScreen(withShot = false)).let { if (it.shot == null) it.withShot(s.screenshot().first) else it }
+                x.shot?.let { b -> java.io.File(app.getExternalFilesDir(null), "drawn.png").outputStream().use { com.johun.ddalkkak.screen.SetOfMark.draw(b, x.elements, x.pip).compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) } }
+                x.describe().lines().forEach { l -> Log.i(TAG, "화면| $l") }; Log.i(TAG, "그림 끝")
+            }
             i.getBooleanExtra("models", false) -> ctl.scope.launch { app.prefs.server()?.let { p -> runCatching { com.johun.ddalkkak.engine.RemoteApiEngine.listModels(p) }.let { r -> Log.i("FST_EVAL", "모델 목록 ${r.getOrNull() ?: r.exceptionOrNull()?.javaClass?.simpleName}") } } }
             // 인식기 시험: stt=파일,파일 online=true(인터넷) service=패키지/클래스 → FST_EVAL 에 후보까지
             i.hasExtra("stt") -> ctl.scope.launch {

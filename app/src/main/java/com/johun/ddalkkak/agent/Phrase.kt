@@ -31,6 +31,7 @@ object Phrase {
             "recents" -> "최근 앱 보는 중"
             "notifications" -> "알림창 내리는 중"
             "open_app" -> "‘${a.app.orEmpty()}’ 여는 중"
+            "open_url" -> "‘${a.text.orEmpty().removePrefix("https://").take(20)}’ 여는 중"
             "open_setting" -> "‘${Plan.SETTINGS[a.app]?.second?.substringBefore('·') ?: "설정"}’ 설정 여는 중"
             "wait" -> a.amount?.let { "${it}초 기다리는 중" } ?: "잠깐 기다리는 중"
             "media" -> when (a.direction) { "pause" -> "재생을 멈추는 중"; "next" -> "다음 걸로 넘기는 중"; "prev" -> "이전 걸로 돌아가는 중"; else -> "재생하는 중" }
