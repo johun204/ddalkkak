@@ -35,12 +35,20 @@ class Executor(private val svc: FstAccessibilityService) {
             }
             "type" -> {
                 val text = password ?: a.text ?: return "입력할 글이 없어요"
-                // 대상이 입력칸이 아닌 '검색' 버튼 같은 것이면 먼저 눌러 입력칸을 연다(작은 모델이 버튼에 바로 입력하려다 맴돌던 것, 실기기)
-                if (node != null && !node.isEditable && el.clickable && svc.focusedInput() == null && s.elements.none { it.editable && !it.covered }) {
-                    svc.clickNode(node); delay(700)
+                // 사람이 하듯이: 칸을 눌러 커서를 놓고, 커서가 있는 곳에 키보드처럼 넣는다(사용자 12-24).
+                // 칸에 직접 넣기는 웹페이지 종류에 따라 안 되거나, 겹친 칸·주소창에 잘못 들어갔다
+                val here = node?.takeIf { it.isEditable }?.let { it.refresh() && it.isFocused } == true
+                if (el != null && !(here && svc.imeReady())) {
+                    exec(Action("tap", mark = el.mark), s, el)?.let { if (it == STALE) return it }
+                    delay(300)
                 }
-                // 웹페이지 안의 입력칸은 목록에 없다: 목록의 입력칸(주소창)을 고른 게 아니고 키보드가 다른 칸에 붙어 있으면 거기에
-                if (node?.isEditable != true && svc.imeOnly()) return svc.imeType(text, a.submit, secret = password != null)
+                for (i in 0 until 12) { if (svc.imeReady()) break; delay(100) }
+                if (svc.imeReady()) {
+                    val r = svc.imeType(text, a.submit, secret = password != null) ?: return null
+                    if (r != FstAccessibilityService.NOT_TYPED) return r
+                }
+                // 키보드가 붙지 않는 칸: 예전처럼 칸에 직접. 웹페이지에서 고른 자리면 주소창에 대신 쓰지 않는다
+                if (el != null && node == null) return "그 자리에 커서가 놓이지 않았어요. 입력칸을 다시 찾으세요"
                 var target = node?.takeIf { it.isEditable } ?: svc.focusedInput()
                     ?: s.elements.firstOrNull { it.editable && !it.covered }?.let { s.nodes[it.mark] }
                     ?: return "입력칸을 찾지 못했어요"

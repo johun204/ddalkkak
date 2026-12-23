@@ -25,6 +25,7 @@ class FstAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile var instance: FstAccessibilityService? = null
         val connected = MutableStateFlow(false)
+        const val NOT_TYPED = "입력하지 못했어요"
     }
 
     lateinit var overlay: Overlay
@@ -189,18 +190,24 @@ class FstAccessibilityService : AccessibilityService() {
         return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
-    /** 키보드는 붙어 있는데 어느 칸인지 앱이 알려 주지 않음(웹페이지 안 입력칸) */
-    fun imeOnly() = inputMethod?.currentInputStarted == true && inputMethod?.currentInputConnection != null && focusedInput() == null
+    /** 다른 앱의 입력칸에 커서가 있어 키보드처럼 글을 넣을 수 있음(딸깍 자신의 입력칸은 뺀다) */
+    fun imeReady() = inputMethod?.let { it.currentInputStarted && it.currentInputConnection != null && it.currentInputEditorInfo?.packageName != packageName } == true
 
-    /** 그런 칸에 키보드처럼 글을 넣는다. 안 되면 이유 */
-    fun imeType(text: String, enter: Boolean, secret: Boolean): String? {
-        val im = inputMethod ?: return "입력하지 못했어요"
-        val c = im.currentInputConnection ?: return "입력하지 못했어요"
+    /** 키보드는 붙어 있는데 어느 칸인지 앱이 알려 주지 않음(웹페이지 안 입력칸) */
+    fun imeOnly() = imeReady() && focusedInput() == null
+
+    /** 커서가 있는 칸에 키보드처럼 글을 넣는다(있던 글은 바꾼다). 안 들어갔으면 [NOT_TYPED], 넣지 않았으면 이유, 성공이면 null */
+    suspend fun imeType(text: String, enter: Boolean, secret: Boolean): String? {
+        val im = inputMethod ?: return NOT_TYPED
+        val c = im.currentInputConnection ?: return NOT_TYPED
         val kind = (im.currentInputEditorInfo?.inputType ?: 0) and android.text.InputType.TYPE_MASK_VARIATION
         if (!secret && kind in setOf(android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD, android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD, android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)) return "비밀번호 칸이라 넣지 않았어요. 사용자가 직접 넣어야 해요"
         overlay.markOwnAction(1500)
         c.performContextMenuAction(android.R.id.selectAll)
         c.commitText(text, 1, null)
+        delay(250) // 페이지가 글을 받아들일 시간(검색 제안 등)
+        // 커서 앞 글을 읽을 수 있으면 정말 들어갔는지 본다(비밀번호는 읽지 않는다)
+        if (!secret) c.getSurroundingText(text.length + 20, 0, 0)?.let { if (!it.text.contains(text.takeLast(20))) return NOT_TYPED }
         if (enter) {
             val act = (im.currentInputEditorInfo?.imeOptions ?: 0) and android.view.inputmethod.EditorInfo.IME_MASK_ACTION
             if (act > android.view.inputmethod.EditorInfo.IME_ACTION_NONE) c.performEditorAction(act)
