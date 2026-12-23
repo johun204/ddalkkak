@@ -427,7 +427,7 @@ class Controller(private val app: App) {
             val shot = screen.shot
             val req = EngineRequest(Lines.SYSTEM,
                 Lines.user(t.goal, t.plan.text(), t.history, t.amendments, Judge.whereText(appName, screen.title, listOfNotNull(screen.heading)),
-                    AppTips.of(app, screen.pkg), Judge.goalHint(t.goal, appName, screen.elements), screen.describe()),
+                    AppTips.of(app, screen.pkg), (if (s.imeOnly()) "키보드가 열려 있고 커서가 페이지 안 입력칸에 있다. 또 누르지 말고 바로 type - 글 enter. " else "") + Judge.goalHint(t.goal, appName, screen.elements), screen.describe()),
                 shot?.takeIf { engine.vision }?.let { SetOfMark.draw(it, screen.elements, screen.pip) })
             val done = mutableListOf<Action>()
             var result: String? = null
@@ -487,7 +487,8 @@ class Controller(private val app: App) {
                         is Lines.Cmd.Replan -> wantReplan = c.why
                         is Lines.Cmd.Say -> said = (said + " " + c.text).trim()
                         is Lines.Cmd.Ask -> question = c.question
-                        is Lines.Cmd.NoName -> noName = c.name
+                        // 사람을 찾는 일이 아니면(메뉴 '웹툰'을 이름처럼 되묻던 것) 이름을 묻지 않는다
+                        is Lines.Cmd.NoName -> if (t.plan.name.isEmpty()) err = "사람 이름을 찾는 일이 아니에요. scroll 이나 다른 메뉴로 찾거나, 없으면 replan" else noName = t.plan.name
                         is Lines.Cmd.Find -> {
                             // 모델이 확실하지 않은 대상: 후보에 번호를 붙여 보여 주고 사용자가 고른 것을 누른다
                             Log.i("FST_LIVE", "고르기 카드: " + c.marks.joinToString { "[$it] ${screen.element(it)?.label?.take(20)}" })
@@ -558,7 +559,8 @@ class Controller(private val app: App) {
             val after0 = see(s, s.readScreen(withShot = false))
             val changed = !after0.sameAs(screen)
             // 바뀌는 중이면 다 바뀔 때까지 보고 나서 끝 확인('빠름'에서 검색 결과가 뜨기 전에 확인해 검색을 되풀이하던 것, 12-22)
-            val after = if (changed) see(s, stableScreen(s, after0)) else after0
+            val url = done.lastOrNull()?.type == "open_url" // 새 페이지는 뜨는 데 오래 걸린다
+            val after = if (changed || url) see(s, stableScreen(s, after0, if (url) 8000 else 3000)) else after0
             cached = after
             val media = done.lastOrNull()?.type == "media" // 재생 신호는 화면이 안 바뀔 수 있어 소리로 확인
             val edge = !changed && done.lastOrNull()?.let { it.type == "scroll" && it.amount == "end" } == true // 이미 끝이라 그대로
@@ -911,7 +913,8 @@ class Controller(private val app: App) {
         while (System.currentTimeMillis() - t0 < maxMs) {
             delay(400)
             val next = see(s, s.readScreen(withShot = false))
-            if (next.sameAs(cur)) return next
+            // 웹페이지가 아직 하얗게 비어 있으면(막대만 보임) 뜰 때까지
+            if (next.sameAs(cur) && !Elements.blind(next.elements, next.texts, next.h)) return next
             cur = next
         }
         return cur
