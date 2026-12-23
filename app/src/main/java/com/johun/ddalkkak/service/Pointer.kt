@@ -113,8 +113,7 @@ class PointerView(ctx: Context, private val density: Float) : FrameLayout(ctx) {
  * 마이크 파형(녹음기처럼): 인식기의 소리 크기 값은 띄엄띄엄 오므로 그 사이를 매 화면 프레임마다 이어 그린다.
  * 커질 땐 빠르게, 작아질 땐 천천히. 막대는 오른쪽이 지금이고 왼쪽으로 흘러간다.
  */
-class WaveView(ctx: Context, private val density: Float) : View(ctx) {
-    private val n = 56
+class WaveView(ctx: Context, private val density: Float, private val n: Int = 56) : View(ctx) {
     private val hist = FloatArray(n)
     private var head = 0
     private var target = 0f
@@ -137,7 +136,7 @@ class WaveView(ctx: Context, private val density: Float) : View(ctx) {
         // 다가가기: 커질 땐 빠르게, 작아질 땐 천천히 / 다음 값이 올 때까지 목표도 서서히 줄인다
         level += (target - level) * (if (target > level) 0.55f else 0.18f)
         target *= 0.90f
-        if (now - lastShift >= 22) { // 약 45칸/초로 흘러간다
+        if (now - lastShift >= if (n < 20) 60 else 22) { // 약 45칸/초(막대가 적은 작은 파형은 16칸)로 흘러간다
             lastShift = now
             hist[head] = (level * (0.7f + Random.nextFloat() * 0.6f)).coerceIn(0f, 1f)
             head = (head + 1) % n

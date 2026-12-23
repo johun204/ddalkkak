@@ -136,7 +136,10 @@ class Voice(private val ctx: Context) {
                     while (quiet > 0) {
                         if (at >= cur.size) { cur = q.poll()?.also { quiet = 9 } ?: ByteArray(3200).also { quiet-- }; at = 0 }
                         val n = minOf(3200, cur.size - at)
-                        out.write(cur, at, n); at += n
+                        out.write(cur, at, n)
+                        // 파일 입력은 소리 크기를 알려 주지 않으므로 파형도 볼 수 있게 직접 계산해 넘긴다
+                        onRms((at until at + n - 1 step 2).maxOf { kotlin.math.abs((cur[it + 1].toInt() shl 8) or (cur[it].toInt() and 255)) } / 32768f * 12f - 2f)
+                        at += n
                         Thread.sleep(100)
                     }
                 }

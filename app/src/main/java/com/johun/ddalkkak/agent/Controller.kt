@@ -232,7 +232,7 @@ class Controller(private val app: App) {
         pending?.let { p -> answer(p, t); return }
         val cmd = QuickCommand.parse(t)
         turn?.let { running ->
-            if (cmd == QuickCommand.Cmd.Stop) stopNow() else if (cmd == null) { running.mailbox += t; svc?.overlay?.banner(Phrase.MORE) }
+            if (cmd == QuickCommand.Cmd.Stop) stopNow() else if (cmd == null) { running.mailbox += t; svc?.overlay?.hold(Phrase.more(t)) }
             return
         }
         when (cmd) {
@@ -331,7 +331,7 @@ class Controller(private val app: App) {
             // 행동 설계(계획) → 계획의 시작 위치로 이동. 처음과, 중간에 어긋나 다시 세울 때. 화면 요소 목록 없이 말만 보고 설계한다
             if (t.needPlan) {
                 t.needPlan = false
-                progress(t, if (t.userSaid) listOf(Phrase.MORE) + Phrase.PLAN else if (t.replans == 0) Phrase.PLAN else Phrase.AGAIN)
+                progress(t, if (t.userSaid || t.replans == 0) Phrase.PLAN else Phrase.AGAIN)
                 t.plan = Judge.ambiguous(lastAlts, lastScores)?.takeIf { t.replans == 0 }
                     ?.let { Plan(t.goal, Plan.Start.Here, emptyList(), "", choices = it) } ?: makePlan(t, screen, appName)
                 // 새 말로 다시 세운 계획의 목표(이전 일 + 새 말)가 이제 이 작업의 목표

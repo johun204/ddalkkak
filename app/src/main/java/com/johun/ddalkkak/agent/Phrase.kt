@@ -12,7 +12,8 @@ object Phrase {
     val NEXT = listOf("어디를 누를지 찾는 중", "화면을 꼼꼼히 보는 중")
     val CHECK = listOf("화면이 제대로 떴는지 보는 중", "빠진 게 없는지 보는 중")
     val AGAIN = listOf("이 길이 아니어서 다른 길로 가요", "다른 방법을 찾고 있어요")
-    const val MORE = "방금 하신 말도 반영할게요"
+    /** 작업 중에 새로 들은 말(사용자 12-23 시안 B) */
+    fun more(said: String) = "‘${if (said.length > 20) said.take(20) + "…" else said}’ 이어서 할게요"
     const val DONE = "다 했어요"
 
     /** 지금 하는 동작 그대로: ‘검색’ 누르는 중, ‘고양이’ 쓰는 중 */

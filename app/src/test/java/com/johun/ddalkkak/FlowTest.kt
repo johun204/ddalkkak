@@ -345,6 +345,7 @@ class FlowTest {
 
     @Test fun cardPhrases() {
         val P = com.johun.ddalkkak.agent.Phrase
+        assertEquals("‘배터리 설정도 보여 줘’ 이어서 할게요", P.more("배터리 설정도 보여 줘")); assertEquals("‘${"가".repeat(20)}…’ 이어서 할게요", P.more("가".repeat(30)))
         assertEquals("민지에게 이렇게 보낼까요?", P.sendAsk("민지")); assertEquals("이대로 보낼까요?", P.sendAsk(null))
         assertEquals("‘로그인’을 누르면 계정이 연결돼요. 누를까요?", P.riskAsk("로그인"))
         assertEquals("‘결제하기’를 누르면 돈이 나갈 수 있어요. 누를까요?", P.riskAsk("결제하기"))

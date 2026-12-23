@@ -68,6 +68,8 @@ class Overlay(private val ctx: Context) {
     private var banner: LinearLayout? = null
     private var bannerText: TextView? = null
     private var wave: WaveView? = null
+    /** 조작 중 접힌 창 오른쪽의 작은 파형: 지금도 듣고 있다는 표시(사용자 12-23) */
+    private var mini: WaveView? = null
     private var field: EditText? = null
     private var shape: ClickShape? = null
     private var goalText: TextView? = null
@@ -169,7 +171,8 @@ class Overlay(private val ctx: Context) {
             addView(sh)
             addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f); addView(gt); addView(tv) })
             stopBtn = iconButton(com.johun.ddalkkak.R.drawable.ic_ov_stop, Color.parseColor("#26FFFFFF"), 38) { onStopTap() }
-            addView(stopBtn)
+            mini = WaveView(ctx, density, n = 11).apply { layoutParams = LinearLayout.LayoutParams(dp(40), dp(26)).apply { marginStart = dp(10) }; visibility = View.GONE }
+            addView(mini); addView(stopBtn)
         }
         val w = WaveView(ctx, density).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(34)).apply { topMargin = dp(10) }; visibility = View.GONE }
         val et = pillField("말하거나 여기에 입력").apply {
@@ -206,7 +209,9 @@ class Overlay(private val ctx: Context) {
     private fun layoutPanel() {
         fun View.show(on: Boolean) { if (on != (visibility == View.VISIBLE)) { visibility = if (on) View.VISIBLE else View.GONE; if (on) rise() } }
         foot?.show(expanded || typing || answerTo != null)
-        wave?.show(hearing && !typing && card == null && (goal == null || expanded))
+        val big = card == null && (goal == null || expanded)
+        wave?.show(hearing && !typing && big)
+        mini?.show(hearing && !typing && !big)
         if (answerTo == null) field?.hint = if (goal == null) "말하거나 여기에 입력" else "더 시킬 일이 있나요?"
         goalText?.let { it.text = goal; it.visibility = if (goal == null || card != null) View.GONE else View.VISIBLE }
     }
@@ -294,7 +299,10 @@ class Overlay(private val ctx: Context) {
     }
 
     /** 진행 문구. 여러 개면 오래 걸릴 때 2.6초마다 차례로(마지막에서 멈춤) */
-    fun banner(text: String, vararg more: String) = ui { shape?.done = false; phrases = listOf(text, *more); phraseAt = 0; main.removeCallbacks(nextPhrase); nextPhrase.run() }
+    fun banner(text: String, vararg more: String) = ui { shape?.done = false; phrases = listOf(text, *more); phraseAt = 0; main.removeCallbacks(nextPhrase); val wait = holdUntil - SystemClock.uptimeMillis(); if (wait > 0) main.postDelayed(nextPhrase, wait) else nextPhrase.run() }
+    /** 2초는 그대로 보이는 문구(작업 중 들은 새 말): 그사이 온 진행 문구는 그 뒤에 */
+    fun hold(text: String) = ui { main.removeCallbacks(nextPhrase); phrases = emptyList(); setSay(text); holdUntil = SystemClock.uptimeMillis() + 2000 }
+    private var holdUntil = 0L
     fun banner(texts: List<String>) = banner(texts.first(), *texts.drop(1).toTypedArray())
     private var phrases = emptyList<String>()
     private var phraseAt = 0
@@ -331,8 +339,8 @@ class Overlay(private val ctx: Context) {
     }
 
     /** 마이크 소리 크기(인식기 onRmsChanged) → 파형 */
-    fun wave(rms: Float) = ui { wave?.push(rms) }
-    fun waveClear() = ui { wave?.clear() }
+    fun wave(rms: Float) = ui { wave?.push(rms); mini?.push(rms) }
+    fun waveClear() = ui { wave?.clear(); mini?.clear() }
 
     /** 마우스를 (x,y)로 가속·감속하며 옮기고 도착을 기다린다. 표시 중이 아니면 바로 돌아온다 */
     suspend fun moveCursor(x: Int, y: Int) = kotlinx.coroutines.suspendCancellableCoroutine<Unit> { cont ->
@@ -360,7 +368,7 @@ class Overlay(private val ctx: Context) {
         stopTyping()
         listOf(border, marks, banner).forEach { v -> v?.let { runCatching { wm.removeView(it) } } }
         main.removeCallbacks(nextPhrase)
-        border = null; marks = null; banner = null; bannerText = null; wave = null; field = null; shape = null; goalText = null; foot = null; goal = null; expanded = false; card = null; heard = null; stopBtn = null; cardOnly = false
+        border = null; marks = null; banner = null; bannerText = null; wave = null; mini = null; field = null; shape = null; goalText = null; foot = null; goal = null; expanded = false; card = null; heard = null; stopBtn = null; cardOnly = false
         onCursor { pointer?.let { runCatching { wm.removeView(it) } }; pointer = null }
         stopWatcher()
     }
