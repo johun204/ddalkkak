@@ -146,6 +146,7 @@ class Controller(private val app: App) {
                 val h = listenOnce(left.coerceAtMost(7000))
                 if (!live) break
                 val t = h?.text?.trim().orEmpty()
+                Log.i("FST_LIVE", "듣기: ${if (t.isEmpty()) "못 들음(${h?.error})" else "'$t'"}${if (pending != null) " · 질문 중" else if (turn != null) " · 작업 중" else ""}")
                 if (t.isNotEmpty()) { lastAlts = h!!.alts; lastScores = h.scores; handle(t, h.sttMs) }
                 if (pending == null && turn == null && t.isNotEmpty()) idleUntil = System.currentTimeMillis() + afterDoneMs
             }

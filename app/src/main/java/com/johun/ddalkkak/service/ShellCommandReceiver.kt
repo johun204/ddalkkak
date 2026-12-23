@@ -36,6 +36,14 @@ class ShellCommandReceiver : BroadcastReceiver() {
             // 시험용: 다음 번 모델 답을 이 글로 바꾼다({글자}는 그 버튼 번호로, ';'는 줄바꿈)
             i.hasExtra("lines") -> { ctl.fakeLines = i.getStringExtra("lines"); Log.i(TAG, "다음 답: ${ctl.fakeLines}") }
             i.getBooleanExtra("voice", false) -> ctl.startLive()
+            // 소리 없이 음성 시험: 이제부터 마이크 대신 앱 외부 파일 폴더의 wav(16kHz 모노 16비트)를 인식기에 넣는다. say=on 무음만, say=off 다시 마이크
+            i.hasExtra("say") -> when (val f = i.getStringExtra("say")!!) {
+                "off" -> ctl.voice.testAudio = null
+                else -> {
+                    val q = ctl.voice.testAudio ?: java.util.concurrent.LinkedBlockingQueue<ByteArray>().also { ctl.voice.testAudio = it }
+                    if (f != "on") runCatching { java.io.File(app.getExternalFilesDir(null), f).readBytes().let { q.add(it.copyOfRange(44, it.size)) } }.onFailure { Log.w(TAG, "say 실패 $it") }
+                }
+            }
             // 음성 인식 시험: 앱 외부 파일 폴더의 소리 파일을 스피커로 튼다(듣는 중에 틀면 사람이 말한 것처럼)
             i.hasExtra("play") -> runCatching {
                 android.media.MediaPlayer().apply {

@@ -52,6 +52,8 @@ class Voice(private val ctx: Context) {
 
     suspend fun speak(text: String) {
         if (text.isBlank() || !ttsReady.await()) return
+        // 음량 0 이면 읽지 않는다: 들리지도 않는데 읽는 동안 듣기만 멈췄다(12-23)
+        if (ctx.getSystemService(android.media.AudioManager::class.java).getStreamVolume(android.media.AudioManager.STREAM_MUSIC) == 0) return
         speaking = true
         cancelListening() // 이미 듣고 있었으면 끊는다: 읽어 주는 소리를 사용자의 답으로 듣지 않게(12-23)
         try {
@@ -121,10 +123,33 @@ class Voice(private val ctx: Context) {
         } catch (e: Exception) { Log.w(TAG, "온디바이스 확인 실패 $e"); false }
     }
 
+    /** 시험용(adb --es say): 마이크 대신 이 소리를 인식기에 넣는다(소리도 안 나고 주변 말도 안 듣는다). null 이면 평소대로 마이크 */
+    @Volatile var testAudio: java.util.concurrent.LinkedBlockingQueue<ByteArray>? = null
+
+    /** 16kHz 모노 16비트를 실제 속도로 흘려보낸다. 넣을 소리가 없으면 무음. 말이 끝나고 0.8초(말이 없으면 5초) 뒤 닫는다 — 파일 입력은 닫혀야 결과가 나온다 */
+    private fun testPipe(q: java.util.concurrent.LinkedBlockingQueue<ByteArray>): android.os.ParcelFileDescriptor {
+        val (read, write) = android.os.ParcelFileDescriptor.createPipe()
+        kotlin.concurrent.thread(isDaemon = true) {
+            runCatching {
+                android.os.ParcelFileDescriptor.AutoCloseOutputStream(write).use { out ->
+                    var cur = ByteArray(0); var at = 0; var quiet = 50
+                    while (quiet > 0) {
+                        if (at >= cur.size) { cur = q.poll()?.also { quiet = 9 } ?: ByteArray(3200).also { quiet-- }; at = 0 }
+                        val n = minOf(3200, cur.size - at)
+                        out.write(cur, at, n); at += n
+                        Thread.sleep(100)
+                    }
+                }
+            }
+        }
+        return read
+    }
+
     private suspend fun listenWith(r: SpeechRecognizer, silenceMs: Long, bias: List<String>, onReady: () -> Unit, onPartial: (String) -> Unit): Heard =
         coroutineScope {
             var began = false
             var endAt = 0L
+            var part: String? = null // 마지막 결과가 비어 오면 직전까지 들은 글자를 쓴다(들은 글자가 보였다가 버려지던 것, 12-23)
             val done = CompletableDeferred<Heard>()
             listening = done
             r.setRecognitionListener(object : RecognitionListener {
@@ -133,19 +158,24 @@ class Voice(private val ctx: Context) {
                 override fun onRmsChanged(v: Float) { onRms(v) }
                 override fun onBufferReceived(b: ByteArray?) {}
                 override fun onEndOfSpeech() { endAt = System.currentTimeMillis() }
-                override fun onError(e: Int) { done.complete(Heard(null, 0, e)) }
+                override fun onError(e: Int) { done.complete(Heard(part.takeIf { e == SpeechRecognizer.ERROR_NO_MATCH }, 0, e)) }
                 override fun onResults(b: Bundle?) {
                     val texts = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().map { it.trim() }
                     val scores = b?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
                     // 인식기가 확신 점수를 주면 후보 뒤에 붙인다("릴스 눌러 (0.58)") — 계획 모델이 애매한지 판단하게
                     val n = texts.size.coerceAtMost(5)
-                    done.complete(Heard(texts.firstOrNull { it.isNotEmpty() }, if (endAt > 0) System.currentTimeMillis() - endAt else 0,
+                    done.complete(Heard(texts.firstOrNull { it.isNotEmpty() } ?: part, if (endAt > 0) System.currentTimeMillis() - endAt else 0,
                         alts = texts.take(n), scores = scores?.take(n)?.takeIf { it.all { f -> f >= 0f } }.orEmpty()))
                 }
-                override fun onPartialResults(b: Bundle?) { b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(onPartial) }
+                override fun onPartialResults(b: Bundle?) { b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }?.let { part = it; onPartial(it) } }
                 override fun onEvent(t: Int, b: Bundle?) {}
             })
+            val pipe = testAudio?.let(::testPipe)
             r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                pipe?.let {
+                    putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, it); putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                    putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT); putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000)
+                }
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, LANG)
                 // 지금 화면 글자·앱 이름 쪽으로 알아듣게(온디바이스 인식이 따름)
@@ -158,7 +188,7 @@ class Voice(private val ctx: Context) {
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
             })
             val timer = launch { delay(silenceMs); if (!began) { r.cancel(); done.complete(Heard(null, 0, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) } }
-            try { done.await() } finally { timer.cancel(); if (!done.isCompleted) r.cancel() }
+            try { done.await() } finally { timer.cancel(); if (!done.isCompleted) r.cancel(); pipe?.close() }
         }
 
     /** 지금 듣는 중이면 끊는다. recognizer.cancel() 은 콜백을 안 불러 듣기가 끝나지 않으므로 직접 '못 들음'으로 끝낸다 */
