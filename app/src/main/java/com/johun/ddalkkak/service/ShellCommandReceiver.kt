@@ -44,6 +44,22 @@ class ShellCommandReceiver : BroadcastReceiver() {
                 x.describe().lines().forEach { l -> Log.i(TAG, "화면| $l") }; Log.i(TAG, "그림 끝")
             }
             i.getBooleanExtra("models", false) -> ctl.scope.launch { app.prefs.server()?.let { p -> runCatching { com.johun.ddalkkak.engine.RemoteApiEngine.listModels(p) }.let { r -> Log.i("FST_EVAL", "모델 목록 ${r.getOrNull() ?: r.exceptionOrNull()?.javaClass?.simpleName}") } } }
+            // 읽는 중 끊고 대답하기 시험(소리·화면 없음): over=파일,파일 saying='읽는 글' → 읽는 척하는 동안 그 소리를 듣게 한다
+            i.hasExtra("over") -> ctl.scope.launch {
+                Log.i("FST_EVAL", "메아리 지우기: ${android.media.audiofx.AcousticEchoCanceler.isAvailable()}")
+                for (f in i.getStringExtra("over")!!.split(',')) {
+                    ctl.voice.testAudio = java.util.concurrent.LinkedBlockingQueue(listOf(java.io.File(app.getExternalFilesDir(null), f).readBytes().let { it.copyOfRange(44, it.size) }))
+                    val t0 = System.currentTimeMillis(); var stopped = 0L
+                    val read = launch { ctl.voice.speak(i.getStringExtra("saying")!!); stopped = System.currentTimeMillis() - t0 }
+                    kotlinx.coroutines.delay(100)
+                    val h = ctl.voice.listen(7000)
+                    val at = System.currentTimeMillis() - t0
+                    ctl.voice.stopSpeaking(); read.join()
+                    Log.i("FST_EVAL", "끊기 $f → '${h.text.orEmpty()}' 오류 ${h.error} · 읽기 멈춤 ${stopped}ms · 답 ${at}ms")
+                    ctl.voice.testAudio = null; kotlinx.coroutines.delay(800)
+                }
+                Log.i("FST_EVAL", "인식 끝")
+            }
             // 인식기 시험: stt=파일,파일 online=true(인터넷) service=패키지/클래스 → FST_EVAL 에 후보까지
             i.hasExtra("stt") -> ctl.scope.launch {
                 for (f in i.getStringExtra("stt")!!.split(',')) {

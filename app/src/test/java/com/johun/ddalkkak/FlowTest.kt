@@ -183,6 +183,18 @@ class FlowTest {
         assertEquals("m.naver.com", (L.parse("url m.naver.com") as com.johun.ddalkkak.agent.Lines.Cmd.Act).action.text); assertNull(L.parse("url javascript:alert(1)")); assertNull(L.parse("url 네이버"))
     }
 
+    @Test fun echoWhileReading() {
+        val E = com.johun.ddalkkak.voice.Echo
+        val q = "비슷한 게 2개 있어요. 어느 걸 누를까요? 하나, 알람. 둘, 스톱워치."
+        // 읽기 소리만: 그대로·덜 들림·조금 틀림
+        for (x in listOf("비슷한게 두 개", "비슷한게 두 개 있어요 어느 걸", "비슷한 게 2개 있어요", "어느 걸 누를까요 하나 알람", "비슷한 게 2개 있어", "비슷한 개 2개 있어요 어느 걸 누를까요", "알람", "둘")) assertEquals(x, "", E.mine(x, q))
+        // 사용자 말, 읽기 소리에 이어진 사용자 말
+        assertEquals("1번", E.mine("1번", q)); assertEquals("두 번째", E.mine("어느 걸 누를까요 두 번째", q)); assertEquals("알람 눌러 줘", E.mine("알람 눌러 줘", q)); assertEquals("스톱워치 눌러", E.mine("스톱워치 눌러", q)); assertEquals("멈춰", E.mine("비슷한 게 2개 있어요 멈춰", q))
+        assertEquals("", E.mine("로그인을 누르면 계정이 연결되어 누를까요", "로그인을 누르면 계정이 연결돼요. 누를까요?")); assertEquals("누르지 마", E.mine("로그인을 누르면 계정이 누르지 마", "로그인을 누르면 계정이 연결돼요. 누를까요?"))
+        val s = "민지에게 이렇게 보낼까요? 응 이따 봐"
+        assertEquals("", E.mine("민지에게 이렇게 보낼까요", s)); assertEquals("", E.mine("응", s)); assertEquals("보내지 마", E.mine("보내지 마", s)); assertEquals("보내 줘", E.mine("보내 줘", s))
+    }
+
     @Test fun pickByWords() {
         val o = listOf("카카오톡에서 박민우 검색해줘", "카카오톡에서 박민호 검색해 줘")
         assertEquals(0, com.johun.ddalkkak.agent.Pick.byWords("아니 박민우", o)); assertEquals(1, com.johun.ddalkkak.agent.Pick.byWords("박민호", o))

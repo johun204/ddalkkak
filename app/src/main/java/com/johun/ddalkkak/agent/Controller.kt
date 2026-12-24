@@ -150,8 +150,10 @@ class Controller(private val app: App) {
         liveJob = scope.launch {
             var first = true // 버튼을 누르고 처음 한 말은 가리지 않는다(누른 사람이 한 말, 바로 시작)
             while (live) {
-                if (voice.speaking || typing) { delay(150); continue }
-                val busy = pending != null || turn != null
+                val over = voice.speaking // 읽어 주는 중: 듣다가 말하면 읽기를 멈춘다(사용자 12-25)
+                if (typing || over && !(voice.canInterrupt && (pending != null || turn != null || afterDoneMs > 0))) { delay(150); continue }
+                if (over) idleUntil = maxOf(idleUntil, System.currentTimeMillis() + afterDoneMs) // 읽는 시간이 '더 듣는 시간'을 깎지 않게
+                val busy = over || pending != null || turn != null
                 val left = if (busy) 7000 else idleUntil - System.currentTimeMillis()
                 if (left < 500) break
                 val h = listenOnce(left.coerceAtMost(7000))
@@ -815,7 +817,8 @@ class Controller(private val app: App) {
         pending = d
         prompt.value = PromptUi(title, body, buttons, input, password, focus, numbered)
         svc?.overlay?.prompt(title, small, body, buttons, numbered, password, input, image, keyboard = password || !live || typing) { i, v -> d.complete(Answer(i, v)) }
-        val reading = if (!live || password) null else scope.launch { voice.speak(title + (if (numbered > 0) buttons.take(numbered).mapIndexed { i, b -> " ${i + 1}번 $b." }.joinToString("") else if (body.isNotBlank()) " ${body.take(120)}" else "")) }
+        // '결과 읽어 주기'를 끄면 질문도 읽지 않는다(사용자 12-25). 번호는 "하나, 둘"로 읽어 사용자가 말한 "1번"과 섞이지 않게 한다
+        val reading = if (!live || password || !app.prefs.speakResults) null else scope.launch { voice.speak(title + (if (numbered > 0) buttons.take(numbered).mapIndexed { i, b -> " ${listOf("하나", "둘", "셋", "넷").getOrElse(i) { "" }}, $b." }.joinToString("") else if (body.isNotBlank()) " ${body.take(120)}" else "")) }
         return try {
             if (timeoutMs > 0) withTimeoutOrNull(timeoutMs) { d.await() } ?: Answer(defaultIndex, null) else d.await()
         } finally {

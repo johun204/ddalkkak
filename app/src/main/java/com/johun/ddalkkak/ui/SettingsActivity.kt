@@ -123,7 +123,7 @@ private fun Home(app: App, open: (Page) -> Unit) {
 
         Group("말하기와 듣기") {
             var speak by remember { mutableStateOf(app.prefs.speakResults) }
-            Item(R.drawable.ic_s_talk, "결과 읽어 주기", if (speak) null else "글로만 보여 줘요. 확인 질문은 늘 읽어요") { Switch(speak, { speak = it; app.prefs.speakResults = it }) }
+            Item(R.drawable.ic_s_talk, "결과와 질문 읽어 주기", if (speak) "읽는 중에 말하면 멈추고 들어요" else "글로만 보여 줘요") { Switch(speak, { speak = it; app.prefs.speakResults = it }) }
             Line()
             var net by remember { mutableStateOf(app.prefs.sttOnline) }
             Item(R.drawable.ic_s_mic, "알아듣기", if (net) "시끄러운 곳에서 더 잘 들어요. 목소리가 구글로 가요" else "인터넷 없이 폰 안에서만 들어요")
