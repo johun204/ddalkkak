@@ -49,17 +49,25 @@ object Shapes {
             }
         }
         // 사진 같은 큰 덩어리 안에 든 것은 뺀다(테두리만 있는 칸 안의 아이콘은 남긴다)
-        val photos = boxes.filter { (x, c) -> x.w > w / 6 && x.h > w / 6 && x.h < h * 6 / 10 && c * 10 > x.area && !plain(px, w, x) }.map { it.first }
+        val photos = boxes.filter { (x, c) -> x.w > w / 6 && x.h > w / 6 && x.h < h * 6 / 10 && (c * 10 > x.area && main(px, w, x).second * 2 <= x.area || card(px, w, h, x)) }.map { it.first }
         val menus = menus(boxes.map { it.first }, w)
         return (out.filter { (_, x) -> photos.none { it.covers(x) } && menus.none { it.covers(x) } } + fields(on, w, h).filter { f -> photos.none { it.intersects(f) && it.area > f.area } }.map { "빈 칸" to it } + menus.map { "메뉴(줄 세 개)" to it } +
             photos.filter { p -> photos.none { it !== p && it.covers(p) } }.map { "사진" to it }).sortedBy { it.second.t }
     }
 
-    /** 한 가지 색이 절반 넘게 깔림 = 사진이 아니라 글이 모인 곳 */
-    private fun plain(px: IntArray, w: Int, b: Box): Boolean {
+    /** 가장 많이 깔린 색과 그 칸 수 */
+    private fun main(px: IntArray, w: Int, b: Box): Pair<Int, Int> {
         val n = HashMap<Int, Int>()
         for (y in b.t until b.b) for (x in b.l until b.r) (px[y * w + x] and 0xF0F0F0).let { n[it] = (n[it] ?: 0) + 1 }
-        return n.values.max() * 2 > b.area
+        return n.maxBy { it.value }.toPair()
+    }
+
+    /** 광고·상품 카드: 화면 반쪽쯤 되는, 바탕색이 둘레와 다르고 속이 여러 색인 것. 글자뿐인 메뉴 창은 속이 거의 한 색이라 묶이지 않는다 */
+    private fun card(px: IntArray, w: Int, h: Int, b: Box): Boolean {
+        if (b.w > w * 6 / 10 || b.h > h * 45 / 100) return false
+        val (inside, n) = main(px, w, b)
+        val around = main(px, w, Box((b.l - 4).coerceAtLeast(0), b.t, b.l, b.b).takeIf { it.w > 0 } ?: Box(b.r, b.t, (b.r + 4).coerceAtMost(w), b.b).takeIf { it.w > 0 } ?: return false).first
+        return n * 10 <= b.area * 8 && inside != around
     }
 
     /** 넓은 칸(검색창): 위아래로 긴 가로 테두리가 있고 속이 거의 빈 곳. 테두리에 다른 그림이 붙어 있어도 찾는다(네이버 첫 화면, 12-24) */

@@ -28,6 +28,8 @@ data class Plan(
         data object Home : Start
         data class App(val name: String) : Start
         data class Setting(val key: String) : Start
+        /** 웹사이트로 바로(app = 말한 브라우저, 없으면 기본 브라우저) */
+        data class Url(val url: String, val app: String?) : Start
     }
 
     /** 사람에게 보여 줄 한 줄 */
@@ -67,8 +69,9 @@ data class Plan(
 너는 폰 화면을 대신 조작하는 조수의 '계획' 담당이다. 사용자의 말을 이해하고, 화면을 누르기 전에 할 일을 설계한다.
 아래 틀 그대로, 설명 없이 짧게 쓴다(각 줄 한 줄):
 목표 말한 일을 한 문장으로
-시작 어디서 시작할지: 설정:키 | 앱:앱이름 | 지금 | 홈  (앱을 여는 일이면 앱:이름 — 홈에서 아이콘을 찾지 않는다. 폰 설정이면 아래 키 중 그것이 들어 있는 화면으로 설정:키 — 앱:설정 은 맞는 키가 없을 때만)
+시작 어디서 시작할지: 설정:키 | 앱:앱이름 | 주소:웹주소 | 지금 | 홈  (앱을 여는 일이면 앱:이름 — 홈에서 아이콘을 찾지 않는다. 폰 설정이면 아래 키 중 그것이 들어 있는 화면으로 설정:키 — 앱:설정 은 맞는 키가 없을 때만)
 설정 키: ${SETTINGS.entries.joinToString(", ") { "${it.key}=${it.value.second}" }}
+(주소: 는 브라우저·인터넷·사이트를 말했을 때만 — 앱을 말했으면 앱:으로. 브라우저를 열고 주소를 치는 단계 대신 그 사이트부터 시작한다. 예: 주소:m.naver.com . 말한 브라우저가 있으면 뒤에 앱이름: 주소:m.naver.com 앱:브라우저 . 검색이고 그 사이트의 검색 결과 주소를 확실히 알면 그것으로: 주소:m.search.naver.com/search.naver?query=제주도+맛집 )
 (설치된 앱 이름 뒤 괄호는 만든 곳과 기본 앱 여부다. 말한 앱을 그것으로 가려 고르고, 앱:에는 이름만 쓴다)
 단계 할 일을 순서대로, ' > ' 로 구분(1~5개)
 끝 다 됐을 때 화면이 어떤 상태인지(밀기·누르기 같은 동작 자체가 일이면 "○○을 N번 함")
@@ -143,11 +146,17 @@ data class Plan(
         val HOME = setOf("홈", "홈 화면", "홈화면", "바탕화면", "One UI 홈")
         private val KEYS = setOf("목표", "시작", "단계", "끝", "위험", "마침", "답", "되묻기", "이름")
 
+        fun isUrl(s: String) = Regex("^(https?://)?[\\w-]+(\\.[\\w-]+)+([/?#:]\\S*)?$").matches(s)
+
         fun start(s: String): Start {
             val t = s.trim()
             return when {
                 t.startsWith("설정:") || t.startsWith("설정 :") -> t.substringAfter(':').trim().lowercase().let { k -> if (k in SETTINGS) Start.Setting(k) else Start.App("설정") }
                 t.startsWith("앱:") -> t.substringAfter(':').replace(Regex(" \\((삼성|구글|기본)[^)]*\\)$"), "").trim().ifBlank { null }?.let { if (it in HOME) Start.Home else Start.App(it) } ?: Start.Here
+                t.startsWith("주소:") -> {
+                    val app = t.substringAfter(" 앱:", "").replace(Regex(" \\(.*$"), "").trim().ifBlank { null }
+                    t.removePrefix("주소:").substringBefore(" 앱:").trim().replace(' ', '+').takeIf(::isUrl)?.let { Start.Url(it, app) } ?: app?.let { Start.App(it) } ?: Start.Here
+                }
                 t.startsWith("홈") -> Start.Home
                 else -> Start.Here
             }

@@ -26,7 +26,7 @@ object Ocr {
                     block(block.lines.map { l ->
                         chunks(l.elements.flatMap { e ->
                             // 한 낱말로 읽혔어도 글자 사이가 넓으면 나눈다("추천 뉴스" 탭 둘)
-                            val s = e.symbols.mapNotNull { y -> y.boundingBox?.let { r -> Word(y.text, Box(r.left, r.top, r.right, r.bottom)) } }
+                            val s = e.symbols.filter { it.text.isNotBlank() }.mapNotNull { y -> y.boundingBox?.let { r -> Word(y.text, Box(r.left, r.top, r.right, r.bottom)) } }
                             if (s.isEmpty()) listOfNotNull(e.boundingBox?.let { r -> Word(e.text, Box(r.left, r.top, r.right, r.bottom)) }) else chunks(s, "")
                         })
                     }.filter { it.isNotEmpty() }, b.width)

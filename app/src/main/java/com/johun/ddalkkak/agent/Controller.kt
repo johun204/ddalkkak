@@ -64,6 +64,10 @@ class Turn(goal: String, val startedAt: Long) {
     /** 이름이 맞는지 물은 횟수, 잘못 들었는지 이미 물었는지 */
     var nameAsked = 0
     var nameChecked = false
+    /** 마지막 점검이 '아직'이었으면 그 이유(없으면 빈 글), 끝났거나 점검 전이면 null */
+    var notYet: String? = null
+    /** 점검은 아직인데 AI 가 끝났다고 한 횟수 */
+    var doubted = 0
 }
 
 data class Result(val status: String, val text: String, val steps: Int = 0, val modelCalls: Int = 0)
@@ -396,6 +400,7 @@ class Controller(private val app: App) {
                     Plan.Start.Here -> null
                     Plan.Start.Home -> Action("home")
                     is Plan.Start.App -> Action("open_app", app = st.name, amount = "fresh")
+                    is Plan.Start.Url -> Action("open_url", text = st.url, app = st.app)
                     is Plan.Start.Setting -> Action("open_setting", app = st.key)
                 }
                 if (a != null) {
@@ -410,10 +415,10 @@ class Controller(private val app: App) {
                     val want = (t.plan.start as? Plan.Start.App)?.let { s.resolveApp(it.name)?.first }
                     for (i in 0 until 40) {
                         val moved = now.pkg != null && !(now.pkg == screen.pkg && now.title == screen.title)
-                        if (now.elements.isNotEmpty() && (if (want != null) now.pkg == want || (i >= 15 && moved && now.pkg?.contains("launcher") != true) else moved || i >= 15)) break
+                        if (now.elements.isNotEmpty() && (if (want != null) now.pkg == want || (i >= 15 && moved && now.pkg?.contains("launcher") != true) else moved || i >= (if (t.plan.start is Plan.Start.Url) 5 else 15))) break
                         delay(200); now = s.readScreen(withShot = false)
                     }
-                    now = see(s, stableScreen(s, now))
+                    now = see(s, stableScreen(s, now, if (t.plan.start is Plan.Start.Url) 8000 else 3000))
                     // 시작 위치로 간 것만으로 끝났을 수 있다("와이파이 설정 열어 줘", "유튜브 켜 줘") → 바로 끝 확인
                     cached = now
                     // 시작 위치로 간 직후엔 '끝났나'만 본다. 아직 아무 동작도 안 했으니 '어긋남'은 '아직'으로(다시 설계 기회를 헛쓰지 않게, 12-21)
@@ -428,7 +433,7 @@ class Controller(private val app: App) {
             val req = EngineRequest(Lines.SYSTEM,
                 Lines.user(t.goal, t.plan.text(), t.history, t.amendments, where(screen),
                     AppTips.of(app, screen.pkg), (if (s.imeOnly()) "키보드가 열려 있고 커서가 페이지 안 입력칸에 있다. 또 누르지 말고 바로 type - 글 enter. " else "") + Judge.goalHint(t.goal, appName, screen.elements), screen.describe()),
-                shot?.takeIf { engine.vision }?.let { SetOfMark.draw(it, screen.elements, screen.pip) })
+                picture(screen))
             val done = mutableListOf<Action>()
             var result: String? = null
             var said = ""
@@ -545,7 +550,18 @@ class Controller(private val app: App) {
                     t.history += "${t.step}. 질문 \"$q\" → 답: ${a.text.orEmpty()}"
                     continue
                 }
-                if (result != null || said.isNotBlank()) return Result("완료", said.ifBlank { if (t.replans == 0 && t.plan.done != Phrase.DONE) t.plan.done else result.orEmpty().ifBlank { t.plan.done } })
+                if (result != null || said.isNotBlank()) {
+                    // 점검은 '아직'인데 끝났다고 함(웹툰을 못 열고도 "열었어요"라고 끝낸 일, 12-24) → 화면을 새로 보고 확인, 그래도 아니면 했다고 하지 않는다
+                    if (said.isBlank() && t.notYet != null) {
+                        val now = see(s, stableScreen(s, see(s, s.readScreen(withShot = false))))
+                        if (check(t, now) != Lines.Verdict.Done) {
+                            if (t.doubted++ >= 1) return Result("확인 필요", "끝까지 됐는지 확실하지 않아요. 화면을 봐 주세요")
+                            t.history += "${t.step}. (done 이라고 했지만 점검은 아직: ${t.notYet.orEmpty()} — 덜 된 것을 이어서 하고, 할 길이 없으면 replan)"
+                            cached = now; continue
+                        }
+                    }
+                    return Result("완료", said.ifBlank { if (t.replans == 0 && t.plan.done != Phrase.DONE) t.plan.done else result.orEmpty().ifBlank { t.plan.done } })
+                }
                 if (detector.parseFailed()) return Result("막힘", "AI 답을 3번 연속 알아듣지 못했어요")
                 t.history += "${t.step}. (답을 줄 명령으로 알아듣지 못함 — 한 줄에 명령 하나로)"
                 continue
@@ -553,7 +569,7 @@ class Controller(private val app: App) {
             detector.parsed()
             // 끝났다고 했으면 바로 끝(화면을 다시 읽지 않아 빠름)
             // 여러 동작을 이어서 했으면 믿지 않고 끝을 한 번 확인한다
-            if (result != null && err == null && done.size < 2) return Result("완료", said.ifBlank { if (t.replans == 0 && t.plan.done != Phrase.DONE) t.plan.done else result.orEmpty().ifBlank { t.plan.done } })
+            if (result != null && err == null && done.size < 2 && (t.notYet == null || done.last().type !in SHOWS)) return Result("완료", said.ifBlank { if (t.replans == 0 && t.plan.done != Phrase.DONE) t.plan.done else result.orEmpty().ifBlank { t.plan.done } })
 
             s.settle(maxMs = if (done.lastOrNull()?.type == "open_app") 3000 else 2000)
             val after0 = see(s, s.readScreen(withShot = false))
@@ -583,7 +599,7 @@ class Controller(private val app: App) {
                 Lines.Verdict.NotYet -> {}
             }
             // 화면은 그대로지만 모델이 다 했다고 한 이어서-동작(마지막이 기다리기 등)
-            if (result != null && err == null && !changed && !cut) return Result("완료", if (t.replans == 0 && t.plan.done != Phrase.DONE) t.plan.done else result.orEmpty().ifBlank { t.plan.done })
+            if (result != null && err == null && !changed && !cut && (t.notYet == null || last.type !in SHOWS)) return Result("완료", if (t.replans == 0 && t.plan.done != Phrase.DONE) t.plan.done else result.orEmpty().ifBlank { t.plan.done })
             val sig = Judge.sig(last, lastEl)
             // 막힘(같은 동작 되풀이·두 화면 오가기) → 끝내지 않고 이유를 들고 다시 설계(최대 MAX_REPLANS 번)
             if (stuckSig != null && sig == stuckSig) {
@@ -733,10 +749,10 @@ class Controller(private val app: App) {
         val raw = runCatching {
             t.modelCalls++
             engine.call(EngineRequest(Lines.VERIFY, Lines.verifyUser(t.goal, t.plan.text(), t.history, where, now.describe(), t.counts),
-                now.shot?.takeIf { engine.vision }?.let { SetOfMark.draw(it, now.elements, now.pip) }, maxOutputTokens = 40, timeoutMs = if (now.shot != null) 20_000 else 9000))
+                picture(now), maxOutputTokens = 40, timeoutMs = if (now.shot != null) 20_000 else 9000))
         }.getOrNull().orEmpty()
         Log.i("FST_LIVE", "점검 '${t.goal}' ($where): ${raw.trim().take(60)}")
-        return Lines.verdict(raw) ?: Lines.Verdict.NotYet
+        return (Lines.verdict(raw) ?: Lines.Verdict.NotYet).also { v -> t.notYet = if (v == Lines.Verdict.NotYet) raw.trim().lines().drop(1).joinToString(" ").trim().take(80) else null }
     }
 
     /** 찾는 이름이 안 보임: 화면·앞 대화에 소리가 비슷한 이름이 있으면 후보로, 없으면 이름이 맞는지 묻는다. null 이 아니면 그 결과로 끝 */
@@ -892,6 +908,9 @@ class Controller(private val app: App) {
         if (live && !quiet && app.prefs.speakResults) speakJob = scope.launch { voice.speak(text) }
     }
 
+    /** AI 에게 보낼 그림(번호 박스). 글자를 목록으로도 주는 화면이면 작게 보내 빨리 답하게 한다 */
+    private fun picture(x: ScreenState) = x.shot?.takeIf { engine.vision }?.let { SetOfMark.draw(it, x.elements, x.pip, if (x.elements.count { e -> e.cls == "Ocr" } >= 5) 864 else 1080) }
+
     /** 지금 어디인지: 앱·제목, 브라우저면 주소창의 주소까지(네이버에 와 있는 줄 모르고 자꾸 다시 들어가던 것, 12-24) */
     private fun where(x: ScreenState) = Judge.whereText(appName(x.pkg), x.title, listOfNotNull(x.heading)) + Judge.address(x.elements, x.h)?.let { " · 지금 열린 페이지 $it" }.orEmpty()
 
@@ -942,6 +961,8 @@ class Controller(private val app: App) {
     companion object {
         const val MAX_STEPS = 25
         const val CANCELLED = "취소했어요"
+        /** 결과가 화면에 나타나는 동작: 끝났다고 해도 화면으로 확인한다(밀기·기다리기는 화면으로 알 수 없다) */
+        private val SHOWS = setOf("tap", "type", "long_press", "open_url", "open_app", "open_setting")
         private val YES_NAME = Regex("^(응|네|예|어|맞아|맞아요|그래|맞습니다)( |$|[.!,])")
         private val PIP_TALK = Regex("작은 ?(창|영상|화면)|팝업|미니|pip|피아이피", RegexOption.IGNORE_CASE)
         private val TEST_BLOCK = Regex("전원|켜기|끄기|켜짐|꺼짐|실행|레슨|계정|로그인|연결하기|동의|허용|설치|구매|결제|보내기|전송|통화|전화 걸기|삭제|구독하|좋아요|싫어요|팔로우|저장(?!공간)|공유|게시|초기화|재설정|reset|install|buy|sign in|allow", RegexOption.IGNORE_CASE)

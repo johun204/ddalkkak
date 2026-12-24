@@ -152,7 +152,7 @@ done 결과           (말한 일이 이 줄들로 끝나면 마지막 줄에. �
             "double", "double_tap", "doubletap" -> mark(rest)?.let { Cmd.Act(Action("double_tap", mark = it, confirm = confirm)) }
             "open" -> if (rest.trim() in Plan.HOME) Cmd.Act(Action("home")) else rest.takeIf { it.isNotBlank() }?.let { Cmd.Act(Action("open_app", app = it)) }
             "setting" -> rest.trim().lowercase().takeIf { it in Plan.SETTINGS }?.let { Cmd.Act(Action("open_setting", app = it)) }
-            "url" -> rest.trim('"', '<', '>', ' ').takeIf { Regex("^(https?://)?[\\w-]+(\\.[\\w-]+)+([/?#:]\\S*)?$").matches(it) }?.let { Cmd.Act(Action("open_url", text = it)) }
+            "url" -> rest.trim('"', '<', '>', ' ').takeIf { Plan.isUrl(it) }?.let { Cmd.Act(Action("open_url", text = it)) }
             "point" -> mark(rest.substringBefore(' '))?.let { Cmd.Act(Action("point", mark = it, text = rest.substringAfter(' ', "").ifBlank { "여기예요" })) }
             "find" -> rest.split(' ', ',').mapNotNull { mark(it) }.distinct().take(4).takeIf { it.isNotEmpty() }?.let { Cmd.Find(it) }
             "say" -> rest.takeIf { it.isNotBlank() }?.let { Cmd.Say(it) }

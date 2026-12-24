@@ -171,6 +171,10 @@ class FlowTest {
         val A = com.johun.ddalkkak.service.AppResolver
         assertEquals(" (삼성, 기본 웹 브라우저·인터넷)", A.note("com.sec.android.app.sbrowser", "웹 브라우저·인터넷")); assertEquals("", A.note("com.kieron.browser", null))
         assertEquals(com.johun.ddalkkak.agent.Plan.Start.App("브라우저"), com.johun.ddalkkak.agent.Plan.start("앱:브라우저 (삼성, 기본 웹 브라우저·인터넷)"))
+        val P = com.johun.ddalkkak.agent.Plan
+        assertEquals(com.johun.ddalkkak.agent.Plan.Start.Url("m.naver.com", "브라우저"), P.start("주소:m.naver.com 앱:브라우저 (삼성, 기본 웹 브라우저·인터넷)"))
+        assertEquals(com.johun.ddalkkak.agent.Plan.Start.Url("m.search.naver.com/search.naver?query=제주도+맛집", null), P.start("주소:m.search.naver.com/search.naver?query=제주도 맛집"))
+        assertEquals(com.johun.ddalkkak.agent.Plan.Start.Here, P.start("주소:네이버"))
         val L = com.johun.ddalkkak.agent.Lines
         assertEquals("m.naver.com", (L.parse("url m.naver.com") as com.johun.ddalkkak.agent.Lines.Cmd.Act).action.text); assertNull(L.parse("url javascript:alert(1)")); assertNull(L.parse("url 네이버"))
     }

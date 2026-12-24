@@ -78,7 +78,7 @@ class Executor(private val svc: FstAccessibilityService) {
             "home" -> if (svc.home()) null else "홈 실패"
             "recents" -> if (svc.global(GLOBAL_ACTION_RECENTS)) null else "최근 앱 실패"
             "notifications" -> if (svc.global(GLOBAL_ACTION_NOTIFICATIONS)) null else "알림창 실패"
-            "open_url" -> if (svc.openUrl(a.text.orEmpty(), s.pkg)) null else "주소를 열지 못했어요"
+            "open_url" -> if (svc.openUrl(a.text.orEmpty(), a.app?.let { svc.resolveApp(it)?.first } ?: s.pkg)) null else "주소를 열지 못했어요"
             "open_setting" -> if (svc.openSetting(a.app.orEmpty())) null else "설정 화면을 열지 못했어요"
             "open_app" -> {
                 val (pkg, _) = svc.resolveApp(a.app.orEmpty()) ?: return "'${a.app}' 앱을 찾지 못했어요"
