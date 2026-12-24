@@ -195,7 +195,8 @@ class FlowTest {
         assertEquals("", plan("목표 와이파이 화면", "시작 설정:wifi", "단계 보기", "이름 없음").name)
         assertEquals(com.johun.ddalkkak.agent.Lines.Cmd.NoName("박민호"), com.johun.ddalkkak.agent.Lines.parse("noname 박민호"))
         assertEquals("‘박민호’가 안 보여요. 이름이 맞아요?", com.johun.ddalkkak.agent.Phrase.noName("박민호", false))
-        assertEquals(true, com.johun.ddalkkak.agent.Ear.parse("지시")); assertEquals(false, com.johun.ddalkkak.agent.Ear.parse(" 아님.")); assertNull(com.johun.ddalkkak.agent.Ear.parse("?"))
+        com.johun.ddalkkak.agent.Ear.let { e -> assertTrue(e.STOP.contains("지시, 멈춤, 아님") && e.STOP.contains("멈춤 — ") && e.STOP.contains("보태는 말")); assertFalse(e.SYSTEM.contains("멈춤")) }
+        assertEquals(com.johun.ddalkkak.agent.Ear.Kind.Order, com.johun.ddalkkak.agent.Ear.parse("지시")); assertEquals(com.johun.ddalkkak.agent.Ear.Kind.Not, com.johun.ddalkkak.agent.Ear.parse(" 아님.")); assertEquals(com.johun.ddalkkak.agent.Ear.Kind.Stop, com.johun.ddalkkak.agent.Ear.parse("멈춤")); assertNull(com.johun.ddalkkak.agent.Ear.parse("?"))
     }
 
     @Test fun switchNeedsItsName() {

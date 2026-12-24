@@ -68,6 +68,8 @@ class RulesTest {
         // 모델 없이 알아듣는 건 제어 말뿐: 화면을 움직이는 말은 모두 계획을 거친다
         assertEquals(Cmd.Stop, QuickCommand.parse("멈춰"))
         assertEquals(Cmd.Stop, QuickCommand.parse("그만!"))
+        for (x in listOf("이제 그만", "그만해 줘", "그만 들어", "중지해", "중지해 주세요", "이제 좀 그만해", "그만하자", "됐어 그만")) assertEquals(x, Cmd.Stop, QuickCommand.parse(x))
+        for (x in listOf("영상 멈춰 줘", "타이머 중지해 줘", "그만 보내", "중지 버튼 눌러 줘")) assertEquals(x, null, QuickCommand.parse(x))
         assertEquals(Cmd.Continue, QuickCommand.parse("계속해"))
         assertEquals(Cmd.Yes, QuickCommand.parse("보내"))
         assertEquals(Cmd.No, QuickCommand.parse("아니"))

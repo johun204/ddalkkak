@@ -52,12 +52,12 @@ class ShellCommandReceiver : BroadcastReceiver() {
                 }
                 Log.i("FST_EVAL", "인식 끝")
             }
-            // '들린 말 가리기'만 채점: 앱 외부 파일 폴더의 글 파일, 한 줄 = 정답(지시|아님)|작업 중(1|0)|하던 일|물어본 것|들린 말 → FST_EVAL
+            // '들린 말 가리기'만 채점: 앱 외부 파일 폴더의 글 파일, 한 줄 = 정답(지시|멈춤|아님)|작업 중(1|0)|하던 일|물어본 것|들린 말 → FST_EVAL
             i.hasExtra("ear") -> ctl.scope.launch {
                 var ok = 0; var n = 0
                 java.io.File(app.getExternalFilesDir(null), i.getStringExtra("ear")!!).readLines().map { it.split('|') }.filter { it.size == 5 }.forEach { (want, busy, doing, asked, t) ->
                     val t0 = System.currentTimeMillis()
-                    val got = when (ctl.ear(t, emptyList(), doing.ifBlank { null }, busy == "1", asked.ifBlank { null }, "?")) { true -> "지시"; false -> "아님"; null -> "모름" }
+                    val got = when (val k = ctl.ear(t, emptyList(), doing.ifBlank { null }, busy == "1", asked.ifBlank { null }, "?")) { null -> "모름"; else -> k.word }
                     n++; if (got == want) ok++
                     Log.i("FST_EVAL", "${if (got == want) "맞음" else "틀림"} $want→$got · ${System.currentTimeMillis() - t0}ms · [$doing${if (asked.isBlank()) "" else " ? $asked"}] '$t'")
                 }

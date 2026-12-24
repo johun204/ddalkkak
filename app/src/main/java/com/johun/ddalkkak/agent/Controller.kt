@@ -161,11 +161,11 @@ class Controller(private val app: App) {
                 if (t.isEmpty()) continue
                 if (!first && QuickCommand.parse(t) == null) {
                     // 작업 중엔 가리는 동안에도 계속 듣는다. 쉬는 중엔 가린 뒤에 이어 간다(주변 대화가 듣는 시간을 늘리지 않게)
-                    if (turn != null && pending == null) { scope.launch { if (forMe(t, h!!.alts)) take(t, h) }; continue }
-                    if (!forMe(t, h!!.alts)) { if (turn == null) svc?.overlay?.banner(Phrase.LISTEN); continue }
-                }
-                first = false
-                take(t, h!!)
+                    if (turn != null && pending == null) { scope.launch { sift(t, h!!)?.let { take(it, h) } }; continue }
+                    val mine = sift(t, h!!)
+                    if (mine == null) { if (turn == null) svc?.overlay?.banner(Phrase.LISTEN); continue }
+                    take(mine, h)
+                } else { first = false; take(t, h!!) }
                 if (pending == null && turn == null) idleUntil = System.currentTimeMillis() + afterDoneMs
             }
             if (live) endVoice()
@@ -197,21 +197,21 @@ class Controller(private val app: App) {
 
     private suspend fun take(t: String, h: Voice.Heard) { lastAlts = h.alts; lastScores = h.scores; handle(t, h.sttMs) }
 
-    /** 들린 말이 딸깍에게 한 말인지 모델에게 묻는다(0.5초쯤). 답을 못 받으면 예전처럼 지시로 본다 */
-    private suspend fun forMe(t: String, alts: List<String>): Boolean {
+    /** 들린 말이 딸깍에게 한 말인지 모델에게 묻는다(0.5초쯤). 처리할 말을 돌려주고(그만하라는 말이면 "그만"), 흘려들을 말이면 null. 답을 못 받으면 예전처럼 지시로 본다 */
+    private suspend fun sift(t: String, h: Voice.Heard): String? {
         val pr = prompt.value
-        if (pr != null && Pick.number(t, pr.numbered) != null) return true
+        if (pr != null && Pick.number(t, pr.numbered) != null) return t
         val doing = turn?.goal
         val asked = pr?.let { p -> p.title + p.buttons.takeIf { !p.input }?.joinToString(" / ", " (", ")").orEmpty() }
         val t0 = System.currentTimeMillis()
-        val ok = ear(t, alts, doing ?: lastGoal, doing != null, asked, turn?.let { appName(it.lastPkg) } ?: "?")
-        Log.i("FST_LIVE", "가리기 '$t' → ${when (ok) { true -> "지시"; false -> "아님(흘려들음)"; null -> "모름 → 지시로" }} · ${System.currentTimeMillis() - t0}ms")
-        return ok ?: true
+        val kind = ear(t, h.alts, doing ?: lastGoal, doing != null, asked, turn?.let { appName(it.lastPkg) } ?: "?")
+        Log.i("FST_LIVE", "가리기 '$t' → ${kind?.word ?: "모름 → 지시로"} · ${System.currentTimeMillis() - t0}ms")
+        return when (kind) { Ear.Kind.Not -> null; Ear.Kind.Stop -> "그만"; else -> t }
     }
 
     /** 채점에서도 같은 길로 부른다 */
-    suspend fun ear(t: String, alts: List<String>, doing: String?, busy: Boolean, asked: String?, where: String): Boolean? =
-        runCatching { engine.call(EngineRequest(Ear.SYSTEM, Ear.user(t, alts, doing, busy, asked, where), maxOutputTokens = 8, timeoutMs = 4000)) }.getOrNull()?.let(Ear::parse)
+    suspend fun ear(t: String, alts: List<String>, doing: String?, busy: Boolean, asked: String?, where: String): Ear.Kind? =
+        runCatching { engine.call(EngineRequest(if (Ear.STOP_WORDS.containsMatchIn(t)) Ear.STOP else Ear.SYSTEM, Ear.user(t, alts, doing, busy, asked, where), maxOutputTokens = 8, timeoutMs = 4000)) }.getOrNull()?.let(Ear::parse)
 
     /** 한 번 듣기(말이 끝날 때까지). 말이 시작되면 화면을 미리 읽어 둔다. */
     private suspend fun listenOnce(silenceMs: Long): Voice.Heard? = listenLock.withLock {

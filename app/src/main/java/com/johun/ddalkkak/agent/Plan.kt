@@ -159,7 +159,7 @@ data class Plan(
                 ?.let { return Plan(said, Start.Here, emptyList(), "", choices = it.take(4)) }
             val steps = kv["단계"]?.split('>', '→')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
             if (kv["목표"].isNullOrBlank() || steps.isEmpty()) return null
-            return Plan(kv.getValue("목표"), start(kv["시작"].orEmpty()), steps.take(6), kv["끝"].orEmpty().ifBlank { kv.getValue("목표") }, kv["위험"].orEmpty().ifBlank { "없음" }, done = kv["마침"].orEmpty().trim('"', '“', '”').ifBlank { Phrase.DONE },
+            return Plan(kv.getValue("목표"), start(kv["시작"].orEmpty()), steps.take(6), kv["끝"].orEmpty().ifBlank { kv.getValue("목표") }, kv["위험"].orEmpty().ifBlank { "없음" }, done = kv["마침"].orEmpty().trim().let { d -> if (d.count { it == '"' } == 2) d.removeSurrounding("\"") else d }.removeSurrounding("“", "”").ifBlank { Phrase.DONE },
                 name = kv["이름"].orEmpty().trim('"', '“', '”', '‘', '’').takeIf { it.length in 2..12 && it != "없음" }.orEmpty())
         }
 

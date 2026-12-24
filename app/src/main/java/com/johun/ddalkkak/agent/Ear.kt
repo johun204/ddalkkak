@@ -21,6 +21,19 @@ object Ear {
 예시: 물어본 것 "민지에게 이렇게 보낼까요?", 들린 말 "내가 이따 보내 준다고 했잖아" → 아님
 """.trim()
 
+    /**
+     * 멈춤 낱말이 섞였으면 '멈춤'까지 셋 중에 고르게 한다: "이제 그만"을 '채팅 종료'로 알아듣고 뒤로 간 일(12-24).
+     * 늘 셋 중에 고르게 하면 뜻 없는 토막까지 지시로 봐서, 이런 낱말이 있을 때만.
+     */
+    val STOP_WORDS = Regex("그만|멈|중지|중단|스톱|끝|됐|까지만|안 ?들|듣지|듣기|안 ?해도|하지 ?마|찾지 ?마")
+    val STOP = SYSTEM.replace("지시 또는 아님", "지시, 멈춤, 아님").replace("보태거나 그만두게 하는 말", "보태는 말").replaceFirst("아님 — ", """
+멈춤 — 조수에게 하던 일이나 듣기를 그만두라는 말("이제 그만", "그만 들어", "거기까지만", "더 안 해도 돼"). 영상·음악·타이머·앱처럼 멈추거나 끌 대상을 말하면 멈춤이 아니라 지시.
+아님 — """.trimStart()) + """
+
+예시: 방금 끝낸 일 "메시지 보내기", 들린 말 "그만하면 됐어 이제 안 들어도 돼" → 멈춤
+예시: 방금 끝낸 일 "노래 틀기", 들린 말 "노래 멈춰 줘" → 지시
+""".trimEnd()
+
     /** doing = 지금 하는 일(없으면 방금 끝낸 일), asked = 화면에 띄운 질문 */
     fun user(heard: String, alts: List<String>, doing: String?, busy: Boolean, asked: String?, where: String) = buildString {
         doing?.let { append(if (busy) "[하던 일] " else "[방금 끝낸 일] ").appendLine(it) }
@@ -30,6 +43,8 @@ object Ear {
         alts.filter { it != heard }.take(3).takeIf { it.isNotEmpty() }?.let { append("   (다르게 들으면: ").append(it.joinToString(" / ")).append(")") }
     }
 
-    /** true = 지시. 답을 못 받았거나 못 알아들으면 null */
-    fun parse(raw: String): Boolean? = Regex("지시|아님").find(raw)?.let { it.value == "지시" }
+    enum class Kind(val word: String) { Order("지시"), Stop("멈춤"), Not("아님") }
+
+    /** 답을 못 받았거나 못 알아들으면 null */
+    fun parse(raw: String): Kind? = Regex("지시|멈춤|아님").find(raw)?.let { m -> Kind.entries.first { it.word == m.value } }
 }
