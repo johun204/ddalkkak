@@ -493,7 +493,7 @@ class Controller(private val app: App) {
                         is Lines.Cmd.Say -> said = (said + " " + c.text).trim()
                         is Lines.Cmd.Ask -> question = c.question
                         // 사람을 찾는 일이 아니면(메뉴 '웹툰'을 이름처럼 되묻던 것) 이름을 묻지 않는다
-                        is Lines.Cmd.NoName -> if (t.plan.name.isEmpty()) err = "사람 이름을 찾는 일이 아니에요. scroll 이나 다른 메뉴로 찾거나, 없으면 replan" else noName = t.plan.name
+                        is Lines.Cmd.NoName -> if (t.plan.name.isEmpty() || web(screen)) err = "사람 이름을 찾는 일이 아니에요. scroll 이나 다른 메뉴로 찾거나, 없으면 replan" else noName = t.plan.name
                         is Lines.Cmd.Find -> {
                             // 모델이 확실하지 않은 대상: 후보에 번호를 붙여 보여 주고 사용자가 고른 것을 누른다
                             Log.i("FST_LIVE", "고르기 카드: " + c.marks.joinToString { "[$it] ${screen.element(it)?.label?.take(20)}" })
@@ -767,8 +767,12 @@ class Controller(private val app: App) {
         return null
     }
 
+    /** 앱이 내용을 주지 않아 그림에서 글자를 읽은 화면(브라우저의 웹페이지) */
+    private fun web(x: ScreenState) = x.elements.any { it.cls == "Ocr" }
+
     /** 이름을 쳐 넣었는데 화면(입력칸 빼고)에 그 이름이 없으면 실행 모델에게 알려 준다 */
     private fun missing(t: Turn, done: List<Action>, now: ScreenState): String {
+        if (web(now)) return "" // 웹페이지는 사람 목록이 아니다(위키백과에서 '세종대왕'이 맞는지 되묻던 것, 12-24)
         val name = t.plan.name.takeIf { n -> n.isNotEmpty() && done.any { it.type == "type" && Names.seen(n, listOf(it.text.orEmpty())) } } ?: return ""
         val shown = now.elements.filter { !it.editable }.map { it.label } + now.texts
         if (Names.seen(name, shown)) return ""
