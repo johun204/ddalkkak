@@ -21,7 +21,8 @@ object SetOfMark {
             c.drawText("작은 창(누르지 않음)", it.l * s + 6, it.t * s + 26, txt)
         }
         for (e in els) {
-            if (e.covered) continue
+            // 누르거나 입력할 수 있는 것만 그린다: 스크롤 영역·이름 없는 바깥 틀까지 그리면 그림이 어지럽다(사용자 12-24)
+            if (e.covered || !(e.clickable || e.editable) || e.label.isBlank() && !e.editable && els.any { it !== e && e.box.covers(it.box) }) continue
             val color = COLORS[e.mark % COLORS.size]
             box.color = color; tagBg.color = color
             val r = RectF(e.box.l * s, e.box.t * s, e.box.r * s, e.box.b * s)

@@ -426,7 +426,7 @@ class Controller(private val app: App) {
             // 모델 한 번: 줄이 끝나는 대로 실행
             val shot = screen.shot
             val req = EngineRequest(Lines.SYSTEM,
-                Lines.user(t.goal, t.plan.text(), t.history, t.amendments, Judge.whereText(appName, screen.title, listOfNotNull(screen.heading)),
+                Lines.user(t.goal, t.plan.text(), t.history, t.amendments, where(screen),
                     AppTips.of(app, screen.pkg), (if (s.imeOnly()) "키보드가 열려 있고 커서가 페이지 안 입력칸에 있다. 또 누르지 말고 바로 type - 글 enter. " else "") + Judge.goalHint(t.goal, appName, screen.elements), screen.describe()),
                 shot?.takeIf { engine.vision }?.let { SetOfMark.draw(it, screen.elements, screen.pip) })
             val done = mutableListOf<Action>()
@@ -564,8 +564,8 @@ class Controller(private val app: App) {
             cached = after
             val media = done.lastOrNull()?.type == "media" // 재생 신호는 화면이 안 바뀔 수 있어 소리로 확인
             val edge = !changed && done.lastOrNull()?.let { it.type == "scroll" && it.amount == "end" } == true // 이미 끝이라 그대로
-            val outcome = err ?: if (media) "지금 재생 소리: ${if (s.playing()) "나는 중" else "멈춤"}" else if (edge) "더 움직이지 않음: 이미 ${if (done.last().direction == "up") "맨 위" else "맨 아래"}" else if (changed) Judge.changeText(Judge.whereText(appName, screen.title, listOfNotNull(screen.heading)),
-                Judge.whereText(appName(after.pkg), after.title, listOfNotNull(after.heading)), screen.allLabels, after.allLabels) else "화면 그대로"
+            val outcome = err ?: if (media) "지금 재생 소리: ${if (s.playing()) "나는 중" else "멈춤"}" else if (edge) "더 움직이지 않음: 이미 ${if (done.last().direction == "up") "맨 위" else "맨 아래"}" else if (changed) Judge.changeText(where(screen),
+                where(after), screen.allLabels, after.allLabels) else "화면 그대로"
             t.history += "${t.step}. ${done.joinToString(", ") { it.describe() + (if (it.mark != null) " '${screen.element(it.mark)?.label?.take(15).orEmpty()}'" else "") }} → $outcome${if (done.lastOrNull()?.type == "tap" && lastEl?.editable == true) " (입력칸에 커서가 있음 — 또 누르지 말고 type 으로 글을 넣는다)" else ""}${if (cut) " (화면이 바뀌어 나머지는 멈춤)" else ""}${missing(t, done, after)}"
             val last = done.lastOrNull() ?: Action("wait")
             // 끝 판정은 모델에게 따로 묻는다(글자 규칙 대신, 정확도 우선 — 사용자 12-21)
@@ -706,7 +706,7 @@ class Controller(private val app: App) {
             val ctx = Plan.context(Judge.altsText(lastAlts, lastScores).filter { it != t.goal }, screen.describe(), synchronized(recent) { recent.toList() })
             Log.i("FST_LIVE", "계획 맥락: " + ctx.replace('\n', '⏎').take(400))
             engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal + Judge.altsText(lastAlts, lastScores).filter { it != t.goal }.takeIf { it.isNotEmpty() }?.let { "   (음성 인식, 다른 후보: ${it.joinToString(" / ")})" }.orEmpty(),
-                Judge.whereText(appName, screen.title, listOfNotNull(screen.heading)), appLabels) + ctx + feedback, maxOutputTokens = 160, timeoutMs = 12_000))
+                where(screen), appLabels) + ctx + feedback, maxOutputTokens = 160, timeoutMs = 12_000))
         }.getOrNull().orEmpty()
         val plan = Plan.parse(raw, t.goal) ?: return Plan.fallback(t.goal).also { Log.i("FST_LIVE", "계획 틀 못 지킴: ${raw.take(120)}") }
         if (plan.choices.isEmpty()) return plan
@@ -716,7 +716,7 @@ class Controller(private val app: App) {
         Log.i("FST_LIVE", "되묻기 무시(들린 후보 아님): ${plan.choices}")
         val again = runCatching {
             t.modelCalls++
-            engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal, Judge.whereText(appName, screen.title, listOfNotNull(screen.heading)), appLabels) +
+            engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal, where(screen), appLabels) +
                 System.lineSeparator() + "[문제] 되묻지 말고 계획을 세운다(들린 말은 하나뿐이다). 대상이 불분명하면 지금 화면·[이전 대화]로 짐작하고, 정말 모르면 답 한 줄로 무엇을 할지 묻는다.",
                 maxOutputTokens = 160, timeoutMs = 12_000))
         }.getOrNull().orEmpty()
@@ -728,7 +728,7 @@ class Controller(private val app: App) {
      * 어긋남이면 다시 설계한다(크롬 대신 Google Home 이 열리고도 그 안에서 이것저것 시도하던 것, 12-21). 알아듣지 못하면 '아직'.
      */
     private suspend fun check(t: Turn, now: ScreenState): Lines.Verdict {
-        val where = Judge.whereText(appName(now.pkg), now.title, listOfNotNull(now.heading))
+        val where = where(now)
         progress(t, Phrase.CHECK)
         val raw = runCatching {
             t.modelCalls++
@@ -892,6 +892,9 @@ class Controller(private val app: App) {
         if (live && !quiet && app.prefs.speakResults) speakJob = scope.launch { voice.speak(text) }
     }
 
+    /** 지금 어디인지: 앱·제목, 브라우저면 주소창의 주소까지(네이버에 와 있는 줄 모르고 자꾸 다시 들어가던 것, 12-24) */
+    private fun where(x: ScreenState) = Judge.whereText(appName(x.pkg), x.title, listOfNotNull(x.heading)) + Judge.address(x.elements, x.h)?.let { " · 지금 열린 페이지 $it" }.orEmpty()
+
     /** 내용을 못 읽는 화면이면 그림을 붙인다(서버가 그림을 볼 수 있을 때만) */
     suspend fun see(s: FstAccessibilityService, x: ScreenState): ScreenState {
         if (x.shot != null || !Elements.blind(x.elements, x.texts, x.h)) return x
@@ -914,7 +917,9 @@ class Controller(private val app: App) {
             delay(400)
             val next = see(s, s.readScreen(withShot = false))
             // 웹페이지가 아직 하얗게 비어 있으면(막대만 보임) 뜰 때까지
-            if (next.sameAs(cur) && !Elements.blind(next.elements, next.texts, next.h)) return next
+            val blank = Elements.blind(next.elements, next.texts, next.h)
+            // 웹페이지는 광고·그림이 계속 바뀌어 똑같아지지 않는다 → 내용이 보이면 두 번 보고 넘어간다
+            if (!blank && (next.sameAs(cur) || next.shot != null && cur.shot != null)) return next
             cur = next
         }
         return cur

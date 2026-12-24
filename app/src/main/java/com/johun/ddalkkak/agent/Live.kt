@@ -323,6 +323,9 @@ object Judge {
      * "앱: 화면 제목". 창 제목이 없으면 화면의 첫 일반 글자(labels = ScreenState.texts), 그것도 없으면 앱 이름만.
      * 버튼 이름은 넣지 않는다: 쇼츠의 ⋮ 버튼 "추가 작업"을 제목으로 넘겨 AI 가 메뉴가 열렸다고 착각했다(12-22).
      */
+    /** 화면 위쪽 입력칸에 적힌 웹 주소 */
+    fun address(els: List<UiElement>, h: Int) = els.firstOrNull { it.editable && it.box.cy < h / 5 }?.label?.filter { it.code in 33..126 }?.takeIf { Regex("^(https?://)?[\\w-]+(\\.[\\w-]+)+([/?#:].*)?$").matches(it) }?.take(60)
+
     fun whereText(app: String, title: String, labels: List<String>): String {
         title.trim().takeIf { it.isNotEmpty() && it != app }?.let { return "$app: ${it.take(20)}" }
         // 제목이 아니라 짐작임을 그대로 적는다(로고 "YouTube Premium"을 광고 화면으로 오해, 12-23)

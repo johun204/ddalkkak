@@ -44,13 +44,56 @@ object Shapes {
         val icon = w / 45..w / 6 // 화면 너비 1248 이면 약 28~208px
         val out = boxes.mapNotNull { (x, count) ->
             when {
-                x.w > w * 4 / 10 && x.h in w / 14..w / 5 && count < (x.w + x.h) * 5 -> "빈 칸" to x
                 x.w in icon && x.h in icon && x.w * 10 in x.h * 5..x.h * 22 -> "그림" to x
                 else -> null
             }
         }
         // 사진 같은 큰 덩어리 안에 든 것은 뺀다(테두리만 있는 칸 안의 아이콘은 남긴다)
-        val photos = boxes.filter { (x, c) -> x.w > w / 6 && x.h > w / 6 && c * 10 > x.area }.map { it.first }
-        return out.filter { (_, x) -> photos.none { it.covers(x) } }.sortedBy { it.second.t }
+        val photos = boxes.filter { (x, c) -> x.w > w / 6 && x.h > w / 6 && x.h < h * 6 / 10 && c * 10 > x.area && !plain(px, w, x) }.map { it.first }
+        val menus = menus(boxes.map { it.first }, w)
+        return (out.filter { (_, x) -> photos.none { it.covers(x) } && menus.none { it.covers(x) } } + fields(on, w, h).filter { f -> photos.none { it.intersects(f) && it.area > f.area } }.map { "빈 칸" to it } + menus.map { "메뉴(줄 세 개)" to it } +
+            photos.filter { p -> photos.none { it !== p && it.covers(p) } }.map { "사진" to it }).sortedBy { it.second.t }
+    }
+
+    /** 한 가지 색이 절반 넘게 깔림 = 사진이 아니라 글이 모인 곳 */
+    private fun plain(px: IntArray, w: Int, b: Box): Boolean {
+        val n = HashMap<Int, Int>()
+        for (y in b.t until b.b) for (x in b.l until b.r) (px[y * w + x] and 0xF0F0F0).let { n[it] = (n[it] ?: 0) + 1 }
+        return n.values.max() * 2 > b.area
+    }
+
+    /** 넓은 칸(검색창): 위아래로 긴 가로 테두리가 있고 속이 거의 빈 곳. 테두리에 다른 그림이 붙어 있어도 찾는다(네이버 첫 화면, 12-24) */
+    private fun fields(on: BooleanArray, w: Int, h: Int): List<Box> {
+        // 줄마다 가장 긴 가로 테두리(끊김 3칸까지)
+        val runs = (0 until h).mapNotNull { y ->
+            var best = 0 to 0; var s = -1; var last = -9
+            for (x in 0 until w) if (on[y * w + x]) { if (x - last > 3) s = x; last = x; if (x - s > best.second - best.first) best = s to x }
+            best.takeIf { it.second - it.first > w * 45 / 100 }?.let { Triple(y, it.first, it.second) }
+        }
+        val out = mutableListOf<Box>()
+        for (a in runs) {
+            if (out.any { a.first <= it.b }) continue
+            val b = runs.firstOrNull { it.first - a.first in w / 14..w / 5 && minOf(a.third, it.third) - maxOf(a.second, it.second) > w * 4 / 10 } ?: continue
+            val x = Box(minOf(a.second, b.second), a.first, maxOf(a.third, b.third), b.first)
+            if (x.l <= 3 && x.r >= w - 4) continue // 화면 끝에서 끝까지는 칸이 아니라 머리 부분·띠
+            var n = 0
+            for (yy in x.t + 3 until x.b - 2) for (xx in x.l until x.r) if (on[yy * w + xx]) n++
+            if (n * 8 < x.area) out += x
+        }
+        return out
+    }
+
+    /** ☰: 폭이 같은 짧은 가로줄이 위아래로 둘 넘게 쌓인 것 */
+    private fun menus(boxes: List<Box>, w: Int): List<Box> {
+        val lines = boxes.filter { it.h <= 10 && it.w in w / 45..w / 12 }.sortedBy { it.t } // 두 줄이 이미 한 덩어리로 묶였을 수 있다
+        val used = mutableSetOf<Box>(); val out = mutableListOf<Box>()
+        for (a in lines) {
+            if (a in used) continue
+            val g = mutableListOf(a)
+            for (b in lines) if (b.t > g.last().t && b.t - g.last().b <= 8 && kotlin.math.abs(b.l - a.l) <= 2 && kotlin.math.abs(b.w - a.w) <= 3) g += b
+            val x = Box(g.minOf { it.l }, a.t, g.maxOf { it.r }, g.last().b)
+            if (g.size >= 2 && x.h * 3 > x.w && x.h * 5 < x.w * 6) { used += g; out += x }
+        }
+        return out
     }
 }

@@ -142,8 +142,14 @@ class FlowTest {
         // 사이가 넓으면 따로, 붙어 있으면 한 글
         assertEquals(listOf("뉴스", "엔터", "일본 여행 카페"), O.chunks(listOf(w("뉴스", 0, 60), w("엔터", 130, 190), w("일본", 300, 350), w("여행", 360, 410), w("카페", 420, 470))).map { it.text })
         val bar = UiElement(4, Box(0, 100, 1200, 200), "m.naver.com", "", "android.widget.EditText", true, true, false, false)
-        val e = O.add(listOf(bar), listOf(com.johun.ddalkkak.screen.Ocr.Word("m.naver.com", Box(500, 130, 700, 160)), com.johun.ddalkkak.screen.Ocr.Word("뉴스", Box(600, 900, 660, 930)), com.johun.ddalkkak.screen.Ocr.Word("·", Box(1, 900, 9, 930))), 2000)
-        assertEquals(listOf(4, 5), e.map { it.mark }); assertEquals("뉴스", e.last().label) // 주소창 글자·기호는 빼고 다음 번호부터
+        val (e, text) = O.add(listOf(bar), listOf(com.johun.ddalkkak.screen.Ocr.Word("m.naver.com", Box(500, 130, 700, 160)), w("뉴스", 600, 660), w("·", 1, 9), w("02:16", 700, 760), w("2", 800, 820)), 2000)
+        assertEquals(listOf("02:16"), text) // 시각은 번호 없이 내용으로만
+        // 사진 속 글자는 사진 하나로, 넓은 네 줄은 본문, 접힌 두 줄 제목은 하나
+        val (p, _) = O.add(emptyList(), listOf(w("세일", 120, 180)), 2000, listOf(com.johun.ddalkkak.screen.Ocr.Word("사진", Box(100, 800, 500, 1100))))
+        assertEquals(listOf("사진 세일"), p.map { it.label })
+        assertTrue(O.block((0..4).map { listOf(w("본문 줄", 20, 900, 900 + it * 40)) }, 1000).none { it.tap })
+        assertEquals(listOf("긴 제목이 두 줄로"), O.block(listOf(listOf(w("긴 제목이", 20, 500, 900)), listOf(w("두 줄로", 20, 200, 940))), 1000).map { it.text })
+        assertEquals(listOf(4, 5, 6), e.map { it.mark }); assertEquals(listOf("뉴스", "2"), e.drop(1).map { it.label }) // 주소창 글자·기호는 빼고 다음 번호부터
         val s = com.johun.ddalkkak.agent.Lines.parse("spot 0.50 0.13 검색창") as com.johun.ddalkkak.agent.Lines.Cmd.Spot
         assertEquals("검색창", s.name); assertEquals(0.13f, s.y, 0.001f); assertNull(com.johun.ddalkkak.agent.Lines.parse("spot 검색창"))
         assertEquals("money", (com.johun.ddalkkak.agent.Lines.parse("spot 0.5 0.9 결제하기 !money") as com.johun.ddalkkak.agent.Lines.Cmd.Spot).confirm)
@@ -155,8 +161,10 @@ class FlowTest {
         ring(15, 60, 297, 95) // 검색창
         for (y in 70..84) for (x in 220..234) px[y * w + x] = 0x3344CC // 그 안의 아이콘
         for (y in 200..330) for (x in 10..150) px[y * w + x] = if ((x + y) % 2 == 0) 0x202020 else 0xE0E0E0 // 사진
+        for (k in 0..2) for (x in 14..26) px[(20 + k * 5) * w + x] = 0x111111 // ☰
         val r = com.johun.ddalkkak.screen.Shapes.find(px, w, h)
-        assertEquals(listOf("빈 칸", "그림"), r.map { it.first }); assertTrue(r[1].second.contains(227, 77))
+        assertEquals(listOf("메뉴(줄 세 개)", "빈 칸", "그림", "사진"), r.map { it.first }); assertTrue(r[2].second.contains(227, 77))
+        assertEquals("m.naver.com", com.johun.ddalkkak.agent.Judge.address(listOf(UiElement(4, Box(0, 100, 900, 200), 0x200E.toChar() + "m.naver.com", "", "android.widget.EditText", true, true, false, false)), 2000))
     }
 
     @Test fun appNotesAndUrl() {
