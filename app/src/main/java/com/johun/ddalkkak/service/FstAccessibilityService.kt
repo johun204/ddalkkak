@@ -294,13 +294,14 @@ class FstAccessibilityService : AccessibilityService() {
     fun resolveApp(name: String): Pair<String, String>? = AppResolver.resolve(this, name)
 
     /** 설정 바로가기(Plan.SETTINGS 키) — 설정 안을 헤매지 않고 그 화면부터 */
+    fun browsers(): List<String> = packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE), android.content.pm.PackageManager.MATCH_ALL).map { it.activityInfo.packageName }
+
     /** 웹 주소를 바로 연다: 지금 앱이 브라우저면 그 앱에서, 아니면 기본 브라우저에서. 같은 탭을 다시 쓰게 해 탭이 쌓이지 않게 한다 */
     fun openUrl(url: String, pkg: String?): Boolean {
         overlay.markOwnAction(2500)
         val uri = android.net.Uri.parse(if (url.startsWith("http")) url else "https://$url")
         fun go(p: String?) = runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(p).putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
-        val browsers = packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com")), android.content.pm.PackageManager.MATCH_ALL).map { it.activityInfo.packageName }
-        return (pkg != null && pkg in browsers && go(pkg)) || go(packageManager.resolveActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com")), 0)?.activityInfo?.packageName) || go(null)
+        return (pkg != null && pkg in browsers() && go(pkg)) || go(packageManager.resolveActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com")), 0)?.activityInfo?.packageName) || go(null)
     }
 
     fun openSetting(key: String): Boolean {

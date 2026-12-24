@@ -90,11 +90,11 @@ object AppResolver {
     /**
      * AI 에게 줄 앱 목록: 이름 + 폰이 아는 정보(만든 곳, 기본 앱인지). 이름만 주니 "삼성 인터넷"에 AABrowser 를 골랐다(12-24).
      */
-    fun described(ctx: Context): List<String> {
+    fun described(ctx: Context): List<Pair<String, String>> {
         val pm = ctx.packageManager
         fun handler(uri: String, action: String = Intent.ACTION_VIEW) = runCatching { pm.resolveActivity(Intent(action, android.net.Uri.parse(uri)), 0)?.activityInfo?.packageName }.getOrNull()
         val roles = mapOf(handler("https://example.com") to "웹 브라우저·인터넷", handler("tel:1", Intent.ACTION_DIAL) to "전화", runCatching { android.provider.Telephony.Sms.getDefaultSmsPackage(ctx) }.getOrNull() to "문자")
-        return installed(ctx).map { a -> a.label + note(a.pkg, roles[a.pkg]) }
+        return installed(ctx).map { a -> a.pkg to a.label + note(a.pkg, roles[a.pkg]) }
     }
 
     /** " (삼성, 기본 웹 브라우저·인터넷)" 같은 덧붙임. 알 것이 없으면 빈 글 */

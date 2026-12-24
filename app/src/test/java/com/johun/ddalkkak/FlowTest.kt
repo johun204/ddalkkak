@@ -175,6 +175,10 @@ class FlowTest {
         assertEquals(com.johun.ddalkkak.agent.Plan.Start.Url("m.naver.com", "브라우저"), P.start("주소:m.naver.com 앱:브라우저 (삼성, 기본 웹 브라우저·인터넷)"))
         assertEquals(com.johun.ddalkkak.agent.Plan.Start.Url("m.search.naver.com/search.naver?query=제주도+맛집", null), P.start("주소:m.search.naver.com/search.naver?query=제주도 맛집"))
         assertEquals(com.johun.ddalkkak.agent.Plan.Start.Here, P.start("주소:네이버"))
+        fun p(app: String, vararg s: String) = com.johun.ddalkkak.agent.Plan("g", com.johun.ddalkkak.agent.Plan.Start.App(app), s.toList(), "e").fromAddress { it == "브라우저" }
+        p("브라우저", "브라우저 실행", "주소창에 naver.com 입력하고 이동", "뉴스 메뉴 누르기").let { assertEquals(com.johun.ddalkkak.agent.Plan.Start.Url("naver.com", "브라우저"), it.start); assertEquals(listOf("뉴스 메뉴 누르기"), it.steps) }
+        assertEquals(com.johun.ddalkkak.agent.Plan.Start.Url("ko.m.wikipedia.org/wiki/세종대왕", "브라우저"), p("브라우저", "주소창 누르기", "ko.m.wikipedia.org/wiki/세종대왕 입력하고 엔터").start)
+        assertEquals(com.johun.ddalkkak.agent.Plan.Start.App("메모"), p("메모", "naver.com 입력").start); assertEquals(com.johun.ddalkkak.agent.Plan.Start.App("브라우저"), p("브라우저", "새 탭 누르기").start)
         val L = com.johun.ddalkkak.agent.Lines
         assertEquals("m.naver.com", (L.parse("url m.naver.com") as com.johun.ddalkkak.agent.Lines.Cmd.Act).action.text); assertNull(L.parse("url javascript:alert(1)")); assertNull(L.parse("url 네이버"))
     }

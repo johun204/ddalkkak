@@ -226,7 +226,9 @@ class Controller(private val app: App) {
     }
 
     /** 설치된 앱 이름(한 번만 읽음) */
-    private val appLabels by lazy { AppResolver.described(app) }
+    private val appLabels by lazy { AppResolver.described(app).map { it.second } }
+    /** 앱에 덧붙이는 정보: 점검 모델이 '삼성 브라우저'를 '삼성 인터넷'이 아니라고 보지 않게(12-24) */
+    private val notes by lazy { AppResolver.installed(app).associate { it.pkg to it.label }.let { names -> AppResolver.described(app).associate { (p, d) -> p to d.removePrefix(names[p].orEmpty()) } } }
 
     private suspend fun freshScreen(s: FstAccessibilityService): ScreenState =
         prefetched?.takeIf { System.currentTimeMillis() - it.second < 1500 }?.first?.also { prefetched = null } ?: s.readScreen(withShot = false)
@@ -361,7 +363,7 @@ class Controller(private val app: App) {
                 t.needPlan = false
                 progress(t, if (t.userSaid || t.replans == 0) Phrase.PLAN else Phrase.AGAIN)
                 t.plan = Judge.ambiguous(lastAlts, lastScores)?.takeIf { t.replans == 0 }
-                    ?.let { Plan(t.goal, Plan.Start.Here, emptyList(), "", choices = it) } ?: makePlan(t, screen, appName)
+                    ?.let { Plan(t.goal, Plan.Start.Here, emptyList(), "", choices = it) } ?: makePlan(t, screen, appName).fromAddress { n -> s.resolveApp(n)?.first in s.browsers() }
                 // 새 말로 다시 세운 계획의 목표(이전 일 + 새 말)가 이제 이 작업의 목표
                 if (t.userSaid) {
                     t.userSaid = false
@@ -916,7 +918,7 @@ class Controller(private val app: App) {
     private fun picture(x: ScreenState) = x.shot?.takeIf { engine.vision }?.let { SetOfMark.draw(it, x.elements, x.pip, if (x.elements.count { e -> e.cls == "Ocr" } >= 5) 864 else 1080) }
 
     /** 지금 어디인지: 앱·제목, 브라우저면 주소창의 주소까지(네이버에 와 있는 줄 모르고 자꾸 다시 들어가던 것, 12-24) */
-    private fun where(x: ScreenState) = Judge.whereText(appName(x.pkg), x.title, listOfNotNull(x.heading)) + Judge.address(x.elements, x.h)?.let { " · 지금 열린 페이지 $it" }.orEmpty()
+    private fun where(x: ScreenState) = Judge.whereText(appName(x.pkg) + (if (x.pkg != null && web(x)) notes[x.pkg].orEmpty() else ""), x.title, listOfNotNull(x.heading)) + Judge.address(x.elements, x.h)?.let { " · 지금 열린 페이지 $it" }.orEmpty()
 
     /** 내용을 못 읽는 화면이면 그림을 붙인다(서버가 그림을 볼 수 있을 때만) */
     suspend fun see(s: FstAccessibilityService, x: ScreenState): ScreenState {
@@ -942,7 +944,9 @@ class Controller(private val app: App) {
             // 웹페이지가 아직 하얗게 비어 있으면(막대만 보임) 뜰 때까지
             val blank = Elements.blind(next.elements, next.texts, next.h)
             // 웹페이지는 광고·그림이 계속 바뀌어 똑같아지지 않는다 → 내용이 보이면 두 번 보고 넘어간다
-            if (!blank && (next.sameAs(cur) || next.shot != null && cur.shot != null)) return next
+            // 새로 연 주소는 글이 몇 개만 떴으면 아직 뜨는 중
+            val loading = maxMs > 3000 && next.elements.count { it.cls == "Ocr" } < 8 && System.currentTimeMillis() - t0 < 5000
+            if (!blank && !loading && (next.sameAs(cur) || next.shot != null && cur.shot != null)) return next
             cur = next
         }
         return cur

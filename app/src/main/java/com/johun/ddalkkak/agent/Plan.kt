@@ -42,7 +42,19 @@ data class Plan(
         append("끝: $end")
     }
 
+    /**
+     * 브라우저를 열고 단계에 적힌 주소를 치는 계획이면, 그 주소에서 시작하는 계획으로 바꾼다(12-24: AI 가 단계엔 주소를 쓰면서 시작은 늘 앱으로 써서
+     * 전에 열어 둔 페이지에서 헤맸다). isBrowser = 그 이름의 앱이 브라우저인지
+     */
+    fun fromAddress(isBrowser: (String) -> Boolean): Plan {
+        val app = (start as? Start.App)?.name?.takeIf(isBrowser) ?: return this
+        val i = steps.indexOfFirst { ADDRESS.containsMatchIn(it) }.takeIf { it in 0..1 } ?: return this
+        val url = ADDRESS.find(steps[i])!!.value.trimEnd('.', ',', ')')
+        return copy(start = Start.Url(url, app), steps = steps.drop(i + 1).ifEmpty { listOf("페이지가 떴는지 보기") })
+    }
+
     companion object {
+        private val ADDRESS = Regex("""(https?://)?([a-z0-9-]+\.)+[a-z]{2,}(/[^\s‘’“”'"]*)?""")
         /** 설정 바로가기: 모델이 고르는 도구(키 → Android 설정 화면). 설정 안을 헤매지 않고 그 화면부터 연다 */
         val SETTINGS = linkedMapOf(
             "wifi" to (Settings.ACTION_WIFI_SETTINGS to "Wi-Fi"),
