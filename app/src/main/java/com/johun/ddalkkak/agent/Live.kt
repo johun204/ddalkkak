@@ -193,7 +193,7 @@ done 결과           (말한 일이 이 줄들로 끝나면 마지막 줄에. �
  */
 /** 번호 붙은 후보 고르기: "2", "2번", "두 번째", "둘째", "이번" → 0부터 센 순번 */
 object Pick {
-    /** 말이 후보 하나에만 들어 있거나 후보 하나만 품으면 그것("아니 정승우" → '정승우 검색해 줘') */
+    /** 말이 후보 하나에만 들어 있거나 후보 하나만 품으면 그것("아니 박민우" → '박민우 검색해 줘') */
     fun byWords(said: String, options: List<String>): Int? {
         val t = Judge.norm(said.trim().replace(Regex("^(아니야|아니요|아니|아냐|그거 말고|어|응|네)[ ,.]+"), "")).takeIf { it.length >= 2 } ?: return null
         return options.indices.filter { i -> Judge.norm(options[i]).let { it.contains(t) || t.contains(it) } }.singleOrNull()

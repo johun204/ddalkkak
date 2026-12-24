@@ -1,12 +1,12 @@
 package com.johun.ddalkkak.agent
 
 /**
- * 소리가 비슷한 이름 찾기("정승우"↔"정승호", "예원"↔"예은"). 이름 목록은 두지 않고, 그때 화면·바로 앞 대화·인식 후보에 있는 글자와만 견준다.
+ * 소리가 비슷한 이름 찾기("박민우"↔"박민호", "지원"↔"지은"). 이름 목록은 두지 않고, 그때 화면·바로 앞 대화·인식 후보에 있는 글자와만 견준다.
  * 고르는 것은 여기서 하지 않는다 — 비슷한 이름이 있으면 사용자에게 묻는다(사용자 12-23).
  */
 object Names {
     private fun hangul(s: String) = s.isNotEmpty() && s.all { it in '가'..'힣' }
-    /** "예원이" → "예원" */
+    /** "지원이" → "지원" */
     private fun base(n: String) = if (n.length == 3 && n.endsWith("이")) n.dropLast(1) else n
     private fun jamo(c: Char) = (c - '가').let { Triple(it / 588, it % 588 / 28, it % 28) }
 

@@ -129,11 +129,11 @@ class FlowTest {
 
     @Test fun soundAlikeNames() {
         val N = com.johun.ddalkkak.agent.Names
-        assertTrue(N.alike("정승우", "정승호")); assertTrue(N.alike("예원", "예은")); assertTrue(N.alike("예원이", "예은")); assertTrue(N.alike("서연", "서현"))
-        assertFalse(N.alike("정승우", "정승우")); assertFalse(N.alike("정승우", "김도윤")); assertFalse(N.alike("민지", "민수")); assertFalse(N.alike("예원", "예원이네"))
-        assertEquals(listOf("정승우"), N.near("정승호", listOf("친구 12", "정승우 프로필", "정승호", "김민지")))
-        assertEquals(listOf("예원"), N.near("예은", listOf("카카오톡에서 예원이한테 메시지")))
-        assertTrue(N.seen("정승호", listOf("프로필 명 정승호 abc"))); assertFalse(N.seen("정승호", listOf("정승우")))
+        assertTrue(N.alike("박민우", "박민호")); assertTrue(N.alike("지원", "지은")); assertTrue(N.alike("지원이", "지은")); assertTrue(N.alike("서연", "서현"))
+        assertFalse(N.alike("박민우", "박민우")); assertFalse(N.alike("박민우", "김도윤")); assertFalse(N.alike("민지", "민수")); assertFalse(N.alike("지원", "지원이네"))
+        assertEquals(listOf("박민우"), N.near("박민호", listOf("친구 12", "박민우 프로필", "박민호", "김민지")))
+        assertEquals(listOf("지원"), N.near("지은", listOf("카카오톡에서 지원이한테 메시지")))
+        assertTrue(N.seen("박민호", listOf("프로필 명 박민호 abc"))); assertFalse(N.seen("박민호", listOf("박민우")))
     }
 
     @Test fun wordsOnScreen() {
@@ -184,17 +184,17 @@ class FlowTest {
     }
 
     @Test fun pickByWords() {
-        val o = listOf("카카오톡에서 정승우 검색해줘", "카카오톡에서 정승호 검색해 줘")
-        assertEquals(0, com.johun.ddalkkak.agent.Pick.byWords("아니 정승우", o)); assertEquals(1, com.johun.ddalkkak.agent.Pick.byWords("정승호", o))
+        val o = listOf("카카오톡에서 박민우 검색해줘", "카카오톡에서 박민호 검색해 줘")
+        assertEquals(0, com.johun.ddalkkak.agent.Pick.byWords("아니 박민우", o)); assertEquals(1, com.johun.ddalkkak.agent.Pick.byWords("박민호", o))
         assertNull(com.johun.ddalkkak.agent.Pick.byWords("카카오톡", o)); assertNull(com.johun.ddalkkak.agent.Pick.byWords("아니", o)); assertNull(com.johun.ddalkkak.agent.Pick.byWords("다른 거", o))
     }
 
     @Test fun nameFlow() {
         fun plan(vararg l: String) = com.johun.ddalkkak.agent.Plan.parse(l.joinToString(System.lineSeparator()), "x")!!
-        assertEquals("정승우", plan("목표 카카오톡에서 정승우 검색", "시작 앱:카카오톡", "단계 검색 누르기 > 정승우 입력", "끝 정승우가 보임", "이름 정승우", "마침 찾았어요").name)
+        assertEquals("박민우", plan("목표 카카오톡에서 박민우 검색", "시작 앱:카카오톡", "단계 검색 누르기 > 박민우 입력", "끝 박민우가 보임", "이름 박민우", "마침 찾았어요").name)
         assertEquals("", plan("목표 와이파이 화면", "시작 설정:wifi", "단계 보기", "이름 없음").name)
-        assertEquals(com.johun.ddalkkak.agent.Lines.Cmd.NoName("정승호"), com.johun.ddalkkak.agent.Lines.parse("noname 정승호"))
-        assertEquals("‘정승호’가 안 보여요. 이름이 맞아요?", com.johun.ddalkkak.agent.Phrase.noName("정승호", false))
+        assertEquals(com.johun.ddalkkak.agent.Lines.Cmd.NoName("박민호"), com.johun.ddalkkak.agent.Lines.parse("noname 박민호"))
+        assertEquals("‘박민호’가 안 보여요. 이름이 맞아요?", com.johun.ddalkkak.agent.Phrase.noName("박민호", false))
         assertEquals(true, com.johun.ddalkkak.agent.Ear.parse("지시")); assertEquals(false, com.johun.ddalkkak.agent.Ear.parse(" 아님.")); assertNull(com.johun.ddalkkak.agent.Ear.parse("?"))
     }
 
@@ -272,7 +272,7 @@ class FlowTest {
 
     @Test fun httpOnlyForPrivateHosts() {
         val R = com.johun.ddalkkak.engine.RemoteApiEngine
-        listOf("http://192.168.0.5:8080/v1", "http://10.0.0.2/v1", "http://172.20.1.1/v1", "http://100.73.70.72:1234/v1", "http://localhost:11434/v1",
+        listOf("http://192.168.0.5:8080/v1", "http://10.0.0.2/v1", "http://172.20.1.1/v1", "http://100.100.1.2:1234/v1", "http://localhost:11434/v1",
             "http://macmini.local/v1", "http://my-mac.tail1234.ts.net/v1", "https://api.example.com/v1", "http://[::1]:8000/v1").forEach { assertFalse(it, R.insecureHttp(it)) }
         listOf("http://api.example.com/v1", "http://8.8.8.8/v1", "http://172.32.0.1/v1", "http://100.128.0.1/v1").forEach { assertTrue(it, R.insecureHttp(it)) }
     }
@@ -319,9 +319,9 @@ class FlowTest {
     @Test fun sameElementOnlyWhenUnique() {
         val E = com.johun.ddalkkak.agent.Executor
         fun el(m: Int, t: String, y: Int) = UiElement(m, Box(0, y, 100, y + 50), t, "", "View", true, false, false)
-        val old = el(3, "이명근", 100)
-        assertEquals(300, E.same(old, listOf(el(1, "이명근", 300), el(2, "이명금", 400)))!!.box.t) // 밀려난 자리에서 다시 찾음
-        assertNull(E.same(old, listOf(el(1, "이명근", 300), el(2, "이명근", 400)))) // 같은 이름 둘이면 누르지 않음
+        val old = el(3, "홍길동", 100)
+        assertEquals(300, E.same(old, listOf(el(1, "홍길동", 300), el(2, "홍길둥", 400)))!!.box.t) // 밀려난 자리에서 다시 찾음
+        assertNull(E.same(old, listOf(el(1, "홍길동", 300), el(2, "홍길동", 400)))) // 같은 이름 둘이면 누르지 않음
         assertNull(E.same(old, listOf(el(1, "M.G. LEE", 100))))
     }
 
@@ -452,7 +452,7 @@ class FlowTest {
         assertNull(Judge.ambiguous(listOf("카메라 켜 줘", "캘린더 켜 줘"), listOf(0.9f, 0.3f)))
         assertNull(Judge.ambiguous(listOf("카메라 켜 줘", "카메라 켜줘"), listOf(0.5f, 0.49f)))
         assertNull(Judge.ambiguous(listOf("카메라 켜 줘", "캘린더 켜 줘"), emptyList()))
-        assertNull(Judge.ambiguous(listOf("정승호 찾아줘", "정승호 찾아 줘 정"), listOf(0.5f, 0.45f))); assertNull(Judge.ambiguous(listOf("메시지 보내줘", "메시지 보내죠"), listOf(0.5f, 0.45f)))
+        assertNull(Judge.ambiguous(listOf("박민호 찾아줘", "박민호 찾아 줘 정"), listOf(0.5f, 0.45f))); assertNull(Judge.ambiguous(listOf("메시지 보내줘", "메시지 보내죠"), listOf(0.5f, 0.45f)))
         assertEquals(2, Judge.ambiguous(listOf("블루투스 켜 줘", "블루투스 꺼 줘"), listOf(0.5f, 0.45f))!!.size)
         assertEquals(listOf("릴스 눌러 (0.58)", "뉴스"), Judge.altsText(listOf("릴스 눌러", "뉴스"), listOf(0.58f)))
         // 실사용 로그(12-22): 이 폰의 인식 점수는 모두 0.00 → 점수로 되묻지 않고 붙이지도 않는다

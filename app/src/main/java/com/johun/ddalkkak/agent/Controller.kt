@@ -839,7 +839,7 @@ class Controller(private val app: App) {
             cmd == QuickCommand.Cmd.Stop -> { p.complete(Answer(buttons.lastIndex, null)); stopNow() }
             n > 0 && Pick.number(t, n) != null -> p.complete(Answer(Pick.number(t, n)!!, null))
             // 되묻기처럼 버튼이 말 자체인 카드: 그 말(의 일부)을 말해도 고른다("캘린더" → '캘린더 켜 줘')
-            // "아니 정승우"처럼 앞에 붙은 말은 떼고 본다
+            // "아니 박민우"처럼 앞에 붙은 말은 떼고 본다
             n > 0 && Pick.byWords(t, buttons.take(n)) != null -> p.complete(Answer(Pick.byWords(t, buttons.take(n))!!, null))
             n > 0 && pr?.input != true && Regex("^(아니|아냐|없어|다른|그거 말고)").containsMatchIn(t) -> p.complete(Answer(n, null))
             n > 0 && pr?.input != true -> {} // 번호 카드에선 '1' 같은 버튼 이름 부분 일치로 고르지 않는다
