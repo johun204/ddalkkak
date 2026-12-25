@@ -189,7 +189,7 @@ private fun LogRow(e: Entry, expanded: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val failed = LogText.failed(e.result)
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-        Item(if (failed) R.drawable.ic_s_info else R.drawable.ic_s_check, e.said, LogText.result(e.result), LogText.ago(e.time), tint = if (failed) cs.error else cs.primary)
+        Item(if (failed) R.drawable.ic_s_info else R.drawable.ic_s_check, e.said, LogText.result(e.result), LogText.ago(e.time), tint = if (failed) cs.error else cs.primary, subLines = if (expanded) Int.MAX_VALUE else 2)
         val did = e.steps.filterNot { s -> listOf("계획", "새 말", "고름").any { s.startsWith(it) } }
         if (expanded && did.isNotEmpty()) Column(Modifier.padding(start = 52.dp, end = 17.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             did.forEachIndexed { i, s -> Text("${i + 1}. $s", fontSize = 13.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant) }
@@ -199,7 +199,7 @@ private fun LogRow(e: Entry, expanded: Boolean, onClick: () -> Unit) {
 
 /** 기록에 보이는 글(테스트하기 쉽게 따로) */
 object LogText {
-    fun failed(r: String) = listOf("막힘", "부분 완료", "확인 필요").any { r.startsWith("$it: ") } || r.contains("실패") || r.contains("못")
+    fun failed(r: String) = listOf("막힘", "부분 완료", "확인 필요").any { r.startsWith("$it: ") } || r.length < 60 && (r.contains("실패") || r.contains("못")) // 긴 것은 정리한 답이라 낱말로 가리지 않는다
     fun result(r: String) = if (r.startsWith("막힘: ")) "끝까지 못 했어요. " + r.removePrefix("막힘: ").take(60) else r.removePrefix("부분 완료: ").removePrefix("확인 필요: ")
     fun ago(t: Long, now: Long = System.currentTimeMillis()): String {
         val m = (now - t) / 60_000

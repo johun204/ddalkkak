@@ -123,6 +123,26 @@ object ScreenReader {
             System.currentTimeMillis() - t0, title, els.map { it.label }.let { ls -> plain.filter { p -> ls.none { it.contains(p) } } }, heading)
     }
 
+    /** 보이는 글을 위에서 아래로, 자르지 않고(답을 쓰려고 읽을 때). 알림창처럼 화면을 덮은 창이 있으면 그 아래 앱의 글은 뺀다 */
+    fun pageText(svc: AccessibilityService, ownPkg: String, w: Int, h: Int): List<String> {
+        val out = LinkedHashSet<String>()
+        fun walk(n: AccessibilityNodeInfo, d: Int) {
+            if (d > 60 || !n.isVisibleToUser || n.isPassword) return
+            n.text?.toString().orEmpty().ifBlank { n.contentDescription?.toString().orEmpty() }.replace(Regex("\\s+"), " ").trim().takeIf { it.isNotEmpty() && !ID_LIKE.matches(it) }?.let { out += it.take(600) }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, d + 1) }
+        }
+        for (win in runCatching { svc.windows }.getOrDefault(emptyList()).sortedByDescending { it.layer }) {
+            if (win.isInPictureInPictureMode || win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD || win.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue
+            val root = win.root ?: continue
+            if (root.packageName?.toString() == ownPkg) continue
+            val r = Rect().also { win.getBoundsInScreen(it) }
+            if (r.height() < h / 4) continue // 상태 표시줄
+            walk(root, 0)
+            if (r.height() > h * 8 / 10 && r.width() > w * 8 / 10) break
+        }
+        return out.toList()
+    }
+
     /** 화면의 모든 글자(누를 수 없는 글 포함) — 승인 판단을 흔드는 문구 검사·채점용 */
     fun allText(n: AccessibilityNodeInfo?, depth: Int = 0): List<String> {
         if (n == null || depth > 40) return emptyList()

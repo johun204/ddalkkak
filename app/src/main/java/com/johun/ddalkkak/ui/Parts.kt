@@ -39,14 +39,14 @@ fun Line() = HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(al
 
 /** 한 줄: 아이콘 · 이름(설명) · 지금 값. 누르면 onClick */
 @Composable
-fun Item(icon: Int?, title: String, sub: String? = null, value: String? = null, arrow: Boolean = false, tint: Color = MaterialTheme.colorScheme.primary,
+fun Item(icon: Int?, title: String, sub: String? = null, value: String? = null, arrow: Boolean = false, tint: Color = MaterialTheme.colorScheme.primary, subLines: Int = Int.MAX_VALUE,
          onClick: (() -> Unit)? = null, end: (@Composable () -> Unit)? = null) {
     val cs = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).heightIn(min = 58.dp).padding(horizontal = 17.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { Ic(icon, tint); Spacer(Modifier.width(14.dp)) }
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 16.sp)
-            if (!sub.isNullOrBlank()) Text(com.johun.ddalkkak.agent.Phrase.keep(sub), fontSize = 13.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant)
+            if (!sub.isNullOrBlank()) Text(com.johun.ddalkkak.agent.Phrase.keep(sub), fontSize = 13.sp, lineHeight = 18.sp, color = cs.onSurfaceVariant, maxLines = subLines, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         if (value != null) Text(value, Modifier.padding(start = 10.dp), fontSize = 14.sp, color = cs.onSurfaceVariant, textAlign = TextAlign.End)
         end?.invoke()

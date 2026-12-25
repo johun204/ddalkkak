@@ -37,11 +37,16 @@ object Ear {
     /** doing = 지금 하는 일(없으면 방금 끝낸 일), asked = 화면에 띄운 질문 */
     fun user(heard: String, alts: List<String>, doing: String?, busy: Boolean, asked: String?, where: String) = buildString {
         doing?.let { append(if (busy) "[하던 일] " else "[방금 끝낸 일] ").appendLine(it) }
+        // 답을 막 해 준 뒤엔 이어서 묻는 말이 잦다("우산 필요할까"를 혼잣말로 넘긴 일, 12-26)
+        if (!busy && doing?.contains(ANSWERED) == true) appendLine("[상황] 조수가 방금 위처럼 답을 말해 주었다. 그 부탁이나 답에 이어지는 물음·부탁이면 짧아도 지시다(날씨를 답한 뒤 \"몇 시부터 와\", 메일을 정리한 뒤 \"첫 번째 거 자세히\"). 감탄이나 다른 사람에게 하는 말은 아님.")
         asked?.let { append("[물어본 것] ").appendLine(it) }
         append("[지금 화면] ").appendLine(where)
         append("[들린 말] ").append(heard)
         alts.filter { it != heard }.take(3).takeIf { it.isNotEmpty() }?.let { append("   (다르게 들으면: ").append(it.joinToString(" / ")).append(")") }
     }
+
+    /** 방금 끝낸 일에 붙이는 답 표시 */
+    const val ANSWERED = "(내 답:"
 
     enum class Kind(val word: String) { Order("지시"), Stop("멈춤"), Not("아님") }
 

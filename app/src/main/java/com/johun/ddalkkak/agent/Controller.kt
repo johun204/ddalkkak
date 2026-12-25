@@ -68,9 +68,13 @@ class Turn(goal: String, val startedAt: Long) {
     var notYet: String? = null
     /** 점검은 아직인데 AI 가 끝났다고 한 횟수 */
     var doubted = 0
+    /** 사용자에게 정리해 알려 줄 것(없으면 빈 글)과 지금까지 화면에서 읽은 글 */
+    var want = ""
+    val notes = LinkedHashSet<String>()
 }
 
-data class Result(val status: String, val text: String, val steps: Int = 0, val modelCalls: Int = 0)
+/** info = 화면을 읽고 정리한 답(답변 창에 보여 준다) */
+data class Result(val status: String, val text: String, val steps: Int = 0, val modelCalls: Int = 0, val info: Boolean = false)
 
 /** 작업 중 사용자 터치: 같은 앱·같은 창 제목이면 화면에 별 변화가 없던 것 → 묻지 않고 이어감. */
 object TouchPolicy {
@@ -248,7 +252,7 @@ class Controller(private val app: App) {
         turnJob?.join()
         val e = app.store.log.value.firstOrNull()?.takeIf { it.time > before } ?: return Result("막힘", "처리 기록 없음")
         val status = e.result.substringBefore(": ", "").takeIf { it in setOf("막힘", "부분 완료", "확인 필요") }
-            ?: if (e.result.contains("실패") || e.result.contains("못")) "막힘" else "완료"
+            ?: if (com.johun.ddalkkak.ui.LogText.failed(e.result)) "막힘" else "완료"
         return Result(status, e.result, e.steps.count { !it.startsWith("계획") }) // 단계 = 실제 동작 수(계획 줄 제외)
     }
 
@@ -266,17 +270,18 @@ class Controller(private val app: App) {
             return
         }
         when (cmd) {
-            QuickCommand.Cmd.Stop, QuickCommand.Cmd.NothingMore -> { if (live) endVoice(); return }
+            QuickCommand.Cmd.Stop, QuickCommand.Cmd.NothingMore -> { if (live) endVoice(); svc?.overlay?.hideOperating(); return }
             QuickCommand.Cmd.Yes, QuickCommand.Cmd.No, QuickCommand.Cmd.Continue -> return
             null -> {}
         }
         val s = svc ?: return say("접근성 서비스가 꺼져 있어요")
+        s.overlay.closeAnswer()
         s.overlay.goal(t); s.overlay.banner(Phrase.PLAN)
         if (!unlockIfNeeded(s)) return
         val screen = freshScreen(s)
         turnJob = scope.launch {
             val r = runGoal(t, start, screen)
-            say(Phrase.end(r), done = r.status == "완료")
+            if (r.info) tell(t, r.text) else say(Phrase.end(r), done = r.status == "완료")
         }
     }
 
@@ -297,7 +302,18 @@ class Controller(private val app: App) {
         s0.overlay.showOperating()
         if (uiForeground) stepAside.tryEmit(Unit)
         val steps = mutableListOf<String>()
-        val r = try { loop(t, firstScreen, steps) }
+        val r = try {
+            var r = loop(t, firstScreen, steps)
+            // 알고 싶은 것이 있는 부탁이면 화면을 연 것으로 끝내지 않고, 읽고 정리해 답한다(사용자 12-26)
+            var moves = 0
+            while (t.want.isNotEmpty() && !r.info && (r.status == "완료" || r.status == "확인 필요" && r.text != "취소했어요")) {
+                val more = gather(t, steps, last = moves >= 2) { r = it } ?: break
+                moves++; t.needPlan = true; t.notYet = null
+                if (more.isNotEmpty()) t.replanWhy = "지금까지 읽은 것으로는 답하기에 모자라다. 더 필요한 것: $more. 지금 화면에서 이어서 그것을 연다(시작 지금)"
+                r = loop(t, null, steps)
+            }
+            r
+        }
         catch (e: CancellationException) { Result("부분 완료", "멈췄어요") }
         catch (e: Exception) { Result("막힘", "오류: ${e.message}") }
         finally {
@@ -309,11 +325,11 @@ class Controller(private val app: App) {
             idleUntil = System.currentTimeMillis() + afterDoneMs // 작업이 끝나면 5초만 더 듣는다
         }
         val res = r.copy(steps = t.step, modelCalls = t.modelCalls)
-        lastGoal = goal
+        lastGoal = goal + if (r.info) " ${Ear.ANSWERED} ${r.text.lines().joinToString(" ").take(150)})" else ""
         synchronized(recent) {
             // 대화 한 쌍: 사용자가 한 말 / 딸깍이 실제로 한 동작과 결과(동작까지 있어야 "한 번 더" 같은 짧은 말을 모델이 이어받는다, 12-22)
             val did = steps.filterNot { s -> listOf("계획", "새 말", "고름", "작은 창 옆").any { s.startsWith(it) } }.take(6).joinToString(", ").ifBlank { "(조작 없음)" }
-            recent.addLast("사용자: \"$goal\" / 딸깍: $did → ${res.status}${res.text.takeIf { it.isNotBlank() }?.let { ": ${it.take(60)}" }.orEmpty()}")
+            recent.addLast("사용자: \"$goal\" / 딸깍: $did → ${res.status}${res.text.takeIf { it.isNotBlank() }?.let { ": ${it.take(if (res.info) 700 else 60)}" }.orEmpty()}")
             while (recent.size > 3) recent.removeFirst()
         }
         app.store.add(Entry(said = goal, result = (if (res.status == "완료") "" else "${res.status}: ") + res.text.ifBlank { "했어요" }, steps = steps, ms = t.firstActionMs ?: -1))
@@ -391,7 +407,8 @@ class Controller(private val app: App) {
                 if (t.mailbox.isNotEmpty()) continue // 계획 세우는 사이 또 말함 → 그 말까지 넣어 다시
                 steps += "계획: ${t.plan.summary()}"
                 Log.i("FST_LIVE", "계획 '${t.goal}'${if (t.plan.name.isEmpty()) "" else " [이름 ${t.plan.name}]"}: ${t.plan.text().replace('\n', '⏎')} · 시작 ${t.plan.start}")
-                t.plan.answer?.let { return Result("완료", it) }
+                t.plan.answer?.let { return Result("완료", it, info = it.length > 40) }
+                if (t.userSaid || t.plan.want.isNotEmpty()) t.want = t.plan.want
                 // 들린 말이 애매하면 실행하지 않고 되묻는다 → 고른 말로 다시 설계
                 if (t.plan.choices.isNotEmpty()) {
                     val a = ask(Phrase.heardAsk(t.plan.choices), "", t.plan.choices + "멈추기", numbered = t.plan.choices.size)
@@ -726,7 +743,7 @@ class Controller(private val app: App) {
             val ctx = Plan.context(Judge.altsText(lastAlts, lastScores).filter { it != t.goal }, screen.describe(), synchronized(recent) { recent.toList() })
             Log.i("FST_LIVE", "계획 맥락: " + ctx.replace('\n', '⏎').take(400))
             engine.call(EngineRequest(Plan.SYSTEM, Plan.user(t.goal + Judge.altsText(lastAlts, lastScores).filter { it != t.goal }.takeIf { it.isNotEmpty() }?.let { "   (음성 인식, 다른 후보: ${it.joinToString(" / ")})" }.orEmpty(),
-                where(screen), appLabels) + ctx + feedback, maxOutputTokens = 160, timeoutMs = 12_000))
+                where(screen), appLabels) + ctx + feedback, maxOutputTokens = 360, timeoutMs = 15_000))
         }.getOrNull().orEmpty()
         val plan = Plan.parse(raw, t.goal) ?: return Plan.fallback(t.goal).also { Log.i("FST_LIVE", "계획 틀 못 지킴: ${raw.take(120)}") }
         if (plan.choices.isEmpty()) return plan
@@ -907,7 +924,68 @@ class Controller(private val app: App) {
         voice.stopSpeaking()
         svc?.overlay?.subtitle(null)
         svc?.overlay?.listening(false)
-        if (turn == null) { svc?.overlay?.hideOperating(); AgentService.stop(app) }
+        if (turn == null) { svc?.overlay?.rest(); AgentService.stop(app) } // 답변 창은 닫을 때까지 남긴다
+    }
+
+    /** 정리한 답을 답변 창에 보여 주고(닫을 때까지 남는다), 켜져 있으면 읽어 준다. 읽을 시간만큼 더 듣는다 */
+    private fun tell(q: String, text: String) {
+        Log.i("FST_LIVE", "답변: ${text.length}자 ${text.lines().size}줄")
+        svc?.overlay?.let { o -> wireTyping(o); o.answer(q, text) { if (!live && turn == null) o.hideOperating() } }
+        if (live && afterDoneMs > 0) idleUntil = System.currentTimeMillis() + afterDoneMs + (text.length * 50L).coerceAtMost(15_000)
+        if (live && app.prefs.speakResults) speakJob = scope.launch { voice.speak(text) }
+    }
+
+    /**
+     * 화면을 읽고 답을 쓴다. 답이 나오면 done 으로 넘기고 null. 다른 화면이 필요하면 무엇이 필요한지, 그사이 사용자가 새로 말했으면 빈 글.
+     */
+    private suspend fun gather(t: Turn, steps: MutableList<String>, last: Boolean, done: (Result) -> Unit): String? {
+        for (page in 0 until PAGES) {
+            if (t.mailbox.isNotEmpty()) return ""
+            val s = svc ?: return null.also { done(Result("막힘", "접근성 서비스 연결이 끊겼어요")) }
+            progress(t, Phrase.READ)
+            val x = stableScreen(s, see(s, s.readScreen(withShot = false)))
+            val before = t.notes.size
+            t.notes += "— ${where(x)}"
+            t.notes += if (web(x)) x.allLabels.filter { it.isNotBlank() } else com.johun.ddalkkak.screen.ScreenReader.pageText(s, app.packageName, x.w, x.h)
+            val fresh = t.notes.size > before
+            val end = last && (page == PAGES - 1 || !fresh) || page == PAGES - 1 || page > 0 && !fresh // 더 내려도 새 글이 없으면 그만 본다
+            val talk = synchronized(recent) { recent.toList() }
+            val read = t.notes.joinToString(System.lineSeparator()).takeLast(9000)
+            suspend fun write(odd: List<String> = emptyList(), giveUp: Boolean = false) = runCatching {
+                t.modelCalls++
+                engine.call(EngineRequest(Reply.SYSTEM, Reply.user(t.goal, t.want, talk, read, end && !giveUp, odd, giveUp), if (web(x) && engine.vision) x.shot?.let { SetOfMark.draw(it, emptyList(), x.pip, 864) } else null, maxOutputTokens = 700, timeoutMs = 45_000))
+            }.getOrNull()?.let(Reply::parse)
+            var next = write() ?: return null.also { done(Result("막힘", "화면은 열었는데 내용을 정리하지 못했어요")) }
+            // 숫자·날짜가 읽은 글에 정말 있는지 앱이 대조한다. 없으면 다시 쓰게 하고, 그래도 있으면 더 읽거나 밝힌다
+            val known = (listOf(read, t.goal, Reply.now()) + talk).joinToString(" ")
+            for (k in 0 until 2) {
+                val bad = (next as? Reply.Next.Say)?.let { Reply.odd(it.text, known) + Reply.foreign(it.text, known) }.orEmpty()
+                if (bad.isEmpty()) break
+                Log.i("FST_LIVE", "읽은 글에 없는 값 ${bad.size}개 → 다시 쓰기")
+                next = write(bad) ?: break
+            }
+            // "못 찾았어요, 탭을 눌러 보세요"는 답이 아니다: 더 볼 길이 있으면 직접 간다
+            if (!last && (next as? Reply.Next.Say)?.let { Reply.gaveUp(it.text) } == true) {
+                val again = write(giveUp = true)
+                next = if (again == null || again is Reply.Next.Say && Reply.gaveUp(again.text)) Reply.Next.Go("${t.want} (지금 화면에는 없음 — 알맞은 탭·항목을 누르거나 검색)") else again
+                Log.i("FST_LIVE", "못 찾았다는 답 → 더 찾기")
+            }
+            val left = (next as? Reply.Next.Say)?.let { Reply.odd(it.text, known) }.orEmpty()
+            if (left.isNotEmpty()) next = if (!end) Reply.Next.Down else Reply.Next.Say((next as Reply.Next.Say).text + System.lineSeparator() + "※ ${left.joinToString(", ")}: 읽은 글에 그대로 적혀 있던 값은 아니에요.")
+            Log.i("FST_LIVE", "정리 ${page + 1}쪽(글 ${t.notes.size}줄): " + when (val n = next) { is Reply.Next.Say -> "답 ${n.text.length}자"; is Reply.Next.Go -> "이동 ${n.why}"; Reply.Next.Down -> "아래"; Reply.Next.Wait -> "기다림" })
+            when (val n = next) {
+                is Reply.Next.Say -> { steps += "읽고 정리"; done(Result("완료", n.text, info = true)); return null }
+                is Reply.Next.Go -> if (!last) return n.why
+                Reply.Next.Wait -> if (!end) { delay(2000); steps += "기다리기"; continue }
+                Reply.Next.Down -> {}
+            }
+            if (end) break
+            steps += "더 읽기"
+            Executor(s).exec(Action("scroll", direction = "down"), x, null)
+            s.settle(maxMs = 1500)
+        }
+        done(Result("막힘", "필요한 내용을 찾지 못했어요"))
+        return null
     }
 
     /** 자막으로 보여 주고, 듣는 중이면 소리로도(quiet 면 자막만 — 동작만 한 '했어요'는 말하지 않아 다음 말을 바로 받는다). */
@@ -971,6 +1049,8 @@ class Controller(private val app: App) {
 
     companion object {
         const val MAX_STEPS = 25
+        /** 답을 쓰려고 한 화면을 내려 보는 최대 쪽수 */
+        private const val PAGES = 4
         const val CANCELLED = "취소했어요"
         /** 결과가 화면에 나타나는 동작: 끝났다고 해도 화면으로 확인한다(밀기·기다리기는 화면으로 알 수 없다) */
         private val SHOWS = setOf("tap", "type", "long_press", "open_url", "open_app", "open_setting")

@@ -208,11 +208,11 @@ class Overlay(private val ctx: Context) {
     /** 지금 상태에 맞는 줄만 보인다(새로 나오는 줄은 살짝 떠오르게) */
     private fun layoutPanel() {
         fun View.show(on: Boolean) { if (on != (visibility == View.VISIBLE)) { visibility = if (on) View.VISIBLE else View.GONE; if (on) rise() } }
-        foot?.show(expanded || typing || answerTo != null)
+        foot?.show(expanded || typing || answerTo != null || answering)
         val big = card == null && (goal == null || expanded)
         wave?.show(hearing && !typing && big)
         mini?.show(hearing && !typing && !big)
-        if (answerTo == null) field?.hint = if (goal == null) "말하거나 여기에 입력" else "더 시킬 일이 있나요?"
+        if (answerTo == null) field?.hint = if (answering) "이어서 물어보세요" else if (goal == null) "말하거나 여기에 입력" else "더 시킬 일이 있나요?"
         goalText?.let { it.text = goal; it.visibility = if (goal == null || card != null) View.GONE else View.VISIBLE }
     }
 
@@ -368,7 +368,7 @@ class Overlay(private val ctx: Context) {
         stopTyping()
         listOf(border, marks, banner).forEach { v -> v?.let { runCatching { wm.removeView(it) } } }
         main.removeCallbacks(nextPhrase)
-        border = null; marks = null; banner = null; bannerText = null; wave = null; mini = null; field = null; shape = null; goalText = null; foot = null; goal = null; expanded = false; card = null; heard = null; stopBtn = null; cardOnly = false
+        border = null; marks = null; banner = null; bannerText = null; wave = null; mini = null; field = null; shape = null; goalText = null; foot = null; goal = null; expanded = false; card = null; heard = null; stopBtn = null; cardOnly = false; answering = false
         onCursor { pointer?.let { runCatching { wm.removeView(it) } }; pointer = null }
         stopWatcher()
     }
@@ -535,12 +535,65 @@ class Overlay(private val ctx: Context) {
         if (typed && keyboard && !typing) startTyping()
     }
 
+    /** 정리한 답이 떠 있음(사용자 12-26: 조작으로 끝내지 말고 대화로 답하기). 닫거나 새로 시킬 때까지 남는다 */
+    private var answering = false
+
+    /** 답변 창: 통합 창이 커지며 물은 말과 답을 보여 준다. 길면 안에서 밀어 본다. 아래 입력칸으로 이어서 물을 수 있다 */
+    fun answer(question: String, text: String, onClose: () -> Unit) = ui {
+        dismissPrompt()
+        if (banner == null) { makePanel(); cardOnly = true }
+        val panel = banner ?: return@ui
+        val most = (ctx.resources.displayMetrics.heightPixels * 0.45).toInt()
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), dp(6), dp(4)) }
+        box.addView(object : android.widget.ScrollView(ctx) {
+            override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(most, View.MeasureSpec.AT_MOST))
+        }.apply {
+            background = GradientDrawable().apply { setColor(Color.parseColor("#14FFFFFF")); cornerRadius = dp(14).toFloat() }
+            addView(TextView(ctx).apply { this.text = com.johun.ddalkkak.agent.Phrase.keep(text); setTextColor(Color.parseColor("#E6EEF4")); textSize = 15f; setLineSpacing(0f, 1.3f); setPadding(dp(14), dp(12), dp(14), dp(13)) })
+        }, LinearLayout.LayoutParams(-1, -2))
+        val h = TextView(ctx).apply { setTextColor(Color.parseColor("#7DD3FC")); textSize = 13f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; visibility = View.GONE }
+        box.addView(h, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        box.addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            fun key(t: String, start: Int, f: () -> Unit) = addView(TextView(ctx).apply {
+                this.text = t; textSize = 14.5f; typeface = medium; gravity = Gravity.CENTER; setTextColor(Color.WHITE); setPadding(dp(8), dp(10), dp(8), dp(10))
+                background = GradientDrawable().apply { setColor(Color.parseColor("#1FFFFFFF")); cornerRadius = dp(14).toFloat() }
+                onRealTap(f)
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(start) })
+            key("복사", 0) { ctx.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("딸깍", text)) }
+            key("닫기", 8) { closeAnswer(); onClose() }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        main.removeCallbacks(nextPhrase)
+        bannerText?.let { it.animate().cancel(); it.alpha = 1f; it.translationY = 0f; sayBefore = com.johun.ddalkkak.agent.Phrase.LISTEN; it.maxLines = 2; it.textSize = 15f; it.text = question }
+        shape?.done = true
+        expanded = false; answering = true
+        card = box; heard = h
+        stopBtn?.visibility = View.GONE
+        panel.background = glass(opaque = true)
+        panel.addView(box, 1)
+        layoutPanel()
+        box.rise()
+    }
+
+    fun closeAnswer() = ui { if (answering) dismissPrompt() }
+
+    /** 듣기가 끝남: 답변 창이 떠 있으면 그 창만 남기고 나머지 표시(테두리·커서·터치 감지)를 걷는다 */
+    fun rest() = ui {
+        if (!answering || banner == null) { hideOperating(); return@ui }
+        border?.stop()
+        listOf(border, marks).forEach { v -> v?.let { runCatching { wm.removeView(it) } } }
+        border = null; marks = null; goal = null; hearing = false; cardOnly = true
+        heard?.visibility = View.GONE // "듣고 있어요"가 남지 않게
+        onCursor { pointer?.let { runCatching { wm.removeView(it) } }; pointer = null }
+        stopWatcher(); layoutPanel()
+    }
+
     /** 카드가 통합 창 입력칸으로 답을 받는 중이면, 보낸 글을 여기로(모델·일반 명령으로 가지 않는다 — 비밀번호 포함) */
     private var answerTo: ((String) -> Unit)? = null
 
     fun dismissPrompt() = ui {
         val box = card ?: return@ui
-        card = null; heard = null
+        card = null; heard = null; answering = false
         banner?.let { it.removeView(box); it.background = glass() }
         bannerText?.let { it.maxLines = 2; it.textSize = 15f; it.text = sayBefore } // 답한 뒤 질문이 남아 있지 않게
         stopBtn?.visibility = View.VISIBLE
