@@ -34,7 +34,7 @@ object Reply {
         append("[알려 줄 것] ").appendLine(want)
         appendLine("[읽은 내용]"); appendLine(notes)
         if (odd.isNotEmpty()) appendLine("방금 쓴 답의 ${odd.joinToString(", ")} 은(는) [읽은 내용]에 없다. 네 기억으로 쓴 것이면 빼고, 부탁에 꼭 필요한 값이면 답하지 말고 아래 또는 이동을 쓴다. 적힌 값으로 계산한 것이면 그대로 둔다.")
-        if (giveUp) appendLine("방금은 찾지 못했다거나 사용자가 직접 눌러 보라고 답했다. 누르는 것은 조수가 대신 할 수 있다. 어디로 가면 알 수 있는지 '이동 무엇을' 한 줄로 쓰거나, 더 내리면 되면 '아래' 한 줄로 쓴다.")
+        if (giveUp) appendLine("방금은 찾지 못했다거나 사용자가 직접 눌러 보라고 답했다. 누르는 것은 조수가 대신 할 수 있다. 부탁의 핵심을 이미 답할 수 있으면 못 찾았다는 말과 권유를 빼고 아는 것만으로 답을 다시 쓴다. 핵심을 모르면 어디로 가면 알 수 있는지 '이동 무엇을' 한 줄로 쓰거나, 더 내리면 되면 '아래' 한 줄로 쓴다.")
         if (last) append("더 볼 수 없다. 아래·이동 없이 지금 아는 만큼 답하고, 모르는 것은 모른다고 한다.")
     }
 
@@ -66,10 +66,16 @@ object Reply {
     fun foreign(answer: String, notes: String): List<String> =
         Regex("""[\u4E00-\u9FFF]+|[A-Za-z]{4,}""").findAll(answer).map { it.value }.filter { !notes.contains(it, ignoreCase = true) }.distinct().toList()
 
-    /** 오늘 날짜와 시각: 이게 없으면 '내일'이 며칠인지 모른다 */
-    fun now(): String = java.text.SimpleDateFormat("yyyy년 M월 d일 EEEE a h시 m분", java.util.Locale.KOREA).format(java.util.Date())
+    /** 배터리 잔량(%). 컨트롤러가 넣어 준다 */
+    var battery: () -> Int? = { null }
 
-    private val GAVE_UP = Regex("내려야|내려 ?보|확인하려면|못 ?찾|찾지 못|확인하지 못|확인할 수 없|알 수 없|안 보여|보이지 않|나와 있지 않|안 떠|눌러 ?(보|주)|누르시면|이동하시|이동해서")
+    /** 지금 날짜·시각과 내일·모레가 며칠인지(작은 모델은 날짜 셈을 자주 틀린다: "모레(일요일)", 12-26), 배터리 */
+    fun now(t: Long = System.currentTimeMillis()): String {
+        fun f(p: String, day: Int = 0) = java.text.SimpleDateFormat(p, java.util.Locale.KOREA).format(java.util.Date(t + day * 86_400_000L))
+        return f("yyyy년 M월 d일 EEEE a h시 m분") + " (내일 ${f("M월 d일 EEEE", 1)}, 모레 ${f("M월 d일 EEEE", 2)})" + battery()?.let { ", 폰 배터리 $it%" }.orEmpty()
+    }
+
+    private val GAVE_UP = Regex("확인되지 않|표시되지 않|있지 않|참고하시|내려야|내려 ?보|확인하려면|못 ?찾|찾지 못|확인하지 못|확인할 수 없|알 수 없|안 보여|보이지 않|나와 있지 않|안 떠|눌러 ?(보|주)|누르시면|이동하시|이동해서")
     /** 못 찾았다거나 사용자에게 떠넘기는 답 */
     fun gaveUp(t: String) = GAVE_UP.containsMatchIn(t)
 

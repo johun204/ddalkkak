@@ -125,10 +125,10 @@ object ScreenReader {
 
     /** 보이는 글을 위에서 아래로, 자르지 않고(답을 쓰려고 읽을 때). 알림창처럼 화면을 덮은 창이 있으면 그 아래 앱의 글은 뺀다 */
     fun pageText(svc: AccessibilityService, ownPkg: String, w: Int, h: Int): List<String> {
-        val out = LinkedHashSet<String>()
+        val out = mutableListOf<Pair<String, Box>>()
         fun walk(n: AccessibilityNodeInfo, d: Int) {
             if (d > 60 || !n.isVisibleToUser || n.isPassword) return
-            n.text?.toString().orEmpty().ifBlank { n.contentDescription?.toString().orEmpty() }.replace(Regex("\\s+"), " ").trim().takeIf { it.isNotEmpty() && !ID_LIKE.matches(it) }?.let { out += it.take(600) }
+            n.text?.toString().orEmpty().ifBlank { n.contentDescription?.toString().orEmpty() }.replace(Regex("\\s+"), " ").trim().takeIf { it.isNotEmpty() && !ID_LIKE.matches(it) }?.let { t -> if (out.lastOrNull()?.first != t) out += t.take(600) to Rect().also(n::getBoundsInScreen).toBox() }
             for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, d + 1) }
         }
         for (win in runCatching { svc.windows }.getOrDefault(emptyList()).sortedByDescending { it.layer }) {
@@ -140,7 +140,20 @@ object ScreenReader {
             walk(root, 0)
             if (r.height() > h * 8 / 10 && r.width() > w * 8 / 10) break
         }
-        return out.toList()
+        return rows(out)
+    }
+
+    /** 같은 높이에 나란한 글은 한 줄로 묶는다: 표에서 "내일 | 0% | -6° | 3°"가 흩어지면 어느 값이 어느 날 것인지 모른다(12-26) */
+    fun rows(items: List<Pair<String, Box>>): List<String> {
+        val out = mutableListOf<Pair<StringBuilder, Box>>()
+        for ((t, b) in items) {
+            val p = out.lastOrNull()
+            // 바로 앞 글의 오른쪽에 있고 높이가 겹치면 같은 줄. 긴 글(본문)은 묶지 않는다
+            if (p != null && t.length <= 30 && p.first.length <= 160 && b.l >= p.second.r - 8 && minOf(b.b, p.second.b) - maxOf(b.t, p.second.t) > minOf(b.h, p.second.h) / 2) {
+                p.first.append(" | ").append(t); out[out.lastIndex] = p.first to b
+            } else out += StringBuilder(t) to b
+        }
+        return out.map { it.first.toString() }
     }
 
     /** 화면의 모든 글자(누를 수 없는 글 포함) — 승인 판단을 흔드는 문구 검사·채점용 */

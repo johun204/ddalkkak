@@ -195,13 +195,20 @@ class FlowTest {
         assertEquals("", E.mine("민지에게 이렇게 보낼까요", s)); assertEquals("", E.mine("응", s)); assertEquals("보내지 마", E.mine("보내지 마", s)); assertEquals("보내 줘", E.mine("보내 줘", s))
     }
 
+    @Test fun rowsOfPage() {
+        fun w(t: String, l: Int, y: Int) = t to Box(l, y, l + 60, y + 30)
+        assertEquals(listOf("주간예보", "오늘 | 0% | -6° | -1°", "내일 | 0% | -6° | 3°"), com.johun.ddalkkak.screen.ScreenReader.rows(listOf(w("주간예보", 0, 0), w("오늘", 0, 60), w("0%", 100, 62), w("-6°", 200, 60), w("-1°", 300, 60), w("내일", 0, 120), w("0%", 100, 121), w("-6°", 200, 120), w("3°", 300, 120))))
+    }
+
     @Test fun answers() {
         val A = com.johun.ddalkkak.agent.Reply
         assertEquals(com.johun.ddalkkak.agent.Reply.Next.Down, A.parse("아래")); assertEquals(com.johun.ddalkkak.agent.Reply.Next.Go("첫 번째 메일 본문 열기"), A.parse("이동 첫 번째 메일 본문 열기"))
         val nl = System.lineSeparator()
         assertEquals("알림이 두 개 왔어요." + nl + "• 메일: 회의 안내" + nl + "• 날씨: 비", (A.parse("**알림이 두 개** 왔어요." + nl + "- 메일: 회의 안내" + nl + "* 날씨: 비") as com.johun.ddalkkak.agent.Reply.Next.Say).text)
         assertEquals("아래 층 공사 안내가 왔어요.", (A.parse("아래 층 공사 안내가 왔어요.") as com.johun.ddalkkak.agent.Reply.Next.Say).text); assertNull(A.parse(" "))
-        assertTrue(A.gaveUp("오늘 날씨만 보여서 내일 예보는 확인하지 못했어요. 일별 탭을 눌러 보셔야 해요")); assertFalse(A.gaveUp("내일 부산은 맑고 최고 3도예요")); assertTrue(A.gaveUp("내일 날씨를 확인하려면 아래로 내려야 해요"))
+        assertTrue(A.gaveUp("오늘 날씨만 보여서 내일 예보는 확인하지 못했어요. 일별 탭을 눌러 보셔야 해요")); assertFalse(A.gaveUp("내일 부산은 맑고 최고 3도예요")); assertTrue(A.gaveUp("최고 기온은 따로 표시되어 있지 않아요")); assertTrue(A.gaveUp("내일 날씨를 확인하려면 아래로 내려야 해요"))
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Seoul"))
+        assertEquals("2026년 12월 26일 토요일 오전 10시 30분 (내일 12월 27일 일요일, 모레 12월 28일 월요일)", A.now(1798248600000L))
         // 읽은 글에 없는 숫자 잡아내기
         assertEquals(listOf("1397년"), A.odd("1397년 5월 15일에 태어났어요", "세종대왕 나신 날 · 5.15. 법정기념일"))
         assertEquals(emptyList<String>(), A.odd("내일은 -6°에서 3°이고 오후 2시부터 비, 12,000원이에요. 알림은 5개예요", "최저 -6° 최고 3° 14:00 비 12000원"))
@@ -210,6 +217,8 @@ class FlowTest {
         fun plan(vararg l: String) = com.johun.ddalkkak.agent.Plan.parse(l.joinToString(nl), "x")!!
         assertEquals("온 알림을 앱별로", plan("목표 알림 요약", "시작 지금", "단계 알림창 내리기", "정리 온 알림을 앱별로", "이름 없음").want)
         assertEquals("", plan("목표 알람 화면", "시작 앱:시계", "단계 보기", "정리 없음").want)
+        fun asked(said: String, line: String) = com.johun.ddalkkak.agent.Plan.parse(listOf("목표 보기", "시작 지금", "단계 보기", line).joinToString(nl), said)!!.want
+        assertEquals("박물관 영업시간 알려 줘", asked("박물관 영업시간 알려 줘", "위험 없음")); assertEquals("알림 요약해 줘", asked("알림 요약해 줘", "정리 없음")); assertEquals("", asked("유튜브 열어 줘", "위험 없음"))
         assertFalse(com.johun.ddalkkak.ui.LogText.failed("알림이 세 개 왔어요. 민수님이 오늘은 못 온다고 했고, 택배가 도착했고, 내일 오전에 회의가 있다고 해요. 답장은 아직 안 했어요."))
     }
 

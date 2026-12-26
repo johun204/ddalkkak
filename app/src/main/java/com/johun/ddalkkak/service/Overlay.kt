@@ -199,7 +199,7 @@ class Overlay(private val ctx: Context) {
         expanded = false
         layoutPanel()
         wm.addView(banner, lp(LP.MATCH_PARENT, LP.WRAP_CONTENT, LP.FLAG_NOT_FOCUSABLE, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            y = panelY(); width = (ctx.resources.displayMetrics.widthPixels * 0.75).toInt() // 예전 폭(94%)의 80%(사용자 12-22)
+            y = panelY(); width = (ctx.resources.displayMetrics.widthPixels * 0.80).toInt() // 예전 폭(94%)의 85%(사용자 12-26, 전엔 80%)
         })
         removeSubtitle()
         main.removeCallbacks(trackIme); main.post(trackIme)
@@ -368,7 +368,7 @@ class Overlay(private val ctx: Context) {
         stopTyping()
         listOf(border, marks, banner).forEach { v -> v?.let { runCatching { wm.removeView(it) } } }
         main.removeCallbacks(nextPhrase)
-        border = null; marks = null; banner = null; bannerText = null; wave = null; mini = null; field = null; shape = null; goalText = null; foot = null; goal = null; expanded = false; card = null; heard = null; stopBtn = null; cardOnly = false; answering = false
+        border = null; marks = null; banner = null; bannerText = null; wave = null; mini = null; field = null; shape = null; goalText = null; foot = null; goal = null; expanded = false; card = null; heard = null; stopBtn = null; cardOnly = false; answering = false; resting = false
         onCursor { pointer?.let { runCatching { wm.removeView(it) } }; pointer = null }
         stopWatcher()
     }
@@ -458,7 +458,8 @@ class Overlay(private val ctx: Context) {
                     // 접근성으로 주입된 터치(FST 자신의 제스처: 장치 -1, 접근성 플래그)는 시간과 상관없이 사용자 터치가 아니다
                     // 좌표가 남아 있으면 FST 자신의 창(PiP·배너·카드)을 건드린 것(다른 앱 창이면 Android 가 좌표를 0 으로 지움) → 작업 화면 터치 아님
                     val ownWindow = e.rawX != 0f || e.rawY != 0f
-                    if (!isInjected(e.deviceId, e.flags) && !ownWindow && SystemClock.elapsedRealtime() > gestureUntil && card == null)
+                    if (resting) { if (!ownWindow) main.post { hideOperating() } }
+                    else if (!isInjected(e.deviceId, e.flags) && !ownWindow && SystemClock.elapsedRealtime() > gestureUntil && card == null)
                         onUserTouch("장치 ${e.deviceId}, 도구 ${e.getToolType(0)}")
                 }
                 false
@@ -535,11 +536,13 @@ class Overlay(private val ctx: Context) {
         if (typed && keyboard && !typing) startTyping()
     }
 
-    /** 정리한 답이 떠 있음(사용자 12-26: 조작으로 끝내지 말고 대화로 답하기). 닫거나 새로 시킬 때까지 남는다 */
+    /** 정리한 답이 떠 있음(사용자 12-26: 조작으로 끝내지 말고 대화로 답하기). 새로 시키거나, 듣기가 끝난 뒤 다른 곳을 만지거나, 멈춤을 누를 때까지 남는다 */
     private var answering = false
+    /** 듣기까지 끝나 답변만 남아 있음 */
+    private var resting = false
 
     /** 답변 창: 통합 창이 커지며 물은 말과 답을 보여 준다. 길면 안에서 밀어 본다. 아래 입력칸으로 이어서 물을 수 있다 */
-    fun answer(question: String, text: String, onClose: () -> Unit) = ui {
+    fun answer(question: String, text: String) = ui {
         dismissPrompt()
         if (banner == null) { makePanel(); cardOnly = true }
         val panel = banner ?: return@ui
@@ -553,22 +556,12 @@ class Overlay(private val ctx: Context) {
         }, LinearLayout.LayoutParams(-1, -2))
         val h = TextView(ctx).apply { setTextColor(Color.parseColor("#7DD3FC")); textSize = 13f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; visibility = View.GONE }
         box.addView(h, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-        box.addView(LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            fun key(t: String, start: Int, f: () -> Unit) = addView(TextView(ctx).apply {
-                this.text = t; textSize = 14.5f; typeface = medium; gravity = Gravity.CENTER; setTextColor(Color.WHITE); setPadding(dp(8), dp(10), dp(8), dp(10))
-                background = GradientDrawable().apply { setColor(Color.parseColor("#1FFFFFFF")); cornerRadius = dp(14).toFloat() }
-                onRealTap(f)
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(start) })
-            key("복사", 0) { ctx.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("딸깍", text)) }
-            key("닫기", 8) { closeAnswer(); onClose() }
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         main.removeCallbacks(nextPhrase)
         bannerText?.let { it.animate().cancel(); it.alpha = 1f; it.translationY = 0f; sayBefore = com.johun.ddalkkak.agent.Phrase.LISTEN; it.maxLines = 2; it.textSize = 15f; it.text = question }
         shape?.done = true
         expanded = false; answering = true
         card = box; heard = h
-        stopBtn?.visibility = View.GONE
+        stopBtn?.visibility = View.VISIBLE
         panel.background = glass(opaque = true)
         panel.addView(box, 1)
         layoutPanel()
@@ -577,7 +570,7 @@ class Overlay(private val ctx: Context) {
 
     fun closeAnswer() = ui { if (answering) dismissPrompt() }
 
-    /** 듣기가 끝남: 답변 창이 떠 있으면 그 창만 남기고 나머지 표시(테두리·커서·터치 감지)를 걷는다 */
+    /** 듣기가 끝남: 답변 창이 떠 있으면 그 창만 남기고 나머지 표시(테두리·커서)를 걷는다. 다른 곳을 만지면 그 창도 닫힌다 */
     fun rest() = ui {
         if (!answering || banner == null) { hideOperating(); return@ui }
         border?.stop()
@@ -585,7 +578,7 @@ class Overlay(private val ctx: Context) {
         border = null; marks = null; goal = null; hearing = false; cardOnly = true
         heard?.visibility = View.GONE // "듣고 있어요"가 남지 않게
         onCursor { pointer?.let { runCatching { wm.removeView(it) } }; pointer = null }
-        stopWatcher(); layoutPanel()
+        resting = true; startWatcher(); layoutPanel()
     }
 
     /** 카드가 통합 창 입력칸으로 답을 받는 중이면, 보낸 글을 여기로(모델·일반 명령으로 가지 않는다 — 비밀번호 포함) */
@@ -593,7 +586,7 @@ class Overlay(private val ctx: Context) {
 
     fun dismissPrompt() = ui {
         val box = card ?: return@ui
-        card = null; heard = null; answering = false
+        card = null; heard = null; answering = false; resting = false
         banner?.let { it.removeView(box); it.background = glass() }
         bannerText?.let { it.maxLines = 2; it.textSize = 15f; it.text = sayBefore } // 답한 뒤 질문이 남아 있지 않게
         stopBtn?.visibility = View.VISIBLE

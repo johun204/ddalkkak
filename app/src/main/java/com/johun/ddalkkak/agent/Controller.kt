@@ -70,7 +70,7 @@ class Turn(goal: String, val startedAt: Long) {
     var doubted = 0
     /** 사용자에게 정리해 알려 줄 것(없으면 빈 글)과 지금까지 화면에서 읽은 글 */
     var want = ""
-    val notes = LinkedHashSet<String>()
+    val notes = mutableListOf<String>()
 }
 
 /** info = 화면을 읽고 정리한 답(답변 창에 보여 준다) */
@@ -88,6 +88,7 @@ object TouchPolicy {
  */
 class Controller(private val app: App) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    init { Reply.battery = { app.getSystemService(android.os.BatteryManager::class.java)?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 1..100 } } }
     val voice by lazy { Voice(app) { app.prefs.sttOnline } }
 
     data class TaskUi(val goal: String, val step: Int, val last: String, val engine: String)
@@ -380,7 +381,8 @@ class Controller(private val app: App) {
             if (t.needPlan) {
                 t.needPlan = false
                 progress(t, if (t.userSaid || t.replans == 0) Phrase.PLAN else Phrase.AGAIN)
-                t.plan = Judge.ambiguous(lastAlts, lastScores)?.takeIf { t.replans == 0 }
+                // 방금 답을 해 준 뒤 이어서 묻는 말은 점수로 되묻지 않는다: 날씨 답 뒤의 "우산/오산 필요할까"는 맥락으로 안다(12-26)
+                t.plan = Judge.ambiguous(lastAlts, lastScores)?.takeIf { t.replans == 0 && lastGoal?.contains(Ear.ANSWERED) != true }
                     ?.let { Plan(t.goal, Plan.Start.Here, emptyList(), "", choices = it) } ?: makePlan(t, screen, appName).fromAddress { n -> s.resolveApp(n)?.first in s.browsers() }
                 // 새 말로 다시 세운 계획의 목표(이전 일 + 새 말)가 이제 이 작업의 목표
                 if (t.userSaid) {
@@ -520,9 +522,11 @@ class Controller(private val app: App) {
                             Log.i("FST_LIVE", "고르기 카드: " + c.marks.joinToString { "[$it] ${screen.element(it)?.label?.take(20)}" })
                             // 사람이 고를 수 없는 후보(목록 전체·이름 없는 것)뿐이면 묻지 않는다: 안 보이는 것을 찾을 땐 스크롤(12-23)
                             val cands = Judge.pickable(c.marks.mapNotNull { screen.element(it) })
-                            val el = cands?.let { pickNumbered(s, screen, it) }
-                            if (cands == null) err = "고를 만한 후보가 아니에요. 찾는 것이 목록에 없으면 scroll 이나 검색으로 찾으세요" else if (el == null) err = CANCELLED else {
-                                val a = Action("tap", mark = el.mark, confirm = "none")
+                            // 알아보는 일이면 묻지 않고 그럴듯한 것부터 눌러 본다(캘린더에서 "12월 / 26 중 어느 걸"을 묻고 기다리던 것, 12-26). 스위치는 빼고, 확인받을 버튼은 아래 규칙이 묻는다
+                            val look = t.want.isNotEmpty() && t.plan.name.isEmpty()
+                            val el = cands?.let { l -> if (look) l.firstOrNull { it.checked == null } else pickNumbered(s, screen, l) }
+                            if (cands == null) err = "고를 만한 후보가 아니에요. 찾는 것이 목록에 없으면 scroll 이나 검색으로 찾으세요" else if (el == null) err = if (look) "고를 만한 후보가 아니에요. 다른 방법으로 찾으세요" else CANCELLED else {
+                                val a = Action("tap", mark = el.mark, confirm = if (look) null else "none")
                                 err = act(s, a, screen, el, t)
                                 if (err == null) { done += a; lastEl = el }
                                 steps += a.describe() + " '${el.label.take(20)}' (고름)"
@@ -930,7 +934,7 @@ class Controller(private val app: App) {
     /** 정리한 답을 답변 창에 보여 주고(닫을 때까지 남는다), 켜져 있으면 읽어 준다. 읽을 시간만큼 더 듣는다 */
     private fun tell(q: String, text: String) {
         Log.i("FST_LIVE", "답변: ${text.length}자 ${text.lines().size}줄")
-        svc?.overlay?.let { o -> wireTyping(o); o.answer(q, text) { if (!live && turn == null) o.hideOperating() } }
+        svc?.overlay?.let { o -> wireTyping(o); o.onStopTap = { stopNow() }; o.answer(q, text); if (!live) o.rest() }
         if (live && afterDoneMs > 0) idleUntil = System.currentTimeMillis() + afterDoneMs + (text.length * 50L).coerceAtMost(15_000)
         if (live && app.prefs.speakResults) speakJob = scope.launch { voice.speak(text) }
     }
@@ -944,10 +948,14 @@ class Controller(private val app: App) {
             val s = svc ?: return null.also { done(Result("막힘", "접근성 서비스 연결이 끊겼어요")) }
             progress(t, Phrase.READ)
             val x = stableScreen(s, see(s, s.readScreen(withShot = false)))
-            val before = t.notes.size
-            t.notes += "— ${where(x)}"
-            t.notes += if (web(x)) x.allLabels.filter { it.isNotBlank() } else com.johun.ddalkkak.screen.ScreenReader.pageText(s, app.packageName, x.w, x.h)
-            val fresh = t.notes.size > before
+            val shot = x.shot
+            val lines = if (web(x) && shot != null) com.johun.ddalkkak.screen.ScreenReader.rows(com.johun.ddalkkak.screen.Ocr.words(shot).sortedWith(compareBy({ it.box.cy / 24 }, { it.box.l })).map { it.text to it.box })
+                else com.johun.ddalkkak.screen.ScreenReader.pageText(s, app.packageName, x.w, x.h)
+            // 이미 읽은 줄만 빼고 더한다. 같은 값이 여러 번 나와도("-6°") 줄이 다르면 남는다
+            val seen = t.notes.toSet()
+            val new = lines.filter { it !in seen }
+            val fresh = new.isNotEmpty()
+            if (fresh) { t.notes += "— ${where(x)}"; t.notes += new }
             val end = last && (page == PAGES - 1 || !fresh) || page == PAGES - 1 || page > 0 && !fresh // 더 내려도 새 글이 없으면 그만 본다
             val talk = synchronized(recent) { recent.toList() }
             val read = t.notes.joinToString(System.lineSeparator()).takeLast(9000)
@@ -967,7 +975,8 @@ class Controller(private val app: App) {
             // "못 찾았어요, 탭을 눌러 보세요"는 답이 아니다: 더 볼 길이 있으면 직접 간다
             if (!last && (next as? Reply.Next.Say)?.let { Reply.gaveUp(it.text) } == true) {
                 val again = write(giveUp = true)
-                next = if (again == null || again is Reply.Next.Say && Reply.gaveUp(again.text)) Reply.Next.Go("${t.want} (지금 화면에는 없음 — 알맞은 탭·항목을 누르거나 검색)") else again
+                // 핵심(첫 줄)을 답했으면 나머지를 못 찾았어도 그 답으로 끝낸다(영업시간을 답하고도 90초를 더 헤맨 일)
+                next = if (again == null || again is Reply.Next.Say && Reply.gaveUp(again.text.lines().first())) Reply.Next.Go("${t.want} (지금 화면에는 없음 — 알맞은 탭·항목을 누르거나 검색)") else again
                 Log.i("FST_LIVE", "못 찾았다는 답 → 더 찾기")
             }
             val left = (next as? Reply.Next.Say)?.let { Reply.odd(it.text, known) }.orEmpty()
