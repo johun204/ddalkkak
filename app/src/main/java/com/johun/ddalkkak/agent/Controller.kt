@@ -384,6 +384,8 @@ class Controller(private val app: App) {
                 // 방금 답을 해 준 뒤 이어서 묻는 말은 점수로 되묻지 않는다: 날씨 답 뒤의 "우산/오산 필요할까"는 맥락으로 안다(12-26)
                 t.plan = Judge.ambiguous(lastAlts, lastScores)?.takeIf { t.replans == 0 && lastGoal?.contains(Ear.ANSWERED) != true }
                     ?.let { Plan(t.goal, Plan.Start.Here, emptyList(), "", choices = it) } ?: makePlan(t, screen, appName).fromAddress { n -> s.resolveApp(n)?.first in s.browsers() }
+                    // 앱을 말하지 않은 "온 알림 요약해 줘"는 알림창이다: 카톡이 열려 있으면 카톡 알림으로 알아듣던 것(12-26)
+                    .let { p -> if (p.want.isNotEmpty() && p.start != Plan.Start.Shade && t.goal.contains("알림") && !AppResolver.mentioned(app, t.goal)) p.copy(goal = "알림창의 알림: ${t.goal}", want = t.goal, start = Plan.Start.Shade, steps = listOf("알림 읽기"), end = "알림 목록이 보임") else p }
                 // 새 말로 다시 세운 계획의 목표(이전 일 + 새 말)가 이제 이 작업의 목표
                 if (t.userSaid) {
                     t.userSaid = false
@@ -422,6 +424,7 @@ class Controller(private val app: App) {
                 val a = when (val st = t.plan.start) {
                     Plan.Start.Here -> null
                     Plan.Start.Home -> Action("home")
+                    Plan.Start.Shade -> Action("notifications")
                     is Plan.Start.App -> Action("open_app", app = st.name, amount = "fresh")
                     is Plan.Start.Url -> Action("open_url", text = st.url, app = st.app)
                     is Plan.Start.Setting -> Action("open_setting", app = st.key)
@@ -473,6 +476,10 @@ class Controller(private val app: App) {
                 if (a.type == "point") { screen.element(a.mark)?.let { point(s, it, a.text ?: "여기예요") }; return }
                 // 화면이 바뀔 것 같은 동작을 했으면 나머지는 하지 않고 새 화면을 보고 다시 묻는다(늦게 바뀌는 화면에서 옛 버튼 자리를 누르지 않게)
                 if (done.isNotEmpty() && turn == 2 && a.type != "wait") { cut = true; return }
+                // 알아보기만 하는 일에서는 무언가를 켜고 끄는 것을 누르지 않는다(스마트홈 기기 등, 12-26)
+                if (t.want.isNotEmpty() && a.type in setOf("tap", "long_press", "double_tap") && screen.element(a.mark)?.let { Judge.changes(it) } == true) {
+                    err = "알아보기만 하는 일이라 켜고 끄는 것은 누르지 않아요. 화면에 적힌 상태를 읽거나 다른 곳에서 찾으세요"; return
+                }
                 // 동작 사이 간격: 화면이 자리 잡을 때까지(0.2~1.2초)
                 if (done.isNotEmpty()) s.settle(maxMs = 1200)
                 // 번호는 처음 읽은 화면 기준(바뀌었으면 실행기가 거부), 번호 없는 동작은 지금 화면으로
@@ -524,7 +531,7 @@ class Controller(private val app: App) {
                             val cands = Judge.pickable(c.marks.mapNotNull { screen.element(it) })
                             // 알아보는 일이면 묻지 않고 그럴듯한 것부터 눌러 본다(캘린더에서 "12월 / 26 중 어느 걸"을 묻고 기다리던 것, 12-26). 스위치는 빼고, 확인받을 버튼은 아래 규칙이 묻는다
                             val look = t.want.isNotEmpty() && t.plan.name.isEmpty()
-                            val el = cands?.let { l -> if (look) l.firstOrNull { it.checked == null } else pickNumbered(s, screen, l) }
+                            val el = cands?.let { l -> if (look) l.firstOrNull { !Judge.changes(it) } else pickNumbered(s, screen, l) }
                             if (cands == null) err = "고를 만한 후보가 아니에요. 찾는 것이 목록에 없으면 scroll 이나 검색으로 찾으세요" else if (el == null) err = if (look) "고를 만한 후보가 아니에요. 다른 방법으로 찾으세요" else CANCELLED else {
                                 val a = Action("tap", mark = el.mark, confirm = if (look) null else "none")
                                 err = act(s, a, screen, el, t)
@@ -943,25 +950,33 @@ class Controller(private val app: App) {
      * 화면을 읽고 답을 쓴다. 답이 나오면 done 으로 넘기고 null. 다른 화면이 필요하면 무엇이 필요한지, 그사이 사용자가 새로 말했으면 빈 글.
      */
     private suspend fun gather(t: Turn, steps: MutableList<String>, last: Boolean, done: (Result) -> Unit): String? {
+        var front: String? = null
         for (page in 0 until PAGES) {
             if (t.mailbox.isNotEmpty()) return ""
             val s = svc ?: return null.also { done(Result("막힘", "접근성 서비스 연결이 끊겼어요")) }
             progress(t, Phrase.READ)
             val x = stableScreen(s, see(s, s.readScreen(withShot = false)))
-            val shot = x.shot
+            val shot = x.shot ?: if (engine.vision) s.screenshot().first else null // 안 읽음 표시·고른 탭은 그림으로만 알 수 있다
             val lines = if (web(x) && shot != null) com.johun.ddalkkak.screen.ScreenReader.rows(com.johun.ddalkkak.screen.Ocr.words(shot).sortedWith(compareBy({ it.box.cy / 24 }, { it.box.l })).map { it.text to it.box })
                 else com.johun.ddalkkak.screen.ScreenReader.pageText(s, app.packageName, x.w, x.h)
             // 이미 읽은 줄만 빼고 더한다. 같은 값이 여러 번 나와도("-6°") 줄이 다르면 남는다
             val seen = t.notes.toSet()
-            val new = lines.filter { it !in seen }
+            // 내려 보다가 알림창이 닫혔거나 다른 앱으로 넘어갔으면 그 글은 읽지 않는다(알림 요약에 카톡 대화가 섞인 일, 12-26)
+            val top = com.johun.ddalkkak.screen.ScreenReader.frontPkg(s, app.packageName, x.w, x.h)
+            val gone = page > 0 && top != front
+            if (page == 0) front = top
+            suspend fun down() = if (top == "com.android.systemui") com.johun.ddalkkak.screen.ScreenReader.scrollFront(s, app.packageName, x.w, x.h) else Executor(s).exec(Action("scroll", direction = "down"), x, null) == null
+            val new = if (gone) emptyList() else lines.filter { it !in seen && !CLOCK.containsMatchIn(it) }
             val fresh = new.isNotEmpty()
             if (fresh) { t.notes += "— ${where(x)}"; t.notes += new }
-            val end = last && (page == PAGES - 1 || !fresh) || page == PAGES - 1 || page > 0 && !fresh // 더 내려도 새 글이 없으면 그만 본다
+            // 요약·정리는 첫 화면만 보고 쓰지 않는다: 새 글이 나오는 동안 세 쪽까지 먼저 읽는다(아래쪽 알림을 빠뜨린 일, 12-26)
+            if (page < 2 && fresh && WIDE.containsMatchIn(t.goal) && down()) { steps += "더 읽기"; s.settle(maxMs = 1200); continue }
+            val end = gone || last && (page == PAGES - 1 || !fresh) || page == PAGES - 1 || page > 0 && !fresh // 더 내려도 새 글이 없으면 그만 본다
             val talk = synchronized(recent) { recent.toList() }
             val read = t.notes.joinToString(System.lineSeparator()).takeLast(9000)
             suspend fun write(odd: List<String> = emptyList(), giveUp: Boolean = false) = runCatching {
                 t.modelCalls++
-                engine.call(EngineRequest(Reply.SYSTEM, Reply.user(t.goal, t.want, talk, read, end && !giveUp, odd, giveUp), if (web(x) && engine.vision) x.shot?.let { SetOfMark.draw(it, emptyList(), x.pip, 864) } else null, maxOutputTokens = 700, timeoutMs = 45_000))
+                engine.call(EngineRequest(Reply.SYSTEM, Reply.user(t.goal, t.want, talk, read, end && !giveUp, odd, giveUp), shot?.takeIf { engine.vision && !gone }?.let { SetOfMark.draw(it, emptyList(), x.pip, 864) }, maxOutputTokens = 700, timeoutMs = 45_000))
             }.getOrNull()?.let(Reply::parse)
             var next = write() ?: return null.also { done(Result("막힘", "화면은 열었는데 내용을 정리하지 못했어요")) }
             // 숫자·날짜가 읽은 글에 정말 있는지 앱이 대조한다. 없으면 다시 쓰게 하고, 그래도 있으면 더 읽거나 밝힌다
@@ -981,7 +996,7 @@ class Controller(private val app: App) {
             }
             val left = (next as? Reply.Next.Say)?.let { Reply.odd(it.text, known) }.orEmpty()
             if (left.isNotEmpty()) next = if (!end) Reply.Next.Down else Reply.Next.Say((next as Reply.Next.Say).text + System.lineSeparator() + "※ ${left.joinToString(", ")}: 읽은 글에 그대로 적혀 있던 값은 아니에요.")
-            Log.i("FST_LIVE", "정리 ${page + 1}쪽(글 ${t.notes.size}줄): " + when (val n = next) { is Reply.Next.Say -> "답 ${n.text.length}자"; is Reply.Next.Go -> "이동 ${n.why}"; Reply.Next.Down -> "아래"; Reply.Next.Wait -> "기다림" })
+            Log.i("FST_LIVE", "정리 ${page + 1}쪽(글 ${t.notes.size}줄, $top): " + when (val n = next) { is Reply.Next.Say -> "답 ${n.text.length}자"; is Reply.Next.Go -> "이동 ${n.why}"; Reply.Next.Down -> "아래"; Reply.Next.Wait -> "기다림" })
             when (val n = next) {
                 is Reply.Next.Say -> { steps += "읽고 정리"; done(Result("완료", n.text, info = true)); return null }
                 is Reply.Next.Go -> if (!last) return n.why
@@ -990,7 +1005,7 @@ class Controller(private val app: App) {
             }
             if (end) break
             steps += "더 읽기"
-            Executor(s).exec(Action("scroll", direction = "down"), x, null)
+            down()
             s.settle(maxMs = 1500)
         }
         done(Result("막힘", "필요한 내용을 찾지 못했어요"))
@@ -1060,6 +1075,9 @@ class Controller(private val app: App) {
         const val MAX_STEPS = 25
         /** 답을 쓰려고 한 화면을 내려 보는 최대 쪽수 */
         private const val PAGES = 4
+        /** 초까지 나오는 시계 줄: 볼 때마다 달라 새 글로 보인다 */
+        private val CLOCK = Regex("^[0-9]{1,2}:[0-9]{2}:[0-9]{2}")
+        private val WIDE = Regex("요약|정리")
         const val CANCELLED = "취소했어요"
         /** 결과가 화면에 나타나는 동작: 끝났다고 해도 화면으로 확인한다(밀기·기다리기는 화면으로 알 수 없다) */
         private val SHOWS = setOf("tap", "type", "long_press", "open_url", "open_app", "open_setting")

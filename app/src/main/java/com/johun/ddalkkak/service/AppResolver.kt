@@ -103,6 +103,9 @@ object AppResolver {
         return listOfNotNull(maker, role?.let { "기본 $it" }).takeIf { it.isNotEmpty() }?.joinToString(", ", " (", ")").orEmpty()
     }
 
+    /** 말에 앱 이름(별칭 포함)이 들어 있는지 */
+    fun mentioned(ctx: Context, said: String): Boolean = norm(said).let { t -> ALIAS.keys.any { it.length >= 2 && it in t } || installed(ctx).any { a -> norm(a.label).let { it.length >= 2 && it in t } } }
+
     fun norm(s: String) = s.lowercase().replace(" ", "").replace("앱", "")
 
     fun resolve(ctx: Context, name: String): Pair<String, String>? = pick(installed(ctx), name)?.let { it.pkg to it.label }

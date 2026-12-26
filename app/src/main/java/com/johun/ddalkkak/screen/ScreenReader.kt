@@ -123,23 +123,47 @@ object ScreenReader {
             System.currentTimeMillis() - t0, title, els.map { it.label }.let { ls -> plain.filter { p -> ls.none { it.contains(p) } } }, heading)
     }
 
-    /** 보이는 글을 위에서 아래로, 자르지 않고(답을 쓰려고 읽을 때). 알림창처럼 화면을 덮은 창이 있으면 그 아래 앱의 글은 뺀다 */
-    fun pageText(svc: AccessibilityService, ownPkg: String, w: Int, h: Int): List<String> {
-        val out = mutableListOf<Pair<String, Box>>()
-        fun walk(n: AccessibilityNodeInfo, d: Int) {
-            if (d > 60 || !n.isVisibleToUser || n.isPassword) return
-            n.text?.toString().orEmpty().ifBlank { n.contentDescription?.toString().orEmpty() }.replace(Regex("\\s+"), " ").trim().takeIf { it.isNotEmpty() && !ID_LIKE.matches(it) }?.let { t -> if (out.lastOrNull()?.first != t) out += t.take(600) to Rect().also(n::getBoundsInScreen).toBox() }
-            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, d + 1) }
-        }
+    /** 맨 위 화면의 창들(작은 창·키보드·상태 표시줄·딸깍 창 빼고). 화면을 덮은 창(알림창)이 있으면 그것까지만 */
+    private fun fronts(svc: AccessibilityService, ownPkg: String, w: Int, h: Int): List<AccessibilityNodeInfo> {
+        val out = mutableListOf<AccessibilityNodeInfo>()
         for (win in runCatching { svc.windows }.getOrDefault(emptyList()).sortedByDescending { it.layer }) {
             if (win.isInPictureInPictureMode || win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD || win.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue
             val root = win.root ?: continue
             if (root.packageName?.toString() == ownPkg) continue
             val r = Rect().also { win.getBoundsInScreen(it) }
-            if (r.height() < h / 4) continue // 상태 표시줄
-            walk(root, 0)
+            if (r.height() < h / 4 || r.width() < w / 3) continue // 상태 표시줄, 가장자리의 제스처 띠(이것을 맨 앞 화면으로 알고 알림창을 닫아 버린 일, 12-26)
+            out += root
             if (r.height() > h * 8 / 10 && r.width() > w * 8 / 10) break
         }
+        return out
+    }
+
+    /** 맨 앞 화면의 패키지(알림창이면 시스템 UI) */
+    fun frontPkg(svc: AccessibilityService, ownPkg: String, w: Int, h: Int) = fronts(svc, ownPkg, w, h).firstOrNull()?.packageName?.toString()
+
+    /** 맨 앞 화면의 목록 자체를 아래로 내린다: 알림창은 위로 밀면 닫혀 버린다. 더 내릴 수 없으면 false */
+    fun scrollFront(svc: AccessibilityService, ownPkg: String, w: Int, h: Int): Boolean {
+        fun find(n: AccessibilityNodeInfo, d: Int): AccessibilityNodeInfo? {
+            if (d > 40 || !n.isVisibleToUser) return null
+            if (n.isScrollable && Rect().also(n::getBoundsInScreen).height() > h / 4) return n
+            for (i in 0 until n.childCount) n.getChild(i)?.let { c -> find(c, d + 1)?.let { return it } }
+            return null
+        }
+        return fronts(svc, ownPkg, w, h).firstNotNullOfOrNull { find(it, 0) }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) == true
+    }
+
+    /** 보이는 글을 위에서 아래로, 자르지 않고(답을 쓰려고 읽을 때) */
+    fun pageText(svc: AccessibilityService, ownPkg: String, w: Int, h: Int): List<String> {
+        val out = mutableListOf<Pair<String, Box>>()
+        // said = 바깥 줄이 이미 말해 준 설명("카카오뱅크, 새로운 메시지 1개, …"). 그 안의 조각 글은 되풀이라 뺀다(안 읽은 대화를 잘못 센 일, 12-26)
+        fun walk(n: AccessibilityNodeInfo, d: Int, said: String) {
+            if (d > 60 || !n.isVisibleToUser || n.isPassword) return
+            val t = n.text?.toString().orEmpty().ifBlank { n.contentDescription?.toString().orEmpty() }.replace(Regex("""\s+"""), " ").trim()
+            val new = t.isNotEmpty() && !ID_LIKE.matches(t) && !(t.length > 1 && said.contains(t)) && out.lastOrNull()?.first != t
+            if (new) out += t.take(600) to Rect().also(n::getBoundsInScreen).toBox()
+            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, d + 1, if (n.childCount > 1 && t.length > said.length) t else said) }
+        }
+        fronts(svc, ownPkg, w, h).forEach { walk(it, 0, "") }
         return rows(out)
     }
 

@@ -296,6 +296,10 @@ object Judge {
         else -> 0
     }
 
+    private val CHANGES = Regex("스위치|전원|켜기|끄기|켜짐|꺼짐|켜져|꺼져|실행하기|시작하기|잠금 ?해제|문 ?열기")
+    /** 누르면 무언가가 켜지거나 꺼지거나 시작되는 것 */
+    fun changes(e: UiElement) = e.checked != null || CHANGES.containsMatchIn(e.label)
+
     /** 새로 읽은 화면에서 같은 요소: 이름·종류가 같고 자리도 거의 같은 것, 없으면 이름이 같은 유일한 것 */
     fun again(el: UiElement, els: List<UiElement>): UiElement? =
         els.firstOrNull { it.label == el.label && it.kind == el.kind && kotlin.math.abs(it.box.cx - el.box.cx) <= 24 && kotlin.math.abs(it.box.cy - el.box.cy) <= 24 } ?: Executor.same(el, els)

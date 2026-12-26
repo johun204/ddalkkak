@@ -36,6 +36,12 @@ class ShellCommandReceiver : BroadcastReceiver() {
             // 시험용: 다음 번 모델 답을 이 글로 바꾼다({글자}는 그 버튼 번호로, ';'는 줄바꿈)
             i.hasExtra("lines") -> { ctl.fakeLines = i.getStringExtra("lines"); Log.i(TAG, "다음 답: ${ctl.fakeLines}") }
             i.getBooleanExtra("voice", false) -> ctl.startLive()
+            // 답을 쓰려고 읽는 글을 그대로(시험용)
+            i.getBooleanExtra("page", false) -> FstAccessibilityService.instance?.let { s ->
+                val m = app.resources.displayMetrics
+                s.windows.sortedByDescending { it.layer }.forEach { w -> val r = android.graphics.Rect().also { w.getBoundsInScreen(it) }; Log.i(TAG, "창| ${w.layer} 종류 ${w.type} ${w.root?.packageName} '${w.title}' $r") }
+                com.johun.ddalkkak.screen.ScreenReader.pageText(s, app.packageName, m.widthPixels, m.heightPixels).forEach { l -> Log.i(TAG, "글| $l") }; Log.i(TAG, "글 끝")
+            }
             // AI 가 보는 그림(테두리·번호)을 앱 외부 파일 폴더에 drawn.png 로
             i.getBooleanExtra("drawn", false) -> ctl.scope.launch {
                 val s = FstAccessibilityService.instance ?: return@launch

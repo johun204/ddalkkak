@@ -174,7 +174,7 @@ class FlowTest {
         val P = com.johun.ddalkkak.agent.Plan
         assertEquals(com.johun.ddalkkak.agent.Plan.Start.Url("m.naver.com", "브라우저"), P.start("주소:m.naver.com 앱:브라우저 (삼성, 기본 웹 브라우저·인터넷)"))
         assertEquals(com.johun.ddalkkak.agent.Plan.Start.Url("m.search.naver.com/search.naver?query=제주도+맛집", null), P.start("주소:m.search.naver.com/search.naver?query=제주도 맛집"))
-        assertEquals(com.johun.ddalkkak.agent.Plan.Start.Here, P.start("주소:네이버"))
+        assertEquals(com.johun.ddalkkak.agent.Plan.Start.Here, P.start("주소:네이버")); assertEquals(com.johun.ddalkkak.agent.Plan.Start.Shade, P.start("알림창"))
         fun p(app: String, vararg s: String) = com.johun.ddalkkak.agent.Plan("g", com.johun.ddalkkak.agent.Plan.Start.App(app), s.toList(), "e").fromAddress { it == "브라우저" }
         p("브라우저", "브라우저 실행", "주소창에 naver.com 입력하고 이동", "뉴스 메뉴 누르기").let { assertEquals(com.johun.ddalkkak.agent.Plan.Start.Url("naver.com", "브라우저"), it.start); assertEquals(listOf("뉴스 메뉴 누르기"), it.steps) }
         assertEquals(com.johun.ddalkkak.agent.Plan.Start.Url("ko.m.wikipedia.org/wiki/세종대왕", "브라우저"), p("브라우저", "주소창 누르기", "ko.m.wikipedia.org/wiki/세종대왕 입력하고 엔터").start)
@@ -193,6 +193,12 @@ class FlowTest {
         assertEquals("", E.mine("로그인을 누르면 계정이 연결되어 누를까요", "로그인을 누르면 계정이 연결돼요. 누를까요?")); assertEquals("누르지 마", E.mine("로그인을 누르면 계정이 누르지 마", "로그인을 누르면 계정이 연결돼요. 누를까요?"))
         val s = "민지에게 이렇게 보낼까요? 응 이따 봐"
         assertEquals("", E.mine("민지에게 이렇게 보낼까요", s)); assertEquals("", E.mine("응", s)); assertEquals("보내지 마", E.mine("보내지 마", s)); assertEquals("보내 줘", E.mine("보내 줘", s))
+    }
+
+    @Test fun lookingNeverSwitches() {
+        fun e(l: String, c: Boolean? = null) = UiElement(1, Box(0, 0, 9, 9), l, "", "android.view.View", true, false, false, checked = c)
+        for (l in listOf("안방스위치. . 스위치. 켜짐", "전원", "거실 조명 꺼짐")) assertTrue(l, Judge.changes(e(l)))
+        assertTrue(Judge.changes(e("조용히", false))); for (l in listOf("거실", "일별", "소프트웨어 정보")) assertFalse(l, Judge.changes(e(l)))
     }
 
     @Test fun rowsOfPage() {
